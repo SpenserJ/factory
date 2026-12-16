@@ -9,8 +9,12 @@ A configured, ordered chain of Steps that carries one Task to a finished outcome
 _Avoid_: workflow (a Suite Workflow sets up one Task's Workspace), flow
 
 **Step**:
-One unit of a Pipeline, usually one skill invocation in a Session.
+One unit of a Pipeline: one skill invocation in one Session.
 _Avoid_: stage, phase, job
+
+**Handoff**:
+A Step's closing record of its outcome, what it produced, and the decisions it made and why, read by later Steps of the same Task.
+_Avoid_: notes, summary, handover
 
 **Session**:
 One agent conversation the factory starts and watches.
@@ -18,7 +22,11 @@ _Avoid_: chat, run (a Run is one Suite Workflow invocation)
 
 **Gate**:
 A point between Steps where a Pipeline cannot continue until the human decides, such as approving a post or merging.
-_Avoid_: checkpoint, approval
+_Avoid_: checkpoint, approval, wait
+
+**Wait**:
+A point between Steps where a Pipeline pauses until an outside condition holds, such as a wayfinder map having no open tickets.
+_Avoid_: gate, hold
 
 **Question**:
 A Session waiting mid-Step for the human's answer, such as a grilling question.
