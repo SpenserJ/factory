@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs"
 import { createInterface } from "node:readline"
 import { setTimeout as wait } from "node:timers/promises"
@@ -25,6 +26,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     send({ id, result: { protocolVersion: 1, agentCapabilities: {} } })
   } else if (method === "session/new") {
     assert.equal(params.cwd, process.cwd())
+    if (existsSync("other/lib/pin")) execFileSync("workspaces", ["add", "other/extra"])
     assert.deepEqual(params.mcpServers, [])
     if (existsSync("hold-next")) {
       writeFileSync("starting-next", "")

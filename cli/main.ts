@@ -55,7 +55,7 @@ async function print(request: Promise<unknown>) {
 }
 
 function workspaceOption() {
-  return new Option("--workspace <path>", "Path to an existing Workspace").argParser(path => {
+  return new Option("--workspace <path>", "Adopt an existing Workspace instead of creating one").argParser(path => {
     if (!path.trim() || path.startsWith("-")) throw new InvalidArgumentError("Missing Workspace path")
     return resolve(path)
   })

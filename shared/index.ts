@@ -1,9 +1,11 @@
 import { z } from "zod"
 
-export const start = z.strictObject({ workspace: z.string().trim().min(1).optional() })
-export const input = start.extend({ pipeline: z.string(), args: z.array(z.string()) })
+const workspace = z.string().trim().min(1).optional()
+export const start = z.strictObject({ workspace: workspace.nullable() })
+export const input = z.strictObject({ workspace, pipeline: z.string(), args: z.array(z.string()) })
 const request = z.strictObject({
-  workspace: start.shape.workspace,
+  workspace,
+  workspaceOwnership: z.enum(["factory", "adopted"]).optional(),
   error: z.string().optional(),
   id: z.uuid(), pipeline: z.string(), params: z.record(z.string(), z.string()),
   key: z.record(z.string(), z.string()),
@@ -147,8 +149,9 @@ export function parseConfig(raw: unknown) {
       throw Error(`${id}: invalid key ${key.join(", ")}`)
     const earlier = new Set<string>()
     const storageNames = new Set<string>()
-    for (const repo of p.repos)
-      if (!repo.includes("{{")) canonical("repo", repo, config.defaultOwner)
+    p.repos.forEach((repo, index) => {
+      if (!repo.includes("{{")) workspaceRepo(repo, index, config.defaultOwner)
+    })
     const templates = [p.brief, ...p.repos]
     for (const item of p.items) {
       if (item.kind === "wait") {
@@ -234,6 +237,13 @@ function canonical(type: z.infer<typeof param>["type"], value: string, owner?: s
   throw Error(`Invalid ${type}: ${value}`)
 }
 
+function workspaceRepo(value: string, index: number, owner?: string) {
+  if (!/^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\//i.test(value)) return repoPath(value, owner)
+  const pr = canonical("pr", value)
+  if (!index) throw Error("The primary repository cannot be a PR")
+  return `https://github.com/${pr.replace("#", "/pull/")}`
+}
+
 export function resolveRequest(config: Config, pipeline: string, args: string[]) {
   const p = config.pipelines[pipeline]
   if (!p || !Object.hasOwn(config.pipelines, pipeline)) throw Error(`Unknown Pipeline: ${pipeline}`)
@@ -257,7 +267,7 @@ export function resolveRequest(config: Config, pipeline: string, args: string[])
       return values[field] ?? ""
     })
   }
-  const repos = p.repos.map(repo => repoPath(render(repo), config.defaultOwner))
+  const repos = p.repos.map((repo, index) => workspaceRepo(render(repo), index, config.defaultOwner))
   for (const item of p.items)
     if (item.kind === "wait" && item.pr) canonical("pr", render(item.pr))
   const steps = p.items.every(item => item.kind === "step")

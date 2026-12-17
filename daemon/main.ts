@@ -41,11 +41,17 @@ function saveRun(run: Run) {
   notify()
 }
 
-async function kickoff(record: RequestRecord | Run, path = record.workspace) {
+async function kickoff(record: RequestRecord | Run, path: string | null | undefined = record.workspace) {
   starting.add(record)
   try {
-    const session = await prepare(record, path, shutdown.signal, (step, attempt, offset, text) =>
-      notify(JSON.stringify({ id: record.id, step, attempt, offset, text })), saveRun)
+    const owned = record.workspaceOwnership === "factory" && path === record.workspace
+    const session = await prepare(record, owned ? undefined : path ?? undefined, shutdown.signal,
+      (step, attempt, offset, text) => notify(JSON.stringify({ id: record.id, step, attempt, offset, text })), saveRun,
+      workspace => {
+        record.workspace = workspace
+        record.workspaceOwnership = "factory"
+        save(records.includes(record) ? records : [...records, record])
+      })
     try {
       saveRun(session.run)
     } catch (error) {

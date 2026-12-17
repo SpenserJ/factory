@@ -1,0 +1,68 @@
+import { execFile } from "node:child_process"
+import { existsSync, realpathSync } from "node:fs"
+import { homedir } from "node:os"
+import { dirname, join, resolve } from "node:path"
+import { promisify } from "node:util"
+import type { RequestRecord } from "@factory/shared"
+
+const execute = promisify(execFile)
+
+type Entry = { name: string, role: string, ref: string, pr?: { url: string } }
+type Workspace = { name: string, root: string, entries: Entry[] }
+
+export async function createWorkspace(record: RequestRecord, repos: string[], root = "~/src/factory-workspaces",
+  signal: AbortSignal, created: (workspace: string) => void) {
+  const [primary, ...context] = repos
+  if (!primary) throw Error("Workspace creation requires a primary repository")
+  const saved = record.workspaceOwnership === "factory" ? record.workspace : undefined
+  const dir = saved ? dirname(saved) : resolve(root.replace(/^~(?=\/|$)/, () => homedir()))
+  const name = `factory-${record.id}`
+  if (!saved && existsSync(join(dir, name))) throw Error(`Workspace already exists: ${name}`)
+  const env = { ...process.env, WORKFLOWS_WORKSPACES_ROOT: dir }
+  const branch = `factory/${record.id}`
+  const prs = context.filter(repo => repo.startsWith("https://"))
+  const includes = context.filter(repo => !repo.startsWith("https://"))
+
+  // Probe flags without mutating: never replay a failed mutation to try an older CLI.
+  const json = await execute("workspaces", ["create", "--json", "--help"], { env, signal })
+    .then(() => true, error => {
+      if (error.code === 1) return false
+      throw error
+    })
+  async function mutate(args: string[], cwd?: string) {
+    const { stdout } = await execute("workspaces", json ? [...args, "--json"] : args, { cwd, env, signal })
+      .catch(error => {
+        if (!json || !error.stdout) throw error
+        throw Error(JSON.parse(error.stdout).error.message)
+      })
+    const workspace = join(realpathSync(dir), name)
+    if (realpathSync(workspace) !== workspace) throw Error(`Unexpected Workspace path: ${workspace}`)
+    if (!cwd && !saved) created(workspace)
+    let item: Workspace | undefined
+    if (json) {
+      const result = JSON.parse(stdout)
+      if (cwd && !result.changed) throw Error(`Workspace did not include PR: ${args[1]}`)
+      item = result.workspace
+    } else {
+      const list = await execute("workspaces", ["list", "--json"], { env, signal })
+      const listing: Workspace[] = JSON.parse(list.stdout)
+      item = listing.find(w => w.name === name)
+    }
+    if (item?.name !== name || realpathSync(item.root) !== workspace)
+      throw Error(`Workspace not found in ${dir}: ${name}`)
+    return { workspace, entries: item.entries }
+  }
+  const initial = await mutate(["create", name, "--project", primary, "--branch", branch,
+    ...includes.flatMap(repo => ["--include", repo])])
+  const { workspace } = initial
+  const [first] = initial.entries
+  const repo = primary.toLowerCase()
+  if (!first || ![repo, repo.split("/")[1]].includes(first.name.toLowerCase()) ||
+      !["feature", "checkout"].includes(first.role) || first.ref !== branch)
+    throw Error(`Missing writable primary: ${primary}`)
+  let entries = initial.entries
+  for (const pr of prs) entries = (await mutate(["add-pr", pr], workspace)).entries
+  for (const pr of prs)
+    if (!entries.some(entry => entry.pr?.url.toLowerCase() === pr)) throw Error(`Workspace did not include PR: ${pr}`)
+  return { workspace, repoName: first.name }
+}
