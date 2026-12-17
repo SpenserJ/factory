@@ -136,15 +136,20 @@ const server = createServer(async (req, res) => {
       const run = runs.get(url.slice(6))
       if (run) return send(200, show(run))
     }
-    if (method === "POST" && url?.startsWith("/stop-step/")) {
-      const session = active.get(url.slice(11))
-      if (!session) return send(409, "Step is not running")
-      return send(200, await session.stop())
-    }
-    if (method === "POST" && (url?.startsWith("/retry/") || url?.startsWith("/clear/"))) {
-      const run = runs.get(url.slice(7))
-      const clear = url.startsWith("/clear/")
-      if (!run || run.status !== (clear ? "blocked" : "failed"))
+    const recovery = url?.match(/^\/(stop-step|retry|clear)\/([^/]+)(?:\/(\d+))?$/)
+    if (method === "POST" && recovery) {
+      const [, command, id, expected] = recovery
+      const run = runs.get(id!)
+      if (!run) return send(404, "Run not found")
+      if (expected !== undefined && Number(expected) !== (run.attempts?.length ?? 0))
+        return send(409, "Step attempt changed. Refresh and try again.")
+      if (command === "stop-step") {
+        const session = active.get(run.id)
+        if (!session) return send(409, "Step is not running")
+        return send(200, await session.stop())
+      }
+      const clear = command === "clear"
+      if (run.status !== (clear ? "blocked" : "failed"))
         return send(409, clear ? "Clear requires a blocked Step" : "Retry requires a failed Step")
       if (starting.has(run)) return send(409, "Run in progress")
       return send(201, await kickoff(run))

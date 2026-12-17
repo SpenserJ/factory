@@ -1,9 +1,24 @@
 import assert from "node:assert/strict"
-import { readFileSync, renameSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { setTimeout as wait } from "node:timers/promises"
 import { join } from "node:path"
 import test from "node:test"
 import { dev, fixture } from "./fixture.ts"
+
+test("older Runs remain readable but never retry using current configuration", async t => {
+  const { cli, adopt, home } = fixture(t)
+  const { workspace, sha } = adopt()
+  const id = crypto.randomUUID()
+  const log = join(home, "runs", `${id}.jsonl`)
+  mkdirSync(join(home, "runs"))
+  writeFileSync(log, "")
+  writeFileSync(join(home, "runs", `${id}.json`), JSON.stringify({
+    id, workspace, log, startingSha: sha, status: "failed", sessionId: "old", step: "implement",
+    pipeline: "dev", params: { issue: "example/app#1" }, key: { issue: "example/app#1" },
+  }))
+  assert.equal(JSON.parse((await cli("show", id)).stdout).sessionId, "old")
+  await assert.rejects(cli("retry", id), /original prompt/)
+})
 
 test("Retry after restart and process loss keeps each attempt and the original inputs", async t => {
   const { cli, adopt, configure } = fixture(t)
@@ -139,6 +154,18 @@ test("after two failed repairs the original ask remains as one plain Question", 
   assert.match(result.output, /Repair 1Repair 2$/)
   assert.equal(result.questions[0].message, "Working now: Which database?")
   assert.deepEqual(result.questions[0].items, [])
+})
+
+test("a Handoff cannot finish a turn with unresolved Questions until repaired", async t => {
+  const { cli, adopt } = fixture(t)
+  const { workspace } = adopt()
+  writeFileSync(join(workspace, "finish"), "conflict")
+  const { id } = JSON.parse((await cli("queue", "dev", "app#4", "--workspace", workspace)).stdout)
+  const show = async () => JSON.parse((await cli("show", id)).stdout)
+  for (let i = 0; i < 20 && (await show()).status === "running"; i++) await wait(50)
+  const result = await show()
+  assert.equal(result.status, "done")
+  assert.equal(result.output, "Working nowRepair 1")
 })
 
 test("truncated output cannot complete a Step", async t => {

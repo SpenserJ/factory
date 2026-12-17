@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict"
-import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs"
 import { createInterface } from "node:readline"
 import { setTimeout as wait } from "node:timers/promises"
 
@@ -35,7 +35,10 @@ for await (const line of createInterface({ input: process.stdin })) {
     assert.equal(params.sessionId, sessionId)
     const message = params.prompt[0].text
     if (message.startsWith("Repair ") && message.includes("HANDOFF.md")) {
-      assert.match(message, /Incomplete Handoff/)
+      if (questions) {
+        assert.match(message, /not both/)
+        unlinkSync(questions)
+      } else assert.match(message, /Incomplete Handoff/)
       send({ method: "session/update", params: { sessionId, update: {
         sessionUpdate: "agent_message_chunk", content: { type: "text", text: `Repair ${++repairs}` },
       } } })
@@ -74,6 +77,10 @@ for await (const line of createInterface({ input: process.stdin })) {
     while (!existsSync("finish")) await wait(25)
     const mode = readFileSync("finish", "utf8")
     if (mode === "exit") process.exit(1)
+    if (mode === "conflict") {
+      questions = instructions.match(/\.factory\/[\w/-]+\/QUESTIONS\.json/)[0]
+      writeFileSync(questions, "{}")
+    }
     if (mode === "file" || mode === "broken") {
       if (mode === "broken") chunk(": Which database?")
       questions = instructions.match(/\.factory\/[\w/-]+\/QUESTIONS\.json/)[0]

@@ -111,7 +111,7 @@ function QuestionCard({ run, question }: { run: string, question: Question }) {
 function Session({ run }: { run: Run }) {
   const details = useQuery(outputQuery(run.id, run.attempts?.length ?? 0))
   const action = useMutation({
-    mutationFn: (command: string) => request(`/${command}/${run.id}`, "POST"),
+    mutationFn: (command: string) => request(`/${command}/${run.id}/${run.attempts?.length ?? 0}`, "POST"),
     onSettled: refresh,
   })
   const command = run.status === "blocked" ? "clear" : run.status === "failed" ? "retry" : "stop-step"

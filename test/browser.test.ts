@@ -5,6 +5,25 @@ import test from "node:test"
 import { chromium } from "playwright"
 import { fixture } from "./fixture.ts"
 
+test("a delayed Stop Step cannot interrupt a fresh retry", async t => {
+  const { cli, adopt } = fixture(t)
+  const { workspace } = adopt()
+  const { id } = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout)
+  const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL })
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  page.setDefaultTimeout(5000)
+  await page.goto((await cli("open", "--print")).stdout.trim())
+  await page.route("**/stop-step/**", async route => {
+    await cli("stop-step", id)
+    await cli("retry", id)
+    await route.continue()
+  })
+  await page.getByRole("button", { name: "Stop Step" }).click()
+  await page.getByRole("alert").filter({ hasText: /attempt changed/i }).waitFor()
+  assert.equal(JSON.parse((await cli("show", id)).stdout).status, "running")
+})
+
 test("Stop Step, Retry and Clear keep earlier attempts separate from fresh output", async t => {
   const { cli, adopt } = fixture(t)
   const { workspace } = adopt()

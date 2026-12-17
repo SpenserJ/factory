@@ -62,6 +62,7 @@ export async function prepare(record: RequestRecord | Run, path: string | undefi
   if (!path || !isAbsolute(path)) throw Error("Supply an absolute Workspace path")
   const workspace = realpathSync(path)
   const previous = "status" in record ? record : undefined
+  if (previous && !previous.inputs) throw Error("Cannot recover this Step: the original prompt was not saved")
   const step = previous?.inputs
     ? { ...previous.inputs, startingSha: previous.startingSha, name: previous.step }
     : initialInputs(record, workspace)
@@ -156,6 +157,7 @@ Include the sections ## Produced, ## Decisions and why, and ## Open items.
           await session.prompt(message)
           if (existsSync(join(workspace, handoff))) {
             try {
+              if (existsSync(file)) throw Error("Write either a Handoff or Questions, not both. Remove the other file.")
               return completion(run, readFileSync(join(workspace, handoff), "utf8"))
             } catch (error) {
               if (repairs++ >= 2) throw error
