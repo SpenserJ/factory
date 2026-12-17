@@ -5,10 +5,11 @@ import { execFileSync, spawn } from "node:child_process"
 import { fileURLToPath } from "node:url"
 import { setTimeout as wait } from "node:timers/promises"
 import { createInterface } from "node:readline/promises"
+import { Command, InvalidArgumentError, Option } from "commander"
 import { resolveRequest } from "@factory/shared"
-import { loadConfig, origin, tokenPath } from "@factory/shared/local"
 
 async function api(method: string, path: string, body?: unknown) {
+  const { origin, tokenPath } = await import("@factory/shared/local")
   for (let attempt = 0; attempt < 60; attempt++) {
     try {
       const token = readFileSync(tokenPath, "utf8")
@@ -32,38 +33,8 @@ async function api(method: string, path: string, body?: unknown) {
   throw Error("Daemon unavailable. Run factory serve for details.")
 }
 
-async function main([command, ...args]: string[]) {
-  if (command === "serve") {
-    await import("../daemon/main.ts")
-    return
-  }
-  if (command === "open") {
-    const url = String(await api("POST", "/open"))
-    if (args.includes("--print")) console.log(url)
-    else execFileSync(process.platform === "darwin" ? "open" : "xdg-open", [url])
-    return
-  }
-  if (command === "stop") return api("POST", "/stop")
-  if (command && ["stop-step", "retry", "clear"].includes(command) && args.length === 1)
-    return api("POST", `/${command}/${encodeURIComponent(args[0]!)}`)
-  if (command === "list") return api("GET", "/tasks")
-  if (command === "show" && args.length === 1) return api("GET", `/runs/${encodeURIComponent(args[0]!)}`)
-  if (command === "remove" && args.length === 1) return api("DELETE", `/paused/${encodeURIComponent(args[0]!)}`)
-  const index = args.indexOf("--workspace")
-  let workspace
-  if (index >= 0) {
-    const path = args.splice(index, 2)[1]
-    if (!path?.trim() || path.startsWith("--")) throw Error("Missing Workspace path")
-    workspace = resolve(path)
-  }
-  if (command === "start" && args.length === 1)
-    return api("POST", `/start/${encodeURIComponent(args[0]!)}`, { workspace })
-  if (command !== "queue")
-    throw Error("Usage: factory queue [--paused] <pipeline> [params...] [--workspace <path>]")
-  const paused = args.includes("--paused")
-  if (paused) args.splice(args.indexOf("--paused"), 1)
-  const pipeline = args.shift()
-  if (!pipeline) throw Error("Missing Pipeline name")
+async function queue(pipeline: string, args: string[], paused: boolean, workspace?: string) {
+  const { loadConfig } = await import("@factory/shared/local")
   const config = loadConfig()
   if (process.stdin.isTTY && Object.hasOwn(config.pipelines, pipeline)) {
     const rl = createInterface({ input: process.stdin, output: process.stderr })
@@ -78,9 +49,59 @@ async function main([command, ...args]: string[]) {
   return api("POST", paused ? "/paused" : "/queue", { pipeline, args, workspace })
 }
 
-main(process.argv.slice(2)).then(result => {
+async function print(request: Promise<unknown>) {
+  const result = await request
   if (result !== undefined) console.log(JSON.stringify(result))
-}).catch(error => {
+}
+
+function workspaceOption() {
+  return new Option("--workspace <path>", "Path to an existing Workspace").argParser(path => {
+    if (!path.trim() || path.startsWith("-")) throw new InvalidArgumentError("Missing Workspace path")
+    return resolve(path)
+  })
+}
+
+const cli = new Command("factory").enablePositionalOptions().showHelpAfterError().helpCommand(false)
+
+cli.command("serve").description("Run the daemon in the foreground")
+  .action(async () => { await import("../daemon/main.ts") })
+cli.command("open").description("Open the dashboard")
+  .option("--print", "Print the login URL instead of opening a browser")
+  .action(async options => {
+    const url = String(await api("POST", "/open"))
+    if (options.print) console.log(url)
+    else execFileSync(process.platform === "darwin" ? "open" : "xdg-open", [url])
+  })
+cli.command("stop").description("Stop the daemon").action(() => print(api("POST", "/stop")))
+cli.command("list").description("List paused requests and Runs").action(() => print(api("GET", "/tasks")))
+cli.command("start").description("Start a paused request")
+  .argument("<id>", "Paused request ID")
+  .addOption(workspaceOption())
+  .action((id, { workspace }) => print(api("POST", `/start/${encodeURIComponent(id)}`, { workspace })))
+cli.command("queue").description("Queue a Task")
+  .argument("<pipeline>", "Pipeline name", value => {
+    if (!value.trim()) throw new InvalidArgumentError("Missing Pipeline name")
+    return value
+  })
+  .argument("[params...]", "Pipeline parameters in order")
+  .option("--paused", "Save the request without starting it")
+  .addOption(workspaceOption())
+  .addHelpText("after", "\nPut -- before option-like parameters to pass them literally, e.g. factory queue dev app#1 -- --paused.")
+  .action((pipeline, params, options) => print(queue(pipeline, params, options.paused, options.workspace)))
+
+for (const [command, description, method, path] of [
+  ["show", "Show a Run", "GET", "runs"],
+  ["remove", "Remove a paused request", "DELETE", "paused"],
+  ["stop-step", "Stop the current Step", "POST", "stop-step"],
+  ["retry", "Retry a failed Step", "POST", "retry"],
+  ["clear", "Resume a blocked Step", "POST", "clear"],
+] as const) {
+  cli.command(command).description(description)
+    .argument("<id>", command === "remove" ? "Paused request ID" : "Run ID")
+    .action(id => print(api(method, `/${path}/${encodeURIComponent(id)}`)))
+}
+
+cli.parseAsync().catch(error => {
   console.error(error.message)
   process.exitCode = 1
 })
