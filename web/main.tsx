@@ -1,4 +1,4 @@
-import React, { useEffect } from "react"
+import { useEffect } from "react"
 import { createRoot } from "react-dom/client"
 import { QueryClient, QueryClientProvider, useMutation, useQuery } from "@tanstack/react-query"
 import type { RequestRecord, Run } from "@factory/shared"
@@ -29,20 +29,36 @@ function Controls({ task }: { task: RequestRecord }) {
     <label>Workspace path <input required name="workspace" defaultValue={task.workspace} /></label>
     <button disabled={action.isPending}>Start</button>
     <button type="button" disabled={action.isPending} onClick={() => action.mutate(undefined)}>Remove</button>
-    {action.error && <p role="alert">{action.error.message}</p>}
+    {(action.error || task.error) && <p role="alert">{action.error?.message ?? task.error}</p>}
   </form>
 }
 
+function outputQuery(id: string) {
+  return {
+    queryKey: ["run", id],
+    queryFn: async (): Promise<string> => (await request(`/runs/${id}`)).output,
+    staleTime: Infinity,
+  }
+}
+
+async function appendOutput({ id, offset, text }: { id: string, offset: number, text: string }) {
+  const query = outputQuery(id)
+  // A chunk can arrive while the initial or reconnect snapshot is in flight.
+  await client.ensureQueryData(query)
+  if (client.isFetching(query)) await client.fetchQuery({ ...query, staleTime: 0 })
+  const output = client.getQueryData<string>(query.queryKey) ?? ""
+  if (output.length === offset) client.setQueryData(query.queryKey, output + text)
+  else if (output.length < offset) await client.invalidateQueries(query)
+}
+
 function Session({ run }: { run: Run }) {
-  const details = useQuery<Run & { output: string }>({
-    queryKey: ["run", run.id], queryFn: () => request(`/runs/${run.id}`),
-  })
+  const details = useQuery(outputQuery(run.id))
   return <section>
     <h2>{run.step}: {run.status}</h2>
     <div>{run.workspace}</div>
     <div>Session <code>{run.sessionId}</code> at <code>{run.startingSha.slice(0, 12)}</code></div>
     {details.error && <p role="alert">{details.error.message}</p>}
-    <pre>{details.data?.output}</pre>
+    <pre>{details.data}</pre>
     {run.error && <p role="alert">{run.error}</p>}
     {run.handoff && <><h3>Handoff</h3><pre>{run.handoff}</pre></>}
   </section>
@@ -55,7 +71,7 @@ function Tasks() {
     events.onmessage = event => {
       if (event.data === "connected") void client.invalidateQueries()
       else if (event.data === "changed") void refresh()
-      else void client.invalidateQueries({ queryKey: ["run", event.data] })
+      else void appendOutput(JSON.parse(event.data)).catch(refresh)
     }
     return () => events.close()
   }, [])

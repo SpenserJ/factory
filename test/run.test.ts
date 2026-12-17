@@ -1,9 +1,18 @@
 import assert from "node:assert/strict"
-import { readFileSync, writeFileSync } from "node:fs"
+import { readFileSync, renameSync, writeFileSync } from "node:fs"
 import { setTimeout as wait } from "node:timers/promises"
 import { join } from "node:path"
 import test from "node:test"
-import { fixture } from "./fixture.ts"
+import { dev, fixture } from "./fixture.ts"
+
+test("the declared repo's spelling takes precedence over the Workspace root", async t => {
+  const { cli, configure, adopt } = fixture(t)
+  const { workspace, sha } = adopt()
+  renameSync(join(workspace, "example"), join(workspace, "Example"))
+  configure({ dev: { ...dev, repos: ["Example/app"] } })
+  const run = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout)
+  assert.equal(run.startingSha, sha)
+})
 
 test("setup errors preserve only a previously paused request", async t => {
   const { cli, home } = fixture(t)
@@ -11,7 +20,10 @@ test("setup errors preserve only a previously paused request", async t => {
   await assert.rejects(cli("queue", "dev", "app#1", "--workspace", missing), /ENOENT/)
   const paused = JSON.parse((await cli("queue", "--paused", "dev", "app#1")).stdout)
   await assert.rejects(cli("start", paused.id, "--workspace", missing), /ENOENT/)
-  assert.deepEqual(JSON.parse((await cli("list")).stdout), [paused])
+  await cli("stop")
+  const [retained] = JSON.parse((await cli("list")).stdout)
+  assert.equal(retained.id, paused.id)
+  assert.match(retained.error, /ENOENT/)
 })
 
 test("concurrent kickoff excludes the same Task but never waits for another Task to finish", async t => {
@@ -25,9 +37,10 @@ test("concurrent kickoff excludes the same Task but never waits for another Task
   const paused = JSON.parse((await cli("queue", "--paused", "dev", "app#2", "--workspace", next.workspace)).stdout)
   writeFileSync(join(next.workspace, "reject"), "")
   await assert.rejects(cli("start", paused.id), /Session refused/)
-  assert.deepEqual(JSON.parse((await cli("list")).stdout)[1], paused)
+  assert.match(JSON.parse((await cli("list")).stdout)[1].error, /Session refused/)
   const other = adopt()
-  await cli("start", paused.id, "--workspace", other.workspace)
+  const started = await cli("start", paused.id, "--workspace", other.workspace)
+  assert.equal(JSON.parse(started.stdout).error, undefined)
   assert.deepEqual(JSON.parse((await cli("list")).stdout).map((r: { status: string }) => r.status), ["running", "running"])
 })
 
@@ -50,10 +63,11 @@ test("immediate kickoff records the Session, repo HEAD, live output and durable 
   assert.equal(completed.output, "Working now")
 })
 
-test("an idle turn cannot complete a Step without a Handoff", async t => {
+for (const [mode, reason] of [["idle", /without a Handoff/], ["truncated", /Incomplete Handoff/]] as const)
+test(`${mode} output cannot complete a Step`, async t => {
   const { cli, adopt } = fixture(t)
   const { workspace } = adopt()
-  writeFileSync(join(workspace, "finish"), "idle")
+  writeFileSync(join(workspace, "finish"), mode)
   const run = JSON.parse((await cli("queue", "dev", "app#4", "--workspace", workspace)).stdout)
   let result = run
   for (let i = 0; i < 20 && result.status === "running"; i++) {
@@ -61,5 +75,5 @@ test("an idle turn cannot complete a Step without a Handoff", async t => {
     result = JSON.parse((await cli("show", run.id)).stdout)
   }
   assert.equal(result.status, "failed")
-  assert.match(result.error, /without a Handoff/)
+  assert.match(result.error, reason)
 })

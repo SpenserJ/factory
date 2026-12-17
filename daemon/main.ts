@@ -43,7 +43,8 @@ function saveRun(run: Run) {
 async function kickoff(record: RequestRecord, path = record.workspace) {
   starting.add(record)
   try {
-    const session = await prepare(record, path, shutdown.signal, () => notify(record.id))
+    const session = await prepare(record, path, shutdown.signal, (offset, text) =>
+      notify(JSON.stringify({ id: record.id, offset, text })))
     try {
       saveRun(session.run)
     } catch (error) {
@@ -57,6 +58,12 @@ async function kickoff(record: RequestRecord, path = record.workspace) {
     }
     void session.execute().then(saveRun).catch(console.error)
     return session.run
+  } catch (error) {
+    if (records.includes(record)) {
+      const message = error instanceof Error ? error.message : String(error)
+      save(records.map(r => r === record ? { ...record, error: message } : r))
+    }
+    throw error
   } finally {
     starting.delete(record)
   }

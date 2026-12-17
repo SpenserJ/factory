@@ -23,12 +23,18 @@ for await (const line of createInterface({ input: process.stdin })) {
     assert.match(message, /\/implement/)
     const instructions = readFileSync(contract, "utf8")
     const handoff = instructions.match(/\.factory\/[\w/-]+\/HANDOFF\.md/)[0]
-    send({ method: "session/update", params: { sessionId, update: {
-      sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Working now" },
+    const chunk = text => send({ method: "session/update", params: { sessionId, update: {
+      sessionUpdate: "agent_message_chunk", content: { type: "text", text },
     } } })
+    chunk("Working now")
+    while (!existsSync("continue") && !existsSync("finish")) await wait(25)
+    if (existsSync("continue")) chunk(", still running")
     while (!existsSync("finish")) await wait(25)
-    if (readFileSync("finish", "utf8") !== "idle")
-      writeFileSync(handoff, "---\nstatus: done\nproduced: []\n---\n## Produced\nNothing\n## Decisions and why\nNo changes needed\n## Open items\nNone\n")
+    const mode = readFileSync("finish", "utf8")
+    const header = "---\nstatus: done\nproduced: []\n---\n"
+    if (mode !== "idle")
+      writeFileSync(handoff, mode === "truncated" ? header :
+        header + "## Produced\nNothing\n## Decisions and why\nNo changes needed\n## Open items\nNone\n")
     send({ id, result: { stopReason: "end_turn" } })
   }
 }
