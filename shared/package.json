@@ -1,0 +1,7 @@
+{
+  "name": "@factory/shared",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./index.ts", "./local": "./local.ts" },
+  "dependencies": { "zod": "^4" }
+}
