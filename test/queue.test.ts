@@ -4,6 +4,22 @@ import { join } from "node:path"
 import test from "node:test"
 import { dev, fixture } from "./fixture.ts"
 
+test("queue separates options from string parameters and passes everything after -- literally", async t => {
+  const { cli, configure, adopt } = fixture(t)
+  const { workspace } = adopt()
+  const string = { type: "string" }
+  configure({ dev: { ...dev, params: { ...dev.params, value: string, first: string, second: string } } })
+  const { stdout } = await cli("queue", "--paused", "dev", "app#27", "--workspace", workspace,
+    "001", "false", "--", "--help", "--paused")
+  const request = JSON.parse(stdout)
+  assert.equal(request.workspace, workspace)
+  assert.deepEqual(request.params, {
+    issue: "example/app#27", note: "001", value: "false", first: "--help", second: "--paused",
+  })
+  assert.deepEqual(JSON.parse((await cli("list")).stdout), [request])
+  await assert.rejects(cli("queue", "dev", "app#28", "--paused", "false", "001", "a", "b", "c"), /too many parameters/i)
+})
+
 for (const xdg of ["custom", "", "relative"]) {
   test(`queue reads ${xdg === "custom" ? "XDG config" : `~/.config for ${xdg || "empty"} XDG_CONFIG_HOME`}`, async t => {
     const { home, cli, env } = fixture(t)
