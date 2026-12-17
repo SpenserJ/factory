@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { setTimeout as wait } from "node:timers/promises"
 import { join } from "node:path"
 import test from "node:test"
@@ -110,9 +110,9 @@ test("immediate kickoff records the Session, repo HEAD, live output and durable 
   const { cli, adopt } = fixture(t)
   const { workspace, sha } = adopt()
   const run = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout)
-  assert.equal(run.sessionId, "assigned-by-copilot")
+  assert.match(run.sessionId, /^copilot-\d+$/)
   assert.equal(run.startingSha, sha)
-  assert.equal(readFileSync(join(workspace, ".factory", run.id, "BRIEF.md"), "utf8").trim(), "Fix example/app#1")
+  assert.equal(readFileSync(join(workspace, ".factory/runs", run.id, "BRIEF.md"), "utf8").trim(), "Fix example/app#1")
   const show = async () => JSON.parse((await cli("show", run.id)).stdout)
   for (let i = 0; i < 20 && !(await show()).output; i++) await wait(50)
   assert.equal((await show()).output, "Working now")
@@ -123,6 +123,98 @@ test("immediate kickoff records the Session, repo HEAD, live output and durable 
   assert.equal(completed.status, "done")
   assert.match(completed.handoff, /No changes needed/)
   assert.equal(completed.output, "Working now")
+})
+
+test("an interrupted launch does not report the previous Step's Session or output", async t => {
+  const { cli, configure, adopt } = fixture(t)
+  const { workspace } = adopt()
+  configure({ dev: { ...dev, items: [...dev.items, { kind: "step", name: "next", prompt: "/next" }] } })
+  writeFileSync(join(workspace, "finish"), "hold-next")
+  const { id } = JSON.parse((await cli("queue", "dev", "app#7", "--workspace", workspace)).stdout)
+  const starting = join(workspace, "starting-next")
+  for (let i = 0; i < 60 && !existsSync(starting); i++) await wait(50)
+  assert.ok(existsSync(starting))
+  const run = JSON.parse((await cli("show", id)).stdout)
+  assert.equal(run.step, "next")
+  assert.equal(run.output, "")
+  assert.ok(!run.sessionId && !run.handoff)
+  await cli("stop")
+  const stopped = JSON.parse((await cli("show", id)).stdout)
+  assert.equal(stopped.step, "next")
+  assert.equal(stopped.steps[0].status, "done")
+  assert.equal(stopped.steps[1].status, "failed")
+})
+
+test("Clear resumes the blocked Step and passes its successful attempt to the next Step", async t => {
+  const { cli, adopt, configure } = fixture(t)
+  const { workspace } = adopt()
+  configure({ dev: { ...dev, items: [...dev.items,
+    { kind: "step", name: "review", prompt: "/review", model: "sonnet", skipHandoffs: ["implement"] },
+    { kind: "step", name: "finish", prompt: "/finish" },
+  ] } })
+  writeFileSync(join(workspace, "finish"), "")
+  writeFileSync(join(workspace, "block-review"), "")
+  const { id } = JSON.parse((await cli("queue", "dev", "app#8", "--workspace", workspace)).stdout)
+  async function settled() {
+    for (let i = 0; i < 20; i++) {
+      const run = JSON.parse((await cli("show", id)).stdout)
+      if (run.status !== "running") return run
+      await wait(50)
+    }
+    assert.fail("Pipeline did not settle")
+  }
+  const blocked = await settled()
+  assert.equal(blocked.step, "review")
+  assert.equal(blocked.status, "blocked")
+  await cli("stop")
+  configure({})
+  renameSync(join(workspace, "block-review"), join(workspace, "cleared"))
+  await cli("clear", id)
+  const done = await settled()
+  assert.equal(done.status, "done")
+  const [implement, review, finish] = done.steps
+  assert.equal(implement.sessionId, blocked.steps[0].sessionId)
+  assert.equal(review.attempts[0].log, blocked.log)
+  assert.equal(review.output, "Read blocked Handoff")
+  assert.equal(review.model, "sonnet")
+  assert.ok(!review.contract.includes(implement.log))
+  assert.ok(finish.contract.includes(review.log) && !finish.contract.includes(blocked.log))
+  assert.ok(finish.contract.includes(`${review.folder}/review/HANDOFF.md`))
+})
+
+test("fresh Steps receive only the selected earlier Handoffs and logs", async t => {
+  const { cli, configure, adopt } = fixture(t)
+  const { workspace } = adopt()
+  configure({ dev: { ...dev, items: [...dev.items,
+    { kind: "step", name: "review", prompt: "/review {{.issue}}", model: "sonnet", skipHandoffs: ["implement"] },
+    { kind: "step", name: "finish", prompt: "/finish" },
+  ] } })
+  writeFileSync(join(workspace, "finish"), "")
+  const { id } = JSON.parse((await cli("queue", "dev", "app#5", "--workspace", workspace)).stdout)
+  const show = async () => JSON.parse((await cli("show", id)).stdout)
+  let run = await show()
+  for (let i = 0; i < 20 && run.status === "running"; i++) {
+    await wait(50)
+    run = await show()
+  }
+  assert.equal(run.status, "done", run.error)
+  await cli("stop")
+  const { steps } = await show()
+  assert.deepEqual(steps.map((s: { output: string }) => s.output), ["Working now", "/review example/app#5", "/finish"])
+  assert.equal(new Set(steps.map((s: { sessionId: string }) => s.sessionId)).size, 3)
+  const folder = `.factory/runs/${id}`
+  const received = (name: string) => JSON.parse(readFileSync(
+    join(workspace, folder, "steps", name, "HANDOFF.md.received"), "utf8"))
+  const review = received("review")
+  assert.deepEqual(review.args, ["--model", "sonnet"])
+  assert.ok(review.instructions.includes(`${folder}/BRIEF.md`))
+  assert.ok(!review.instructions.includes("implement") && !review.instructions.includes(steps[0].log))
+  const finish = received("finish")
+  assert.deepEqual(finish.args, [])
+  for (const step of steps.slice(0, 2)) {
+    assert.ok(finish.instructions.includes(`${folder}/steps/${step.name}/HANDOFF.md`))
+    assert.ok(finish.instructions.includes(step.log))
+  }
 })
 
 test("an idle turn waits for a reply without completing the Step", async t => {
@@ -168,18 +260,26 @@ test("a Handoff cannot finish a turn with unresolved Questions until repaired", 
   assert.equal(result.output, "Working nowRepair 1")
 })
 
-test("truncated output cannot complete a Step", async t => {
-  const { cli, adopt } = fixture(t)
+for (const [mode, reason] of [["truncated", /Incomplete Handoff/],
+  ["empty", /Incomplete Handoff/], ["fenced", /Incomplete Handoff/],
+  ["blocked", null], ["failed", null]] as const)
+test(`${mode} output cannot advance the Pipeline`, async t => {
+  const { cli, adopt, configure } = fixture(t)
+  configure({ dev: { ...dev, items: [...dev.items, { kind: "step", name: "next", prompt: "/next" }] } })
   const { workspace } = adopt()
-  writeFileSync(join(workspace, "finish"), "truncated")
+  writeFileSync(join(workspace, "finish"), mode)
   const run = JSON.parse((await cli("queue", "dev", "app#4", "--workspace", workspace)).stdout)
   let result = run
   for (let i = 0; i < 20 && result.status === "running"; i++) {
     await wait(50)
     result = JSON.parse((await cli("show", run.id)).stdout)
   }
-  assert.equal(result.status, "failed")
-  assert.match(result.error, /Incomplete Handoff/)
-  assert.equal(result.output, "Working nowRepair 1Repair 2")
-  assert.match(result.handoff, /status: failed/)
+  assert.equal(result.status, mode === "blocked" ? "blocked" : "failed")
+  if (reason) {
+    assert.match(result.error, reason)
+    assert.equal(result.output, "Working nowRepair 1Repair 2")
+    assert.match(result.handoff, /status: failed/)
+  } else assert.ok(result.steps[0].handoff.includes(`status: ${mode}`))
+  assert.equal(result.steps[1].status, "pending")
+  assert.equal(result.steps[1].sessionId, undefined)
 })

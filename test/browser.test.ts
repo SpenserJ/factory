@@ -3,7 +3,30 @@ import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import test from "node:test"
 import { chromium } from "playwright"
-import { fixture } from "./fixture.ts"
+import { dev, fixture } from "./fixture.ts"
+
+test("Task flow shows each Step's inputs, status and separate output", async t => {
+  const { cli, configure, adopt } = fixture(t)
+  const { workspace } = adopt()
+  configure({ dev: { ...dev, items: [...dev.items,
+    { kind: "step", name: "review", prompt: "/review {{.issue}}", model: "sonnet" },
+  ] } })
+  await cli("queue", "dev", "app#6", "--workspace", workspace)
+  const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL })
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  page.setDefaultTimeout(5000)
+  await page.goto((await cli("open", "--print")).stdout.trim())
+  await page.getByText("review: pending").waitFor()
+  writeFileSync(join(workspace, "finish"), "")
+  await page.getByText("review: done").waitFor()
+  const review = page.getByRole("listitem").filter({ hasText: "review: done" })
+  await review.getByText("Inputs").click()
+  for (const value of ["Fix example/app#6", "sonnet", "implement/HANDOFF.md", ".implement.jsonl"])
+    await review.getByText(value).first().waitFor()
+  await review.getByText("/review example/app#6", { exact: true }).waitFor()
+  assert.equal(await review.getByText("Working now").count(), 0)
+})
 
 test("a delayed Stop Step cannot interrupt a fresh retry", async t => {
   const { cli, adopt } = fixture(t)
@@ -90,7 +113,8 @@ test("preview one reply for all items and answer the native Question in place", 
 })
 
 test("a repaired Questions file continues the Session with one labeled message", async t => {
-  const { cli, adopt } = fixture(t)
+  const { cli, adopt, configure } = fixture(t)
+  configure({ dev: { ...dev, items: [...dev.items, { kind: "step", name: "review", prompt: "/review" }] } })
   const { workspace } = adopt()
   writeFileSync(join(workspace, "finish"), "file")
   await cli("queue", "dev", "app#5", "--workspace", workspace)
@@ -100,11 +124,14 @@ test("a repaired Questions file continues the Session with one labeled message",
   page.setDefaultTimeout(5000)
   await page.goto((await cli("open", "--print")).stdout.trim())
   await page.getByText(/Local only/).waitFor()
+  await page.getByText("review: pending").waitFor()
+  writeFileSync(join(workspace, "finish"), "")
   await page.getByText("Use recommendation").click()
   await page.getByLabel("Reason").fill("No server")
   await page.getByText("Preview reply").click()
   await page.getByText("Send reply").click()
   await page.getByText("implement: done").waitFor()
+  await page.getByText("review: done").waitFor()
 })
 
 test("browser Start reports setup errors, then streams the Step through its Handoff", async t => {

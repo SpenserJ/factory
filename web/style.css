@@ -18,6 +18,12 @@ button { background: white; padding: .5rem .8rem; border: 1px solid #d1a8a8; bor
 button, [role=alert] { color: #962828; }
 button:hover { background: #fff1f1; }
 section { width: 100%; min-width: 0; }
+ol { list-style: none; padding: 0; }
+li { position: relative; border: 1px solid #dae0ec; border-radius: .5rem; padding: 1rem; }
+li + li { margin-top: 2rem; }
+li + li::before { content: "\2193"; position: absolute; top: -2rem; left: 50%; color: #46628b; font-size: 1.25rem; }
+h2 { margin: 0; font-size: 1.1rem; }
+summary { cursor: pointer; color: #204578; }
 pre { white-space: pre-wrap; max-height: 26rem; overflow: auto; padding: .75rem; background: #f6f7fa; }
 input { padding: .5rem; margin-right: .5rem; }
 button:first-of-type { color: #204578; border-color: #9ab3d5; margin-right: .5rem; }
