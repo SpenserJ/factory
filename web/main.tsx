@@ -52,15 +52,20 @@ async function appendOutput({ id, offset, text }: { id: string, offset: number, 
 }
 
 function QuestionCard({ run, question }: { run: string, question: Question }) {
-  const [answers, setAnswers] = useState<Answers>({})
+  const [drafts, setDrafts] = useState<Record<string, { selected: string[], text: string }>>({})
+  const fields: Question["items"] = question.items.length ? question.items : [{ id: "reply", prompt: "Reply" }]
+  const answers: Answers = Object.fromEntries(fields.map(({ id, multiSelect }) => {
+    const draft = drafts[id]
+    const values = [...(draft?.selected ?? [])]
+    if (draft?.text?.trim()) values.push(draft.text.trim())
+    return [id, multiSelect ? values : values[0] ?? ""]
+  }))
   const [preview, setPreview] = useState(false)
   const send = useMutation({
     mutationFn: () => request(`/answer/${run}/${question.id}`, "POST", answers),
     onSettled: refresh,
   })
-  const fields: Question["items"] = question.items.length ? question.items : [{ id: "reply", prompt: "Reply" }]
-  const complete = fields.every(({ id }) => Object.hasOwn(answers, id) &&
-    [answers[id]].flat().some(value => value?.trim()))
+  const complete = Object.values(answers).every(answer => answer.length > 0)
   return <div className="question">
     <h3>{question.message}</h3>
     {preview ? <>
@@ -69,26 +74,26 @@ function QuestionCard({ run, question }: { run: string, question: Question }) {
       <button disabled={send.isPending} onClick={() => setPreview(false)}>Edit</button>
     </> : <>
       {fields.map(({ id, prompt, context, options = [], multiSelect, recommended }) => {
-        const selected = Object.hasOwn(answers, id) ? [answers[id]!].flat() : []
-        const custom = selected.filter(value => !options.some(option => option.id === value))
-        const choose = (values: string[]) => setAnswers({ ...answers, [id]: multiSelect ? values : values[0] ?? "" })
+        const { selected = [], text = "" } = drafts[id] ?? {}
+        const choose = (selected: string[], text: string) => setDrafts({ ...drafts, [id]: { selected, text } })
+        const suggested = recommended ? [recommended.answer].flat() : []
+        const isOption = (value: string) => options.some(option => option.id === value)
         return <fieldset key={id}>
           <legend>{prompt}</legend>
           {context && <p>{context}</p>}
           {recommended && <p>Recommended: {[recommended.answer].flat().join(", ")} {recommended.reason}
-            <button onClick={() => choose([recommended.answer].flat())}>Use recommendation</button></p>}
+            <button onClick={() => choose(suggested.filter(isOption),
+              suggested.filter(value => !isOption(value)).join("\n"))}>Use recommendation</button></p>}
           {options.map(option => <label key={option.id}>
             <input type={multiSelect ? "checkbox" : "radio"} name={`${question.id}:${id}`}
-              checked={selected.includes(option.id)} onChange={event => choose(!multiSelect ? [option.id] :
-                event.target.checked ? [...selected, option.id] : selected.filter(value => value !== option.id))} />
+              checked={selected.includes(option.id)} onChange={event => {
+                if (!multiSelect) choose([option.id], "")
+                else choose(event.target.checked ? [...selected, option.id] : selected.filter(value => value !== option.id), text)
+              }} />
             {option.label} {option.description}
           </label>)}
           <textarea aria-label={prompt} placeholder={options.length ? "Other answer" : "Your answer"}
-            value={custom.join("\n")} onChange={event => {
-              const text = event.target.value
-              const keep = multiSelect ? selected.filter(value => !custom.includes(value)) : []
-              choose(text ? [...keep, text] : keep)
-            }} />
+            value={text} onChange={event => choose(multiSelect ? selected : [], event.target.value)} />
         </fieldset>
       })}
       <button disabled={!complete} onClick={() => setPreview(true)}>Preview reply</button>
