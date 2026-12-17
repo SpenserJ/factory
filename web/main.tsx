@@ -58,8 +58,8 @@ function QuestionCard({ run, question }: { run: string, question: Question }) {
     const draft = drafts[id]
     const selected = draft?.selected ?? []
     const text = draft?.text?.trim() ?? ""
-    if (!multiSelect) return [id, selected[0] ?? text]
-    return [id, text ? [...selected, text] : selected]
+    const values = text ? [...selected, text] : selected
+    return [id, multiSelect ? values : values.join("\n")]
   }))
   const [preview, setPreview] = useState(false)
   const send = useMutation({
@@ -76,30 +76,30 @@ function QuestionCard({ run, question }: { run: string, question: Question }) {
     </> : <>
       {fields.map(({ id, prompt, context, options = [], multiSelect, recommended }) => {
         const { selected = [], text = "" } = drafts[id] ?? {}
-        const choose = (selected: string[], text: string) => setDrafts({ ...drafts, [id]: { selected, text } })
+        const update = (changes: { selected?: string[], text?: string }) =>
+          setDrafts({ ...drafts, [id]: { selected, text, ...changes } })
         const suggested = recommended ? [recommended.answer].flat() : []
         const isOption = (value: string) => options.some(option => option.id === value)
         return <fieldset key={id}>
           <legend>{prompt}</legend>
           {context && <p>{context}</p>}
           {recommended && <p>Recommended: {[recommended.answer].flat().join(", ")} {recommended.reason}
-            <button onClick={() => choose(suggested.filter(isOption),
-              suggested.filter(value => !isOption(value)).join("\n") || (multiSelect ? "" : text))}>Use recommendation</button></p>}
+            <button onClick={() => update({
+              selected: suggested.filter(isOption),
+              text: suggested.filter(value => !isOption(value)).join("\n") || text,
+            })}>Use recommendation</button></p>}
           {options.map(option => <label key={option.id}>
             <input type={multiSelect ? "checkbox" : "radio"} name={`${question.id}:${id}`}
               checked={selected.includes(option.id)} onChange={event => {
-                if (!multiSelect) choose([option.id], text)
-                else choose(event.target.checked ? [...selected, option.id] : selected.filter(value => value !== option.id), text)
+                if (!multiSelect) update({ selected: [option.id] })
+                else update({ selected: event.target.checked ? [...selected, option.id] : selected.filter(value => value !== option.id) })
               }} />
             {option.label} {option.description}
           </label>)}
-          {!multiSelect && options.length > 0 && <label>
-            <input type="radio" name={`${question.id}:${id}`} checked={!selected.length && !!drafts[id]}
-              onChange={() => choose([], text)} />
-            Custom answer
-          </label>}
-          <textarea aria-label={prompt} placeholder={options.length ? "Other answer" : "Your answer"}
-            value={text} onChange={event => choose(multiSelect ? selected : [], event.target.value)} />
+          {!multiSelect && selected.length > 0 &&
+            <button onClick={() => update({ selected: [] })}>Clear selection</button>}
+          <textarea aria-label={prompt} placeholder={options.length ? "Add context or write your own answer" : "Your answer"}
+            value={text} onChange={event => update({ text: event.target.value })} />
         </fieldset>
       })}
       <button disabled={!complete} onClick={() => setPreview(true)}>Preview reply</button>

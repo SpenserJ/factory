@@ -27,7 +27,9 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (existsSync("reject")) send({ id, error: { code: -32603, message: "Session refused" } })
     else send({ id, result: { sessionId } })
   } else if (id === "ask") {
-    assert.deepEqual(result, { action: "accept", content: { target: "stage", checks: ["unit", "web"], note: "Go ahead" } })
+    assert.deepEqual(result, { action: "accept", content: {
+      target: "stage\nWait until Friday", checks: ["unit", "web", "Run twice"], note: "Go ahead",
+    } })
     finish(promptId)
   } else if (method === "session/prompt") {
     assert.equal(params.sessionId, sessionId)
