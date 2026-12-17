@@ -1,0 +1,7 @@
+.question { border-top: 1px solid #dae0ec; margin-top: 1rem; }
+.question h3, .question p { white-space: pre-wrap; }
+fieldset { border: 1px solid #dae0ec; min-width: 0; border-radius: .5rem; margin: 0 0 1rem; }
+legend { font-weight: 600; }
+fieldset label { display: block; }
+fieldset button { margin-left: .5rem; }
+textarea { box-sizing: border-box; width: 100%; margin-top: .5rem; padding: .5rem; font: inherit; }
