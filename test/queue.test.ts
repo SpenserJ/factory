@@ -1,6 +1,21 @@
 import assert from "node:assert/strict"
+import { mkdirSync, renameSync } from "node:fs"
+import { join } from "node:path"
 import test from "node:test"
 import { dev, fixture } from "./fixture.ts"
+
+for (const xdg of ["custom", "", "relative"]) {
+  test(`queue reads ${xdg === "custom" ? "XDG config" : `~/.config for ${xdg || "empty"} XDG_CONFIG_HOME`}`, async t => {
+    const { home, cli, env } = fixture(t)
+    const root = join(home, xdg === "custom" ? "custom" : ".config")
+    const dir = join(root, "factory")
+    mkdirSync(dir, { recursive: true })
+    renameSync(join(home, "config.json"), join(dir, "config.json"))
+    Object.assign(env, { HOME: home, FACTORY_HOME: undefined, XDG_CONFIG_HOME: xdg === "custom" ? root : xdg })
+    const result = await cli("queue", "--paused", "dev", "app#1")
+    assert.equal(JSON.parse(result.stdout).key.issue, "example/app#1")
+  })
+}
 
 test("nested snippets inherit params and templated repos must resolve to repositories", async t => {
   const { cli, configure } = fixture(t)

@@ -4,7 +4,9 @@ The factory owns its Tasks and uses the [Suite](https://github.com/SpenserJ/work
 
 ## Try it
 
-Use Node 24 LTS and pnpm 10. Run `pnpm install` and `pnpm build` from this directory. Create `~/.factory/config.json` (or set `FACTORY_HOME` to a private directory containing `config.json`):
+Use Node 24 LTS and pnpm 10. Run `pnpm install` and `pnpm build` from this directory. Create `$XDG_CONFIG_HOME/factory/config.json`, defaulting to `~/.config/factory/config.json` when `XDG_CONFIG_HOME` is unset, empty or relative.
+
+Daemon state stays in `~/.factory`. For an isolated setup, `FACTORY_HOME` overrides both locations: the factory reads `$FACTORY_HOME/config.json` and stores state alongside it.
 
 ```json
 {
