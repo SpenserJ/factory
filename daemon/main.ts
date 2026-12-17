@@ -44,9 +44,8 @@ function saveRun(run: Run) {
 async function kickoff(record: RequestRecord | Run, path = record.workspace) {
   starting.add(record)
   try {
-    const attempt = "status" in record ? (record.attempts?.length ?? 0) + 1 : 0
-    const session = await prepare(record, path, shutdown.signal, (offset, text) =>
-      notify(JSON.stringify({ id: record.id, attempt, offset, text })), saveRun)
+    const session = await prepare(record, path, shutdown.signal, (step, attempt, offset, text) =>
+      notify(JSON.stringify({ id: record.id, step, attempt, offset, text })), saveRun)
     try {
       saveRun(session.run)
     } catch (error) {
@@ -141,7 +140,7 @@ const server = createServer(async (req, res) => {
       const [, command, id, expected] = recovery
       const run = runs.get(id!)
       if (!run) return send(404, "Run not found")
-      if (expected !== undefined && Number(expected) !== (run.attempts?.length ?? 0))
+      if (expected !== undefined && Number(expected) !== (run.generation ?? run.attempts?.length ?? 0))
         return send(409, "Step attempt changed. Refresh and try again.")
       if (command === "stop-step") {
         const session = active.get(run.id)

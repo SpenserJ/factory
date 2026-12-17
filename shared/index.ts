@@ -8,6 +8,7 @@ const request = z.strictObject({
   id: z.uuid(), pipeline: z.string(), params: z.record(z.string(), z.string()),
   key: z.record(z.string(), z.string()),
 })
+const status = z.enum(["running", "waiting", "done", "blocked", "failed"])
 const text = z.string().trim().min(1)
 const value = z.union([text, z.array(text).nonempty()])
 const questionItem = z.strictObject({
@@ -34,11 +35,19 @@ export function formatReply(items: Question["items"], reply: Answers) {
 }
 const attempt = z.strictObject({
   sessionId: z.string(), error: z.string().optional(), folder: z.string().optional(),
-  status: z.enum(["running", "waiting", "done", "blocked", "failed"]), log: z.string(),
+  status, log: z.string(),
   handoff: z.string().optional(),
 })
+const runStep = attempt.extend({
+  name: z.string(), prompt: z.string(), originalPrompt: z.string(), model: z.string().optional(),
+  skipHandoffs: z.array(z.string()).optional(), contract: z.string().optional(), folder: z.string(),
+  sessionId: z.string().optional(), status: status.or(z.literal("pending")), attempts: z.array(attempt),
+})
+export type RunStep = z.infer<typeof runStep>
 export const runSchema = request.extend(attempt.shape).extend({
   workspace: z.string(), startingSha: z.string(), step: z.string(),
+  contract: z.string().optional(),
+  steps: z.array(runStep).optional(), generation: z.int().optional(),
   inputs: z.strictObject({ brief: z.string(), prompt: z.string() }).optional(),
   attempts: z.array(attempt).optional(),
   questions: z.array(question).optional(),
@@ -79,6 +88,7 @@ const pipeline = z.strictObject({
   items: z.array(item).nonempty(),
 })
 const schema = z.strictObject({
+  defaultModel: text.optional(),
   defaultOwner: z.string().regex(/^[\w-]+$/).optional(),
   workspacesRoot: text.optional(),
   snippets: z.record(name, text).default({}),
@@ -136,6 +146,7 @@ export function parseConfig(raw: unknown) {
     if (!key.length || new Set(key).size !== key.length || key.some(k => !Object.hasOwn(p.params, k)))
       throw Error(`${id}: invalid key ${key.join(", ")}`)
     const earlier = new Set<string>()
+    const storageNames = new Set<string>()
     for (const repo of p.repos)
       if (!repo.includes("{{")) canonical("repo", repo, config.defaultOwner)
     const templates = [p.brief, ...p.repos]
@@ -154,12 +165,14 @@ export function parseConfig(raw: unknown) {
         item.kind === "step" ? [item] :
         item.kind === "wait" ? item.reactions?.map(r => r.step) ?? [] : []
       for (const s of steps) {
+        s.model ??= config.defaultModel
         templates.push(s.prompt)
         for (const skip of s.skipHandoffs ?? [])
           if (!earlier.has(skip)) throw Error(`${id}: not an earlier Step: ${skip}`)
       }
       for (const s of steps) {
-        if (earlier.has(s.name)) throw Error(`${id}: duplicate Step ${s.name}`)
+        if (storageNames.has(s.name.toLowerCase())) throw Error(`${id}: duplicate Step ${s.name}`)
+        storageNames.add(s.name.toLowerCase())
         earlier.add(s.name)
       }
     }
@@ -247,8 +260,7 @@ export function resolveRequest(config: Config, pipeline: string, args: string[])
   const repos = p.repos.map(repo => repoPath(render(repo), config.defaultOwner))
   for (const item of p.items)
     if (item.kind === "wait" && item.pr) canonical("pr", render(item.pr))
-  const first = p.items[0]!
-  const step = first.kind === "step" && p.items.length === 1
-    ? { name: first.name, prompt: render(first.prompt) } : undefined
-  return { pipeline, params, key, repos, brief: render(p.brief), step }
+  const steps = p.items.every(item => item.kind === "step")
+    ? p.items.map(item => ({ ...item, prompt: render(item.prompt) })) : undefined
+  return { pipeline, params, key, repos, brief: render(p.brief), steps }
 }

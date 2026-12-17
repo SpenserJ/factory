@@ -66,6 +66,8 @@ test("queue validates even unused pipelines and never prompts on pipes", async t
   const queue = (...args: string[]) => cli("queue", "--paused", "dev", ...args)
   configure({ dev, other: { ...dev, items: [...dev.items, ...dev.items] } })
   await assert.rejects(queue("app#1"), /other.*duplicate.*implement/i)
+  configure({ dev: { ...dev, items: [...dev.items, { kind: "step", name: "Implement", prompt: "/again" }] } })
+  await assert.rejects(queue("app#1"), /duplicate.*Implement/i)
   configure({ dev })
   await assert.rejects(queue(), /missing.*issue/i)
   await assert.rejects(queue("not-an-issue"), /invalid.*work-item/i)

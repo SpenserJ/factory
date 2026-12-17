@@ -4,16 +4,18 @@ import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs"
 import { createInterface } from "node:readline"
 import { setTimeout as wait } from "node:timers/promises"
 
-assert.deepEqual(process.argv.slice(2), ["--acp", "--stdio"])
-const sessionId = existsSync("retry") ? `retry-${process.pid}` : "assigned-by-copilot"
+assert.deepEqual(process.argv.slice(2, 4), ["--acp", "--stdio"])
+const sessionId = `copilot-${process.pid}`
 const send = body => console.log(JSON.stringify({ jsonrpc: "2.0", ...body }))
 let promptId, handoff, forms
 let questions, repairs = 0
 function finish(id, mode) {
-  const header = `---\nstatus: ${mode === "blocked" ? "blocked" : "done"}\nproduced: []\n---\n`
+  const status = ["blocked", "failed"].includes(mode) ? mode : "done"
+  const header = `---\nstatus: ${status}\nproduced: []\n---\n`
+  const sections = "## Produced\nNothing\n## Decisions and why\nNo changes needed\n## Open items\nNone\n"
   if (mode !== "idle")
-    writeFileSync(handoff, mode === "truncated" ? header :
-      header + "## Produced\nNothing\n## Decisions and why\nNo changes needed\n## Open items\nNone\n")
+    writeFileSync(handoff, header + (mode === "truncated" ? "" : mode === "fenced" ? `~~~md\n${sections}~~~\n`
+      : mode === "empty" ? sections.replace("Nothing", "") : sections))
   send({ id, result: { stopReason: "end_turn" } })
 }
 for await (const line of createInterface({ input: process.stdin })) {
@@ -24,6 +26,10 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (method === "session/new") {
     assert.equal(params.cwd, process.cwd())
     assert.deepEqual(params.mcpServers, [])
+    if (existsSync("hold-next")) {
+      writeFileSync("starting-next", "")
+      while (existsSync("hold-next")) await wait(25)
+    }
     if (existsSync("reject")) send({ id, error: { code: -32603, message: "Session refused" } })
     else send({ id, result: { sessionId } })
   } else if (id === "ask") {
@@ -64,26 +70,30 @@ for await (const line of createInterface({ input: process.stdin })) {
       continue
     }
     const contract = message.split("\n")[0].match(/\.factory\/[\w/-]+\.md/)[0]
-    assert.match(message, /\/implement/)
     if (existsSync("retry")) assert.ok(message.includes(readFileSync("retry", "utf8")))
     const instructions = readFileSync(contract, "utf8")
-    handoff = instructions.match(/\.factory\/[\w/-]+\/HANDOFF\.md/)[0]
+    const dir = message.match(/^Output: (\.factory\/[\w/-]+)$/m)[1]
+    handoff = `${dir}/HANDOFF.md`
+    writeFileSync(`${handoff}.received`, JSON.stringify({ message, instructions, args: process.argv.slice(4) }))
     const chunk = text => send({ method: "session/update", params: { sessionId, update: {
       sessionUpdate: "agent_message_chunk", content: { type: "text", text },
     } } })
-    chunk(message.includes("status: blocked") ? "Read blocked Handoff" : "Working now")
+    const assignment = message.match(/^\/.+$/m)[0]
+    chunk(message.includes("status: blocked") ? "Read blocked Handoff" :
+      assignment === "/implement" ? "Working now" : assignment)
     while (!existsSync("continue") && !existsSync("finish")) await wait(25)
     if (existsSync("continue")) chunk(", still running")
     while (!existsSync("finish")) await wait(25)
-    const mode = readFileSync("finish", "utf8")
+    const mode = existsSync("block-review") && assignment === "/review" ? "blocked" : readFileSync("finish", "utf8")
+    if (mode === "hold-next") writeFileSync("hold-next", "")
     if (mode === "exit") process.exit(1)
     if (mode === "conflict") {
-      questions = instructions.match(/\.factory\/[\w/-]+\/QUESTIONS\.json/)[0]
+      questions = `${dir}/QUESTIONS.json`
       writeFileSync(questions, "{}")
     }
     if (mode === "file" || mode === "broken") {
       if (mode === "broken") chunk(": Which database?")
-      questions = instructions.match(/\.factory\/[\w/-]+\/QUESTIONS\.json/)[0]
+      questions = `${dir}/QUESTIONS.json`
       writeFileSync(questions, "{}")
       finish(id, "idle")
     } else if (mode === "native") {
