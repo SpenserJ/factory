@@ -8,9 +8,34 @@ const request = z.strictObject({
   id: z.uuid(), pipeline: z.string(), params: z.record(z.string(), z.string()),
   key: z.record(z.string(), z.string()),
 })
+const text = z.string().trim().min(1)
+const value = z.union([text, z.array(text).nonempty()])
+const questionItem = z.strictObject({
+  id: text, prompt: text, context: z.string().optional(),
+  options: z.array(z.strictObject({ id: text, label: text, description: z.string().optional() })).optional(),
+  multiSelect: z.boolean().optional(),
+  recommended: z.strictObject({ answer: value, reason: z.string().optional() }).optional(),
+})
+export const questionsFile = z.strictObject({
+  message: text.optional(),
+  items: z.array(questionItem).nonempty().refine(items => new Set(items.map(i => i.id)).size === items.length,
+    "Question item IDs must be unique"),
+})
+const question = z.strictObject({ id: z.uuid(), message: z.string(), items: z.array(questionItem) })
+export type Question = z.infer<typeof question>
+export const answers = z.record(z.string(), value)
+export type Answers = z.infer<typeof answers>
+export function formatReply(items: Question["items"], reply: Answers) {
+  if (!items.length) return String(reply.reply)
+  return items.map(({ id, prompt }) => {
+    const answer = reply[id]
+    return `${id}: ${prompt}\n${Array.isArray(answer) ? answer.join(", ") : answer}`
+  }).join("\n\n")
+}
 export const runSchema = request.extend({
   workspace: z.string(), startingSha: z.string(), sessionId: z.string(), step: z.string(),
-  status: z.enum(["running", "done", "blocked", "failed"]), log: z.string(),
+  status: z.enum(["running", "waiting", "done", "blocked", "failed"]), log: z.string(),
+  questions: z.array(question).optional(),
   handoff: z.string().optional(),
 })
 export const paused = z.array(request)
@@ -18,7 +43,6 @@ export type RequestRecord = z.infer<typeof request>
 export type Run = z.infer<typeof runSchema>
 
 const name = z.string().regex(/^[a-zA-Z][\w-]*$/).refine(s => !(s in Object.prototype))
-const text = z.string().trim().min(1)
 const step = z.strictObject({
   kind: z.literal("step"), name, prompt: text,
   model: text.optional(), skipHandoffs: z.array(name).optional(),

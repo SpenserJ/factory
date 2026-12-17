@@ -63,11 +63,41 @@ test("immediate kickoff records the Session, repo HEAD, live output and durable 
   assert.equal(completed.output, "Working now")
 })
 
-for (const [mode, reason] of [["idle", /without a Handoff/], ["truncated", /Incomplete Handoff/]] as const)
-test(`${mode} output cannot complete a Step`, async t => {
+test("an idle turn waits for a reply without completing the Step", async t => {
   const { cli, adopt } = fixture(t)
   const { workspace } = adopt()
-  writeFileSync(join(workspace, "finish"), mode)
+  writeFileSync(join(workspace, "finish"), "idle")
+  const run = JSON.parse((await cli("queue", "dev", "app#4", "--workspace", workspace)).stdout)
+  let result = run
+  for (let i = 0; i < 20 && result.status === "running"; i++) {
+    await wait(50)
+    result = JSON.parse((await cli("show", run.id)).stdout)
+  }
+  assert.equal(result.status, "waiting")
+  assert.equal(result.questions[0].message, "Working now")
+  assert.equal(result.handoff, undefined)
+})
+
+test("after two failed repairs the original ask remains as one plain Question", async t => {
+  const { cli, adopt } = fixture(t)
+  const { workspace } = adopt()
+  writeFileSync(join(workspace, "finish"), "broken")
+  const run = JSON.parse((await cli("queue", "dev", "app#6", "--workspace", workspace)).stdout)
+  let result = run
+  for (let i = 0; i < 20 && result.status === "running"; i++) {
+    await wait(50)
+    result = JSON.parse((await cli("show", run.id)).stdout)
+  }
+  assert.equal(result.status, "waiting")
+  assert.match(result.output, /Repair 1Repair 2$/)
+  assert.equal(result.questions[0].message, "Working now: Which database?")
+  assert.deepEqual(result.questions[0].items, [])
+})
+
+test("truncated output cannot complete a Step", async t => {
+  const { cli, adopt } = fixture(t)
+  const { workspace } = adopt()
+  writeFileSync(join(workspace, "finish"), "truncated")
   const run = JSON.parse((await cli("queue", "dev", "app#4", "--workspace", workspace)).stdout)
   let result = run
   for (let i = 0; i < 20 && result.status === "running"; i++) {
@@ -75,5 +105,5 @@ test(`${mode} output cannot complete a Step`, async t => {
     result = JSON.parse((await cli("show", run.id)).stdout)
   }
   assert.equal(result.status, "failed")
-  assert.match(result.error, reason)
+  assert.match(result.error, /Incomplete Handoff/)
 })
