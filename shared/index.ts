@@ -88,6 +88,7 @@ const pipeline = z.strictObject({
   items: z.array(item).nonempty(),
 })
 const schema = z.strictObject({
+  defaultModel: text.optional(),
   defaultOwner: z.string().regex(/^[\w-]+$/).optional(),
   workspacesRoot: text.optional(),
   snippets: z.record(name, text).default({}),
@@ -164,6 +165,7 @@ export function parseConfig(raw: unknown) {
         item.kind === "step" ? [item] :
         item.kind === "wait" ? item.reactions?.map(r => r.step) ?? [] : []
       for (const s of steps) {
+        s.model ??= config.defaultModel
         templates.push(s.prompt)
         for (const skip of s.skipHandoffs ?? [])
           if (!earlier.has(skip)) throw Error(`${id}: not an earlier Step: ${skip}`)

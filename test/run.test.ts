@@ -189,7 +189,7 @@ test("fresh Steps receive the Brief, a shared contract and only permitted Worksp
   configure({ dev: { ...dev, items: [...dev.items,
     { kind: "step", name: "review", prompt: "/review {{.issue}}", model: "sonnet", skipHandoffs: ["implement"] },
     { kind: "step", name: "finish", prompt: "/finish" },
-  ] } })
+  ] } }, {}, "mai-code-2-flash")
   writeFileSync(join(workspace, "finish"), "")
   const { id } = JSON.parse((await cli("queue", "dev", "app#5", "--workspace", workspace)).stdout)
   const show = async () => JSON.parse((await cli("show", id)).stdout)
@@ -210,7 +210,8 @@ test("fresh Steps receive the Brief, a shared contract and only permitted Worksp
   assert.deepEqual(review.args, ["--model", "sonnet"])
   assert.ok(!review.message.includes("implement"))
   const finish = received("finish")
-  assert.deepEqual(finish.args, [])
+  assert.deepEqual(received("implement").args, ["--model", "mai-code-2-flash"])
+  assert.deepEqual(finish.args, ["--model", "mai-code-2-flash"])
   for (const step of steps) {
     const { message, instructions } = received(step.name)
     assert.ok(message.startsWith(`Follow ${folder}/CONTRACT.md`))

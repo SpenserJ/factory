@@ -17,8 +17,8 @@ export function fixture(t: TestContext) {
   const env = { ...process.env, FACTORY_HOME: home, PATH: `${home}:${process.env.PATH}` }
   const cli = (...args: string[]) =>
     promisify(execFile)(process.execPath, ["cli/main.ts", ...args], { env, timeout: 8000 })
-  function configure(pipelines: object, snippets = {}) {
-    writeFileSync(join(home, "config.json"), JSON.stringify({ defaultOwner: "example", pipelines, snippets }))
+  function configure(pipelines: object, snippets = {}, defaultModel?: string) {
+    writeFileSync(join(home, "config.json"), JSON.stringify({ defaultOwner: "example", defaultModel, pipelines, snippets }))
   }
   configure({ dev })
   t.after(async () => {

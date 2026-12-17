@@ -11,6 +11,7 @@ Daemon state stays in `~/.factory`. For an isolated setup, `FACTORY_HOME` overri
 ```json
 {
   "defaultOwner": "SpenserJ",
+  "defaultModel": "mai-code-2-flash",
   "pipelines": {
     "dev": {
       "params": { "issue": { "type": "work-item" } },
@@ -53,7 +54,7 @@ Older Runs that did not save the original prompt remain readable but cannot be r
 
 ## Configuration
 
-Kickoff supports sequential `step` items. Each starts a fresh Session using its configured `model` or Copilot's default. Only a valid `done` Handoff starts the next Step. Other Pipeline shapes can be paused.
+Kickoff supports sequential `step` items. Each starts a fresh Session using the Step's `model`, then the optional top-level `defaultModel` if the Step omits it, otherwise Copilot's default. Only a valid `done` Handoff starts the next Step. Other Pipeline shapes can be paused.
 
 Open **Inputs** on a Step in the Task flowchart to inspect its first message, model and contract. The first message includes the Brief, assignment, output directory and references to earlier Handoffs. Consult the adjacent transcripts only for details missing from the Handoffs. `skipHandoffs` omits both references for the named Steps. Exclusions are instructions, not filesystem restrictions.
 
