@@ -51,7 +51,10 @@ function keys(p: Pipeline) {
   return p.key ?? Object.keys(p.params).filter(k => p.params[k]!.required)
 }
 
-function checkTemplates(id: string, p: Pipeline, snippets: Config["snippets"], templates: string[]) {
+const reference = /\{\{\s*(?:\.([\w-]+)|template "([\w-]+)" \.)\s*\}\}/g
+
+function checkTemplates(id: string, p: Pick<Pipeline, "params" | "vars">, snippets: Config["snippets"],
+  templates: string[], used: Set<string>) {
   const visiting = new Set<string>()
   const checked = new Set<string>()
   function visit(key: string, value: string | undefined) {
@@ -64,10 +67,12 @@ function checkTemplates(id: string, p: Pipeline, snippets: Config["snippets"], t
     checked.add(key)
   }
   function check(template: string) {
-    const rest = template.replace(/\{\{\s*(?:\.([\w-]+)|template "([\w-]+)" \.)\s*\}\}/g,
+    const rest = template.replace(reference,
       (_, field, snippet) => {
-        if (snippet) visit(`snippet:${snippet}`, Object.hasOwn(snippets, snippet) ? snippets[snippet] : undefined)
-        else if (!Object.hasOwn(p.params, field))
+        if (snippet) {
+          used.add(snippet)
+          visit(`snippet:${snippet}`, Object.hasOwn(snippets, snippet) ? snippets[snippet] : undefined)
+        } else if (!Object.hasOwn(p.params, field))
           visit(field, Object.hasOwn(p.vars, field) ? p.vars[field] : undefined)
         return ""
       })
@@ -119,23 +124,40 @@ export function parseConfig(raw: unknown) {
       }
     }
     if (!earlier.size) throw Error(`${id}: expected a Step`)
-    checkTemplates(id, p, config.snippets, templates)
-    for (const template of [...templates, ...Object.values(p.vars)])
-      for (const m of template.matchAll(/template "([\w-]+)"/g)) usedSnippets.add(m[1]!)
+    checkTemplates(id, p, config.snippets, templates, usedSnippets)
   }
   for (const [key, text] of Object.entries(config.snippets))
     if (!usedSnippets.has(key))
-      checkTemplates("snippets", { ...Object.values(config.pipelines)[0]!, params: {}, vars: {} }, config.snippets, [text])
+      checkTemplates("snippets", { params: {}, vars: {} }, config.snippets, [text], usedSnippets)
   return config
+}
+
+function canonicalUrl(value: string) {
+  const url = new URL(value)
+  const { host, pathname } = url
+  if (host === "docs.google.com") {
+    const doc = /^\/(?:a\/[^/]+\/)?([a-z]+)\/(?:u\/\d+\/)?d\/([\w-]+)(?:\/|$)/.exec(pathname)
+    if (doc) return `https://${host}/${doc[1]}/d/${doc[2]}`
+  }
+  if (host.endsWith(".atlassian.net")) {
+    const page = /^\/wiki\/spaces\/([^/]+)\/pages\/(?:edit-v2\/)?(\d+)(?:\/|$)/.exec(pathname)
+    if (page) return `https://${host}/wiki/spaces/${page[1]}/pages/${page[2]}`
+  }
+  if (host.endsWith(".slack.com")) {
+    const message = /^\/archives\/([A-Za-z0-9]+)\/p(\d{7,})(?:\/|$)/.exec(pathname)
+    const parent = url.searchParams.get("thread_ts")
+    if (message && (!parent || /^\d+\.\d{6}$/.test(parent)))
+      return `https://${host}/archives/${message[1]}/p${parent?.replace(".", "") || message[2]}`
+  }
+  url.hash = ""
+  const query = url.search
+  url.search = ""
+  return url.href.replace(/\/+$/, "") + query
 }
 
 function canonical(type: z.infer<typeof param>["type"], value: string, owner?: string): string {
   if (type === "string") return value
-  if (type === "url" && /^https?:\/\/\S+$/i.test(value)) {
-    const url = new URL(value)
-    url.hash = ""
-    return url.href.replace(/\/$/, "")
-  }
+  if (type === "url" && /^https?:\/\/\S+$/i.test(value)) return canonicalUrl(value)
   if (type === "work-item") {
     const jira = /^(?:https:\/\/[^/]+\/browse\/)?([A-Z][A-Z0-9_]*-[1-9]\d*)\/?$/.exec(value)
     if (jira) return jira[1]!
@@ -148,7 +170,9 @@ function canonical(type: z.infer<typeof param>["type"], value: string, owner?: s
     if (match) return `${canonical("repo", match[1]!, owner)}#${match[2]}`
   }
   if (type === "repo" || type === "project") {
-    const repo = owner && !value.includes("/") ? `${owner}/${value}` : value
+    const remote = /^(?:https:\/\/github\.com\/|git@github\.com:)([\w-]+\/[\w.-]+?)\/?$/i.exec(value)
+    const repo = remote ? remote[1]!.replace(/\.git$/, "") :
+      owner && !value.includes("/") ? `${owner}/${value}` : value
     if (/^[\w-]+\/(?!\.{1,2}$)[\w.-]+$/.test(repo)) return repo.toLowerCase()
   }
   throw Error(`Invalid ${type}: ${value}`)
@@ -160,12 +184,25 @@ export function resolveRequest(config: Config, pipeline: string, args: string[])
   const entries = Object.entries(p.params)
   if (args.length > entries.length) throw Error("Too many parameters")
   const params: Record<string, string> = {}
+  const values: Record<string, string> = {}
   for (const [i, [name, param]] of entries.entries()) {
     const value = args[i]?.trim()
-    if (value) params[name] = canonical(param.type, value, config.defaultOwner)
-    else if (param.required) throw Error(`Missing parameter: ${name}`)
+    if (value) {
+      params[name] = canonical(param.type, value, config.defaultOwner)
+      values[name] = param.type === "pr" ? value : params[name]
+    } else if (param.required) throw Error(`Missing parameter: ${name}`)
   }
   const key = Object.fromEntries(keys(p).sort().filter(k => params[k]).map(k => [k, params[k]!]))
   if (!Object.keys(key).length) throw Error(`Supply a key: ${keys(p).join(", ")}`)
+  const render = (template: string): string => {
+    return template.replace(reference, (_, field, snippet) => {
+      if (snippet) return render(config.snippets[snippet]!)
+      if (Object.hasOwn(p.vars, field)) return render(p.vars[field]!)
+      return values[field] ?? ""
+    })
+  }
+  for (const repo of p.repos) canonical("repo", render(repo), config.defaultOwner)
+  for (const item of p.items)
+    if (item.kind === "wait" && item.pr) canonical("pr", render(item.pr))
   return { pipeline, params, key }
 }

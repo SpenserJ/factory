@@ -1,5 +1,5 @@
 {
-  "name": "software-factory",
+  "name": "factory",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.28.2",
@@ -8,7 +8,7 @@
     "factory": "node cli/main.ts",
     "build": "vite build web",
     "check": "tsc --noEmit",
-    "test": "pnpm build && node --test test/*.test.ts"
+    "test": "vite build web && node --test test/*.test.ts"
   },
   "devDependencies": {
     "@types/node": "^24",

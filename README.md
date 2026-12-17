@@ -1,4 +1,4 @@
-# workflows-software-factory
+# factory
 
 The factory owns its Tasks and uses the [Suite](https://github.com/SpenserJ/workflows) only for Workspaces. This first slice reserves a Task without creating a Run, Workspace or Session. Kickoff is not available yet.
 
@@ -40,7 +40,7 @@ Pipelines are flat. Give parameters in declaration order. They are required unle
 
 - `work-item`: Jira key or browse URL, GitHub issue URL or `owner/repo#N`. `defaultOwner` permits `repo#N`.
 - `pr`: GitHub pull request URL. `url`: HTTP or HTTPS URL.
-- `repo` and `project`: `owner/repo` or a name under `defaultOwner` (the starting repo for a Project). `string`: nonblank text.
+- `repo` and `project`: GitHub HTTPS or SSH URL, `owner/repo` or a name under `defaultOwner` (the starting repo for a Project). `string`: nonblank text.
 
 Use `{{.name}}` for params and Pipeline `vars`, and `{{template "name" .}}` for shared top-level `snippets`. Repos are strings. A Pipeline declares a goal in `brief` and an ordered `items` list:
 

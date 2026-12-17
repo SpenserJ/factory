@@ -1,12 +1,12 @@
 # AGENTS.md
 
-Guidance for agents working on `SpenserJ/workflows-software-factory`. See `README.md` for what the factory is, and `GLOSSARY.md` before naming things.
+Guidance for agents working on `SpenserJ/factory`. See `README.md` for what the factory is, and `GLOSSARY.md` before naming things.
 
 ## Agent skills
 
 ### Issue tracker
 
-GitHub issues and issue artifacts on `SpenserJ/workflows-software-factory`, through the `gh` CLI. See `docs/agents/issue-tracker.md`, and read its **Issue artifacts** section before creating an HTML artifact: scripts need a workaround there.
+GitHub issues and issue artifacts on `SpenserJ/factory`, through the `gh` CLI. See `docs/agents/issue-tracker.md`, and read its **Issue artifacts** section before creating an HTML artifact: scripts need a workaround there.
 
 ### Triage labels
 
