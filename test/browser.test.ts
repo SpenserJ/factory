@@ -140,7 +140,9 @@ test("a repaired Questions file continues the Session with one labeled message",
 })
 
 test("browser Start reports setup errors, then streams the Step through its Handoff", async t => {
-  const { cli, adopt } = fixture(t)
+  const { cli, adopt, suite, home } = fixture(t)
+  suite()
+  writeFileSync(join(home, "fail-create"), "")
   const { workspace } = adopt()
   await cli("queue", "--paused", "dev", "app#3")
   const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL })
@@ -149,6 +151,8 @@ test("browser Start reports setup errors, then streams the Step through its Hand
   page.setDefaultTimeout(5000)
   await page.goto((await cli("open", "--print")).stdout.trim())
   const path = page.getByLabel("Workspace path")
+  await page.getByRole("button", { name: "Start" }).click()
+  await page.getByRole("alert").filter({ hasText: /clone refused/ }).waitFor()
   await path.fill(join(workspace, "missing"))
   await page.getByRole("button", { name: "Start" }).click()
   await page.getByRole("alert").filter({ hasText: /ENOENT/ }).waitFor()

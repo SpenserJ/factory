@@ -46,6 +46,7 @@ const runStep = attempt.extend({
 export type RunStep = z.infer<typeof runStep>
 export const runSchema = request.extend(attempt.shape).extend({
   workspace: z.string(), startingSha: z.string(), step: z.string(),
+  workspaceOwnership: z.enum(["factory", "adopted"]).optional(),
   contract: z.string().optional(),
   steps: z.array(runStep).optional(), generation: z.int().optional(),
   inputs: z.strictObject({ brief: z.string(), prompt: z.string() }).optional(),
@@ -147,8 +148,9 @@ export function parseConfig(raw: unknown) {
       throw Error(`${id}: invalid key ${key.join(", ")}`)
     const earlier = new Set<string>()
     const storageNames = new Set<string>()
-    for (const repo of p.repos)
-      if (!repo.includes("{{")) canonical("repo", repo, config.defaultOwner)
+    p.repos.forEach((repo, index) => {
+      if (!repo.includes("{{")) workspaceRepo(repo, index, config.defaultOwner)
+    })
     const templates = [p.brief, ...p.repos]
     for (const item of p.items) {
       if (item.kind === "wait") {
@@ -234,6 +236,13 @@ function canonical(type: z.infer<typeof param>["type"], value: string, owner?: s
   throw Error(`Invalid ${type}: ${value}`)
 }
 
+function workspaceRepo(value: string, index: number, owner?: string) {
+  if (!/\/pull\//i.test(value)) return repoPath(value, owner)
+  const pr = canonical("pr", value)
+  if (!index) throw Error("The primary repository cannot be a PR")
+  return `https://github.com/${pr.replace("#", "/pull/")}`
+}
+
 export function resolveRequest(config: Config, pipeline: string, args: string[]) {
   const p = config.pipelines[pipeline]
   if (!p || !Object.hasOwn(config.pipelines, pipeline)) throw Error(`Unknown Pipeline: ${pipeline}`)
@@ -257,7 +266,7 @@ export function resolveRequest(config: Config, pipeline: string, args: string[])
       return values[field] ?? ""
     })
   }
-  const repos = p.repos.map(repo => repoPath(render(repo), config.defaultOwner))
+  const repos = p.repos.map((repo, index) => workspaceRepo(render(repo), index, config.defaultOwner))
   for (const item of p.items)
     if (item.kind === "wait" && item.pr) canonical("pr", render(item.pr))
   const steps = p.items.every(item => item.kind === "step")

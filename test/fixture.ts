@@ -13,12 +13,14 @@ export const dev = {
 }
 
 export function fixture(t: TestContext) {
-  const home = mkdtempSync(join(tmpdir(), "factory-"))
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "factory-")))
   const env = { ...process.env, FACTORY_HOME: home, PATH: `${home}:${process.env.PATH}` }
   const cli = (...args: string[]) =>
     promisify(execFile)(process.execPath, ["cli/main.ts", ...args], { env, timeout: 8000 })
   function configure(pipelines: object, snippets = {}, defaultModel?: string) {
-    writeFileSync(join(home, "config.json"), JSON.stringify({ defaultOwner: "example", defaultModel, pipelines, snippets }))
+    writeFileSync(join(home, "config.json"), JSON.stringify({
+      defaultOwner: "example", defaultModel, pipelines, snippets, workspacesRoot: join(home, "factory workspaces"),
+    }))
   }
   configure({ dev })
   t.after(async () => {
@@ -37,5 +39,13 @@ export function fixture(t: TestContext) {
     git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--no-gpg-sign", "--allow-empty", "-m", "initial")
     return { workspace, sha: git("rev-parse", "HEAD") }
   }
-  return { home, cli, configure, env, adopt }
+  function suite() {
+    const { workspace, sha } = adopt()
+    const executable = join(home, "workspaces")
+    copyFileSync(new URL("workspaces.mjs", import.meta.url), executable)
+    chmodSync(executable, 0o700)
+    Object.assign(env, { SEED: workspace })
+    return { root: join(home, "factory workspaces"), sha }
+  }
+  return { home, cli, configure, env, adopt, suite }
 }

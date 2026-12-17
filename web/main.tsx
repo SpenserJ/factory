@@ -19,14 +19,15 @@ function Controls({ task }: { task: RequestRecord }) {
   const action = useMutation({
     mutationFn: (workspace?: string) => workspace === undefined
       ? request(`/paused/${task.id}`, "DELETE")
-      : request(`/start/${task.id}`, "POST", { workspace }),
+      : request(`/start/${task.id}`, "POST", { workspace: workspace.trim() || undefined }),
     onSettled: refresh,
   })
   return <form onSubmit={event => {
     event.preventDefault()
     action.mutate(String(new FormData(event.currentTarget).get("workspace")))
   }}>
-    <label>Workspace path <input required name="workspace" defaultValue={task.workspace} /></label>
+    <label>Workspace path <input name="workspace" defaultValue={task.workspace} required={!!task.workspace}
+      placeholder={task.workspace ?? "Leave blank to create"} /></label>
     <button disabled={action.isPending}>Start</button>
     <button type="button" disabled={action.isPending} onClick={() => action.mutate(undefined)}>Remove</button>
     {(action.error || task.error) && <p role="alert">{action.error?.message ?? task.error}</p>}

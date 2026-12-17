@@ -7,6 +7,7 @@ import { answers, formatReply, questionsFile, resolveRequest, type Answers, type
   type RequestRecord, type Run, type RunStep } from "@factory/shared"
 import { home, loadConfig } from "@factory/shared/local"
 import { copilot } from "./copilot.ts"
+import { createWorkspace } from "./workspace.ts"
 import { activityClock } from "./activity.ts"
 import type { SessionNotification } from "@agentclientprotocol/sdk"
 
@@ -45,7 +46,7 @@ export function failed(run: Run, error: string): Run {
   return { ...run, steps, questions: undefined, stalled: undefined, ...result }
 }
 
-function initialInputs(record: RequestRecord, workspace: string) {
+async function initialInputs(record: RequestRecord, path: string | undefined, signal: AbortSignal) {
   const config = loadConfig()
   const pipeline = config.pipelines[record.pipeline]
   if (!pipeline) throw Error(`Unknown Pipeline: ${record.pipeline}`)
@@ -56,26 +57,28 @@ function initialInputs(record: RequestRecord, workspace: string) {
   const { repos, brief, steps: plan, key } = resolveRequest(config, record.pipeline, args)
   if (JSON.stringify(key) !== JSON.stringify(record.key)) throw Error("Pipeline key changed")
   if (!plan) throw Error("Kickoff requires a Pipeline of sequential Steps")
-  const repoName = repos[0]
+  const { workspace, repoName } = path ? { workspace: realpathSync(path), repoName: repos[0] }
+    : await createWorkspace(record.id, repos, config.workspacesRoot, signal)
   const primary = repoName && [repoName, repoName.toLowerCase()].map(repo => join(workspace, repo))
     .find(path => existsSync(join(path, ".git")))
   const cwd = primary || workspace
   if (!existsSync(join(cwd, ".git"))) throw Error(`Not a Git repository: ${cwd}`)
   const startingSha = execFileSync("git", ["rev-parse", "--verify", "HEAD"], { cwd, encoding: "utf8" }).trim()
-  return { startingSha, brief, plan }
+  return { workspace, startingSha, brief, plan }
 }
 
 export async function prepare(record: RequestRecord | Run, path: string | undefined, signal: AbortSignal,
   notify: (step: string, attempt: number, offset: number, text: string) => void, publish: (run: Run) => void) {
-  if (!path || !isAbsolute(path)) throw Error("Supply an absolute Workspace path")
-  const workspace = realpathSync(path)
+  if (path !== undefined && !isAbsolute(path)) throw Error("Supply an absolute Workspace path")
   const previous = "status" in record ? record : undefined
   if (previous && !previous.inputs) throw Error("Cannot recover this Step: the original prompt was not saved")
-  const { startingSha, brief, plan } = previous?.inputs ? {
+  const workspaceOwnership = previous ? previous.workspaceOwnership ?? "adopted" : path ? "adopted" : "factory"
+  const { workspace, startingSha, brief, plan } = previous?.inputs ? {
+    workspace: realpathSync(previous.workspace),
     startingSha: previous.startingSha, brief: previous.inputs.brief,
     plan: previous.steps?.map(s => ({ ...s, prompt: s.originalPrompt })) ??
       [{ name: previous.step, prompt: previous.inputs.prompt, model: undefined, skipHandoffs: undefined }],
-  } : initialInputs(record, workspace)
+  } : await initialInputs(record, path, signal)
   let generation = previous ? (previous.generation ?? previous.attempts?.length ?? 0) + 1 : 0
   const folder = `.factory/runs/${record.id}`
   const directory = (step: RunStep) => `${step.folder}/${step.name}`
@@ -136,7 +139,7 @@ export async function prepare(record: RequestRecord | Run, path: string | undefi
   }
   function snapshot(step: RunStep): Run {
     return { id: record.id, pipeline: record.pipeline, params: record.params, key: record.key,
-      workspace, startingSha, contract, inputs: { brief, prompt: step.originalPrompt }, steps: structuredClone(steps),
+      workspace, workspaceOwnership, startingSha, contract, inputs: { brief, prompt: step.originalPrompt }, steps: structuredClone(steps),
       generation, folder: step.folder, attempts: step.attempts,
       step: step.name, log: step.log, sessionId: step.sessionId ?? "", error: step.error,
       handoff: step.handoff, status: step.status === "pending" ? "running" : step.status }

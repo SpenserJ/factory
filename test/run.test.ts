@@ -5,6 +5,42 @@ import { join } from "node:path"
 import test from "node:test"
 import { dev, fixture } from "./fixture.ts"
 
+test("queue creates a writable primary with context and records factory ownership", async t => {
+  const { cli, configure, suite } = fixture(t)
+  const { root, sha } = suite()
+  configure({ dev: { ...dev, repos: ["example/app", "other/docs"] } })
+  const run = JSON.parse((await cli("queue", "dev", "app#1")).stdout)
+  assert.ok(run.workspace.startsWith(`${root}/`))
+  assert.ok(existsSync(join(run.workspace, "other/docs")))
+  assert.equal(run.startingSha, sha)
+  assert.equal(JSON.parse((await cli("show", run.id)).stdout).workspaceOwnership, "factory")
+})
+
+test("Start pins a declared PR and the Session can add context from the Workspace root", async t => {
+  const { cli, configure, suite } = fixture(t)
+  const { root } = suite()
+  configure({ dev: { ...dev, params: { issue: { type: "pr" } }, repos: ["Example/app", "{{.issue}}"] } })
+  const pr = "https://github.com/other/lib/pull/42"
+  const paused = JSON.parse((await cli("queue", "--paused", "dev", pr)).stdout)
+  assert.ok(!existsSync(root))
+  const run = JSON.parse((await cli("start", paused.id)).stdout)
+  assert.equal(readFileSync(join(run.workspace, "other/lib/pin"), "utf8"), pr)
+  assert.ok(existsSync(join(run.workspace, "other/extra")))
+})
+
+test("a skipped dependency PR leaves Start paused without launching a Session", async t => {
+  const { cli, configure, suite } = fixture(t)
+  suite()
+  const pr = "https://github.com/example/app/pull/42"
+  configure({ dev: { ...dev, repos: ["example/app", pr] } })
+  const paused = JSON.parse((await cli("queue", "--paused", "dev", "app#3")).stdout)
+  await assert.rejects(cli("start", paused.id), /did not include PR/)
+  const [request] = JSON.parse((await cli("list")).stdout)
+  assert.equal(request.id, paused.id)
+  assert.match(request.error, /app\/pull\/42/)
+  assert.equal(request.sessionId, undefined)
+})
+
 test("older Runs remain readable but never retry using current configuration", async t => {
   const { cli, adopt, home } = fixture(t)
   const { workspace, sha } = adopt()
@@ -24,6 +60,7 @@ test("Retry after restart and process loss keeps each attempt and the original i
   const { cli, adopt, configure } = fixture(t)
   const { workspace } = adopt()
   const { id } = JSON.parse((await cli("queue", "dev", "app#2", "--workspace", workspace)).stdout)
+  assert.equal(JSON.parse((await cli("show", id)).stdout).workspaceOwnership, "adopted")
   const show = async () => JSON.parse((await cli("show", id)).stdout)
   for (let i = 0; i < 20 && !(await show()).output; i++) await wait(50)
   await cli("stop")

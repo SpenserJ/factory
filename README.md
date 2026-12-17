@@ -1,6 +1,6 @@
 # factory
 
-The factory owns its Tasks and uses the [Suite](https://github.com/SpenserJ/workflows) only for Workspaces. Run sequential Copilot Steps in an existing Workspace or pause a request for later.
+The factory owns its Tasks and uses the [Suite](https://github.com/SpenserJ/workflows) only for Workspaces. Run sequential Copilot Steps in a new or existing Workspace, or pause a request for later.
 
 ## Try it
 
@@ -31,14 +31,18 @@ Daemon state stays in `~/.factory`. For an isolated setup, `FACTORY_HOME` overri
 pnpm factory queue --paused dev 'workflows#9'
 pnpm factory open
 pnpm factory list
-pnpm factory start <id> --workspace /path/to/workspace
+pnpm factory start <id>
 pnpm factory show <id>
 pnpm factory stop
 ```
 
-Use `pnpm factory queue dev 'workflows#9' --workspace /path/to/workspace` to start immediately. A paused request can also save `--workspace` for Start. In the browser, enter or edit the absolute Workspace path and select Start to watch output and read the Handoff. Setup errors leave paused requests available for another attempt. `remove <id>` or Remove releases a paused key.
+Use `pnpm factory queue dev 'workflows#9'` to start immediately. Otherwise, creation waits until Start. Install the Suite's `workspaces` CLI with support for `WORKFLOWS_WORKSPACES_ROOT` and `list --json` on the daemon's PATH. Set `workspacesRoot` in the factory config to override `~/src/factory-workspaces`.
 
-Only start trusted Workspaces. The daemon launches a signed-in `copilot --acp --stdio` at the Workspace root and grants tool requests automatically. The contract instructs Copilot not to post or merge, but does not enforce this. The starting SHA comes from the first declared `owner/repo` directory or the Git root itself if that directory is absent. The factory never deletes the Workspace.
+The first `repos` entry must be a repository. The factory gives it a writable `factory/<id>` branch. Later entries can be read-only repositories or GitHub PR URLs, including templates such as `["SpenserJ/workflows", "SpenserJ/factory", "{{.pr}}"]` with a `pr` parameter from another repo. If the Suite skips a requested PR, setup fails before launch. A Session can run `workspaces add <owner/repo>` at the Workspace root.
+
+Pass `--workspace /path/to/workspace` at queue or Start to adopt an existing Workspace without modifying its checkouts. In the browser, leave the path blank to create a Workspace or supply an absolute path to adopt one. Setup errors leave paused requests available for another attempt. `remove <id>` or Remove releases a paused key.
+
+Only start trusted Workspaces. The daemon launches a signed-in `copilot --acp --stdio` at the Workspace root and grants tool requests automatically. The contract instructs Copilot not to post or merge, but does not enforce this. The starting SHA comes from the Suite's primary checkout or, for adopted Workspaces, the first declared `owner/repo` directory or the Git root itself. The factory never deletes the Workspace.
 
 Each Run keeps `BRIEF.md` and a shared `CONTRACT.md` under `.factory/runs/<id>/`. Each Step has its own `HANDOFF.md` and `TRANSCRIPT.md` under `steps/<name>/`, with separate directories for retries. **Transcripts include prompts, visible agent output and human replies.** Keep `.factory/` out of version control. Run records and raw ACP logs stay in daemon storage.
 
