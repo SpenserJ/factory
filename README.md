@@ -40,7 +40,9 @@ Use `pnpm factory queue dev 'workflows#9'` to start immediately. Otherwise, crea
 
 The first `repos` entry must be a repository. The factory gives it a writable `factory/<id>` branch. Later entries can be read-only repositories or GitHub PR URLs, including templates such as `["SpenserJ/workflows", "SpenserJ/factory", "{{.pr}}"]` with a `pr` parameter from another repo. If the Suite skips a requested PR, setup fails before launch. A Session can run `workspaces add <owner/repo>` at the Workspace root.
 
-Pass `--workspace /path/to/workspace` at queue or Start to adopt an existing Workspace without modifying its checkouts. In the browser, leave the path blank to create a Workspace or supply an absolute path to adopt one. Setup errors leave paused requests available for another attempt. `remove <id>` or Remove releases a paused key.
+Pass `--workspace /path/to/workspace` at queue or Start to adopt an existing Workspace without modifying its checkouts. In the browser, leave the path blank to create a Workspace or supply an absolute path to adopt one.
+
+If setup fails after creation, even an immediate queue keeps the request paused with its factory-owned Workspace. Use `pnpm factory list` to find the ID, then Start to retry in the same Workspace or `remove <id>` to release the key without deleting the Workspace.
 
 Only start trusted Workspaces. The daemon launches a signed-in `copilot --acp --stdio` at the Workspace root and grants tool requests automatically. The contract instructs Copilot not to post or merge, but does not enforce this. The starting SHA comes from the Suite's primary checkout or, for adopted Workspaces, the first declared `owner/repo` directory or the Git root itself. The factory never deletes the Workspace.
 

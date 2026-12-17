@@ -1,9 +1,11 @@
 import { z } from "zod"
 
-export const start = z.strictObject({ workspace: z.string().trim().min(1).optional() })
-export const input = start.extend({ pipeline: z.string(), args: z.array(z.string()) })
+const workspace = z.string().trim().min(1).optional()
+export const start = z.strictObject({ workspace: workspace.nullable() })
+export const input = z.strictObject({ workspace, pipeline: z.string(), args: z.array(z.string()) })
 const request = z.strictObject({
-  workspace: start.shape.workspace,
+  workspace,
+  workspaceOwnership: z.enum(["factory", "adopted"]).optional(),
   error: z.string().optional(),
   id: z.uuid(), pipeline: z.string(), params: z.record(z.string(), z.string()),
   key: z.record(z.string(), z.string()),
@@ -46,7 +48,6 @@ const runStep = attempt.extend({
 export type RunStep = z.infer<typeof runStep>
 export const runSchema = request.extend(attempt.shape).extend({
   workspace: z.string(), startingSha: z.string(), step: z.string(),
-  workspaceOwnership: z.enum(["factory", "adopted"]).optional(),
   contract: z.string().optional(),
   steps: z.array(runStep).optional(), generation: z.int().optional(),
   inputs: z.strictObject({ brief: z.string(), prompt: z.string() }).optional(),
@@ -237,7 +238,7 @@ function canonical(type: z.infer<typeof param>["type"], value: string, owner?: s
 }
 
 function workspaceRepo(value: string, index: number, owner?: string) {
-  if (!/\/pull\//i.test(value)) return repoPath(value, owner)
+  if (!/^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\//i.test(value)) return repoPath(value, owner)
   const pr = canonical("pr", value)
   if (!index) throw Error("The primary repository cannot be a PR")
   return `https://github.com/${pr.replace("#", "/pull/")}`

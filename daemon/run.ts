@@ -46,7 +46,8 @@ export function failed(run: Run, error: string): Run {
   return { ...run, steps, questions: undefined, stalled: undefined, ...result }
 }
 
-async function initialInputs(record: RequestRecord, path: string | undefined, signal: AbortSignal) {
+async function initialInputs(record: RequestRecord, path: string | undefined, signal: AbortSignal,
+  created: (workspace: string) => void) {
   const config = loadConfig()
   const pipeline = config.pipelines[record.pipeline]
   if (!pipeline) throw Error(`Unknown Pipeline: ${record.pipeline}`)
@@ -58,7 +59,7 @@ async function initialInputs(record: RequestRecord, path: string | undefined, si
   if (JSON.stringify(key) !== JSON.stringify(record.key)) throw Error("Pipeline key changed")
   if (!plan) throw Error("Kickoff requires a Pipeline of sequential Steps")
   const { workspace, repoName } = path ? { workspace: realpathSync(path), repoName: repos[0] }
-    : await createWorkspace(record.id, repos, config.workspacesRoot, signal)
+    : await createWorkspace(record, repos, config.workspacesRoot, signal, created)
   const primary = repoName && [repoName, repoName.toLowerCase()].map(repo => join(workspace, repo))
     .find(path => existsSync(join(path, ".git")))
   const cwd = primary || workspace
@@ -68,7 +69,8 @@ async function initialInputs(record: RequestRecord, path: string | undefined, si
 }
 
 export async function prepare(record: RequestRecord | Run, path: string | undefined, signal: AbortSignal,
-  notify: (step: string, attempt: number, offset: number, text: string) => void, publish: (run: Run) => void) {
+  notify: (step: string, attempt: number, offset: number, text: string) => void, publish: (run: Run) => void,
+  created: (workspace: string) => void) {
   if (path !== undefined && !isAbsolute(path)) throw Error("Supply an absolute Workspace path")
   const previous = "status" in record ? record : undefined
   if (previous && !previous.inputs) throw Error("Cannot recover this Step: the original prompt was not saved")
@@ -78,7 +80,7 @@ export async function prepare(record: RequestRecord | Run, path: string | undefi
     startingSha: previous.startingSha, brief: previous.inputs.brief,
     plan: previous.steps?.map(s => ({ ...s, prompt: s.originalPrompt })) ??
       [{ name: previous.step, prompt: previous.inputs.prompt, model: undefined, skipHandoffs: undefined }],
-  } : await initialInputs(record, path, signal)
+  } : await initialInputs(record, path, signal, created)
   let generation = previous ? (previous.generation ?? previous.attempts?.length ?? 0) + 1 : 0
   const folder = `.factory/runs/${record.id}`
   const directory = (step: RunStep) => `${step.folder}/${step.name}`

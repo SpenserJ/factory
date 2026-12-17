@@ -41,6 +41,24 @@ test("a skipped dependency PR leaves Start paused without launching a Session", 
   assert.equal(request.sessionId, undefined)
 })
 
+test("queue retains a created Workspace across a failed launch and retries setup on Start", async t => {
+  const { cli, configure, suite, home } = fixture(t)
+  const { root } = suite()
+  configure({ dev: { ...dev, repos: ["example/app", "https://github.com/other/lib/pull/42"] } })
+  writeFileSync(join(home, "reject"), "")
+  await assert.rejects(cli("queue", "dev", "app#4"), /Session refused/)
+  await cli("stop")
+  const [request] = JSON.parse((await cli("list")).stdout)
+  assert.equal(request.workspaceOwnership, "factory")
+  assert.ok(request.workspace.startsWith(`${root}/`))
+  renameSync(join(home, "reject"), join(home, "skip"))
+  await assert.rejects(cli("start", request.id), /did not include PR/)
+  renameSync(join(home, "skip"), join(home, "ready"))
+  const run = JSON.parse((await cli("start", request.id)).stdout)
+  assert.equal(run.workspace, request.workspace)
+  assert.equal(run.workspaceOwnership, "factory")
+})
+
 test("older Runs remain readable but never retry using current configuration", async t => {
   const { cli, adopt, home } = fixture(t)
   const { workspace, sha } = adopt()
