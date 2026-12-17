@@ -6,7 +6,7 @@ Guidance for agents working on `SpenserJ/workflows-software-factory`. See `READM
 
 ### Issue tracker
 
-GitHub issues on `SpenserJ/workflows-software-factory`, through the `gh` CLI. See `docs/agents/issue-tracker.md`.
+GitHub issues and issue artifacts on `SpenserJ/workflows-software-factory`, through the `gh` CLI. See `docs/agents/issue-tracker.md`, and read its **Issue artifacts** section before creating an HTML artifact: scripts need a workaround there.
 
 ### Triage labels
 
