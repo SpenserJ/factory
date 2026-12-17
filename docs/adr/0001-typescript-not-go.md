@@ -1,0 +1,3 @@
+# The factory is TypeScript, not Go
+
+The Suite the factory builds on is Go, and Go was the familiar choice, but the factory's daemon, CLI, and web UI are TypeScript on Node in one pnpm workspace. The official Agent Client Protocol client is TypeScript (`@agentclientprotocol/sdk`; Go has only community libraries), Cursor's SDK is TypeScript or Python only, and the React UI needs TypeScript anyway, so one language lets the daemon and UI share API and run-record types without codegen. The cost is giving up a single static binary and any import of the Suite's Go packages: the factory calls the Suite's CLIs or reimplements what it needs ([Language, stack, and process model](https://github.com/SpenserJ/workflows-software-factory/issues/14)).
