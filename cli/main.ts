@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
 import { execFileSync, spawn } from "node:child_process"
 import { fileURLToPath } from "node:url"
 import { setTimeout as wait } from "node:timers/promises"
@@ -43,11 +44,22 @@ async function main([command, ...args]: string[]) {
     return
   }
   if (command === "stop") return api("POST", "/stop")
-  if (command === "list") return api("GET", "/paused")
+  if (command === "list") return api("GET", "/tasks")
+  if (command === "show" && args.length === 1) return api("GET", `/runs/${encodeURIComponent(args[0]!)}`)
   if (command === "remove" && args.length === 1) return api("DELETE", `/paused/${encodeURIComponent(args[0]!)}`)
-  if (command !== "queue" || !args.includes("--paused"))
-    throw Error("Usage: factory queue --paused <pipeline> [params...]")
-  args.splice(args.indexOf("--paused"), 1)
+  const index = args.indexOf("--workspace")
+  let workspace
+  if (index >= 0) {
+    const path = args.splice(index, 2)[1]
+    if (!path?.trim() || path.startsWith("--")) throw Error("Missing Workspace path")
+    workspace = resolve(path)
+  }
+  if (command === "start" && args.length === 1)
+    return api("POST", `/start/${encodeURIComponent(args[0]!)}`, { workspace })
+  if (command !== "queue")
+    throw Error("Usage: factory queue [--paused] <pipeline> [params...] [--workspace <path>]")
+  const paused = args.includes("--paused")
+  if (paused) args.splice(args.indexOf("--paused"), 1)
   const pipeline = args.shift()
   if (!pipeline) throw Error("Missing Pipeline name")
   const config = loadConfig()
@@ -61,7 +73,7 @@ async function main([command, ...args]: string[]) {
     }
   }
   resolveRequest(config, pipeline, args)
-  return api("POST", "/paused", { pipeline, args })
+  return api("POST", paused ? "/paused" : "/queue", { pipeline, args, workspace })
 }
 
 main(process.argv.slice(2)).then(result => {

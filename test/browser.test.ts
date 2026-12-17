@@ -1,7 +1,29 @@
 import assert from "node:assert/strict"
+import { writeFileSync } from "node:fs"
+import { join } from "node:path"
 import test from "node:test"
 import { chromium } from "playwright"
 import { fixture } from "./fixture.ts"
+
+test("browser Start reports setup errors, then streams the Step through its Handoff", async t => {
+  const { cli, adopt } = fixture(t)
+  const { workspace } = adopt()
+  await cli("queue", "--paused", "dev", "app#3")
+  const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL })
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  page.setDefaultTimeout(5000)
+  await page.goto((await cli("open", "--print")).stdout.trim())
+  const path = page.getByLabel("Workspace path")
+  await path.fill(join(workspace, "missing"))
+  await page.getByRole("button", { name: "Start" }).click()
+  await page.getByRole("alert").filter({ hasText: /ENOENT/ }).waitFor()
+  await path.fill(workspace)
+  await page.getByRole("button", { name: "Start" }).click()
+  await page.getByText("Working now").waitFor()
+  writeFileSync(join(workspace, "finish"), "")
+  await page.getByText(/No changes needed/).waitFor()
+})
 
 test("one-time open shows live queue and removal releases the key", async t => {
   const { cli } = fixture(t)
