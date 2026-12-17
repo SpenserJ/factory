@@ -44,6 +44,8 @@ async function main([command, ...args]: string[]) {
     return
   }
   if (command === "stop") return api("POST", "/stop")
+  if (command && ["stop-step", "retry", "clear"].includes(command) && args.length === 1)
+    return api("POST", `/${command}/${encodeURIComponent(args[0]!)}`)
   if (command === "list") return api("GET", "/tasks")
   if (command === "show" && args.length === 1) return api("GET", `/runs/${encodeURIComponent(args[0]!)}`)
   if (command === "remove" && args.length === 1) return api("DELETE", `/paused/${encodeURIComponent(args[0]!)}`)

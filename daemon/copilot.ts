@@ -26,6 +26,7 @@ function items(schema: ElicitationSchema): Question["items"] {
 export async function copilot(cwd: string, update: (event: SessionNotification) => void, signal: AbortSignal,
   ask: (message: string, items: Question["items"]) => Promise<Answers>) {
   const child = spawn("copilot", ["--acp", "--stdio"], { cwd, stdio: ["pipe", "pipe", "inherit"], signal })
+  const exited = new Promise<void>(resolve => child.once("close", () => resolve()))
   const connection = client()
     .onNotification("session/update", ({ params }) => update(params))
     .onRequest("elicitation/create", async ({ params }) => {
@@ -45,6 +46,8 @@ export async function copilot(cwd: string, update: (event: SessionNotification) 
   function close() {
     connection.close()
     child.kill()
+    const force = setTimeout(() => child.kill("SIGKILL"), 3000)
+    return exited.finally(() => clearTimeout(force))
   }
   try {
     const options = { cancellationSignal: AbortSignal.timeout(60000), stopWaitingOnCancel: true }
@@ -53,7 +56,7 @@ export async function copilot(cwd: string, update: (event: SessionNotification) 
     }, options)
     const { sessionId } = await connection.agent.request("session/new", { cwd, mcpServers: [] }, options)
     return {
-      sessionId, close,
+      sessionId, close, exited,
       async prompt(text: string) {
         const result = await connection.agent.request("session/prompt", { sessionId, prompt: [{ type: "text", text }] })
         if (result.stopReason !== "end_turn") throw Error(`Copilot stopped: ${result.stopReason}`)

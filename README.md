@@ -40,6 +40,14 @@ Only start trusted Workspaces. The daemon launches a signed-in `copilot --acp --
 
 Use `pnpm factory serve` for foreground operation. Otherwise the CLI starts the daemon on demand. `open --print` prints a single-use login URL valid for 60 seconds instead of launching the browser. Reopen after restart. `list` prints paused requests and Runs as JSON. `show <id>` includes current output. Stopping the daemon interrupts running Steps.
 
+## Recover a Step
+
+The browser and `show <id>` flag a running Session after 15 minutes without agent output or tool activity. This does not stop it. Questions pause the timer until you reply. Copilot gets up to two chances to repair invalid output in the same Session. A malformed Handoff that remains invalid, a lost process or a daemon restart leaves a failed Step with a reason.
+
+Use **Stop Step** (`factory stop-step <id>`) to stop just that Session. **Retry** (`factory retry <id>`) starts a fresh Session for a failed Step with its original inputs and failure reason. **Clear** (`factory clear <id>`) starts a fresh Session after you resolve a blocker and includes the blocked Handoff. Both keep the same Run and Workspace edits. Each attempt has its own output folder and log. There is no manual retry limit.
+
+Older Runs that did not save the original prompt remain readable but cannot be retried or cleared.
+
 ## Configuration
 
 Kickoff currently supports one `step` using Copilot's default model. Other Pipeline shapes can be paused.

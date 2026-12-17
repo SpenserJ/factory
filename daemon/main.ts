@@ -4,13 +4,13 @@ import { createServer, type ServerResponse } from "node:http"
 import { join } from "node:path"
 import { input, paused, resolveRequest, runSchema, start, type RequestRecord, type Run } from "@factory/shared"
 import { home, host, loadConfig, origin, port, tokenPath } from "@factory/shared/local"
-import { prepare, runDir, show } from "./run.ts"
+import { failed, prepare, runDir, show } from "./run.ts"
 
 const file = join(home, "paused.json")
 const token = randomBytes(32).toString("hex")
 let records: RequestRecord[]
 const runs = new Map<string, Run>()
-const active = new Map<string, Awaited<ReturnType<typeof prepare>>>()
+const active = new Map<string, { answer(id: string, body: unknown): boolean, stop(): Promise<Run> }>()
 const shutdown = new AbortController()
 const starting = new Set<RequestRecord>()
 const tickets = new Set<string>()
@@ -41,11 +41,12 @@ function saveRun(run: Run) {
   notify()
 }
 
-async function kickoff(record: RequestRecord, path = record.workspace) {
+async function kickoff(record: RequestRecord | Run, path = record.workspace) {
   starting.add(record)
   try {
+    const attempt = "status" in record ? (record.attempts?.length ?? 0) + 1 : 0
     const session = await prepare(record, path, shutdown.signal, (offset, text) =>
-      notify(JSON.stringify({ id: record.id, offset, text })), saveRun)
+      notify(JSON.stringify({ id: record.id, attempt, offset, text })), saveRun)
     try {
       saveRun(session.run)
     } catch (error) {
@@ -57,8 +58,15 @@ async function kickoff(record: RequestRecord, path = record.workspace) {
       records = records.filter(r => r.id !== record.id)
       try { replace(file, JSON.stringify(records)) } catch (error) { console.error(error) }
     }
-    active.set(record.id, session)
-    void session.execute().finally(() => active.delete(record.id)).then(saveRun).catch(console.error)
+    const finished = session.execute().then(run => {
+      if (!shutdown.signal.aborted) saveRun(run)
+      return run
+    }).finally(() => active.delete(record.id))
+    void finished.catch(console.error)
+    active.set(record.id, { answer: session.answer, stop: async () => {
+      await session.stop()
+      return finished
+    } })
     return session.run
   } catch (error) {
     if (records.includes(record)) {
@@ -72,6 +80,7 @@ async function kickoff(record: RequestRecord, path = record.workspace) {
 }
 
 function stop() {
+  for (const session of active.values()) void session.stop().catch(console.error)
   shutdown.abort()
   unlinkSync(tokenPath)
   server.close()
@@ -127,6 +136,24 @@ const server = createServer(async (req, res) => {
       const run = runs.get(url.slice(6))
       if (run) return send(200, show(run))
     }
+    const recovery = url?.match(/^\/(stop-step|retry|clear)\/([^/]+)(?:\/(\d+))?$/)
+    if (method === "POST" && recovery) {
+      const [, command, id, expected] = recovery
+      const run = runs.get(id!)
+      if (!run) return send(404, "Run not found")
+      if (expected !== undefined && Number(expected) !== (run.attempts?.length ?? 0))
+        return send(409, "Step attempt changed. Refresh and try again.")
+      if (command === "stop-step") {
+        const session = active.get(run.id)
+        if (!session) return send(409, "Step is not running")
+        return send(200, await session.stop())
+      }
+      const clear = command === "clear"
+      if (run.status !== (clear ? "blocked" : "failed"))
+        return send(409, clear ? "Clear requires a blocked Step" : "Retry requires a failed Step")
+      if (starting.has(run)) return send(409, "Run in progress")
+      return send(201, await kickoff(run))
+    }
     if (method === "POST" && url && (url.startsWith("/answer/") || url.startsWith("/start/") ||
         (cli && (url === "/paused" || url === "/queue")))) {
       req.setEncoding("utf8")
@@ -180,7 +207,7 @@ server.listen(port, "127.0.0.1", () => {
     if (!name.endsWith(".json")) continue
     const run = runSchema.parse(JSON.parse(readFileSync(join(runDir, name), "utf8")))
     if (run.status === "running" || run.status === "waiting")
-      saveRun({ ...run, questions: undefined, status: "failed", error: "Daemon restarted during Step" })
+      saveRun(failed(run, "Daemon restarted during Step"))
     else runs.set(run.id, run)
   }
   records = existsSync(file) ? paused.parse(JSON.parse(readFileSync(file, "utf8"))).filter(r => !runs.has(r.id)) : []
