@@ -33,16 +33,16 @@ function Controls({ task }: { task: RequestRecord }) {
   </form>
 }
 
-function outputQuery(id: string) {
+function outputQuery(id: string, attempt: number) {
   return {
-    queryKey: ["run", id],
+    queryKey: ["run", id, attempt],
     queryFn: async (): Promise<string> => (await request(`/runs/${id}`)).output,
     staleTime: Infinity,
   }
 }
 
-async function appendOutput({ id, offset, text }: { id: string, offset: number, text: string }) {
-  const query = outputQuery(id)
+async function appendOutput({ id, attempt, offset, text }: { id: string, attempt: number, offset: number, text: string }) {
+  const query = outputQuery(id, attempt)
   // A chunk can arrive while the initial or reconnect snapshot is in flight.
   await client.ensureQueryData(query)
   if (client.isFetching(query)) await client.fetchQuery({ ...query, staleTime: 0 })
@@ -109,9 +109,24 @@ function QuestionCard({ run, question }: { run: string, question: Question }) {
 }
 
 function Session({ run }: { run: Run }) {
-  const details = useQuery(outputQuery(run.id))
+  const details = useQuery(outputQuery(run.id, run.attempts?.length ?? 0))
+  const action = useMutation({
+    mutationFn: (command: string) => request(`/${command}/${run.id}`, "POST"),
+    onSettled: refresh,
+  })
+  const command = run.status === "blocked" ? "clear" : run.status === "failed" ? "retry" : "stop-step"
   return <section>
     <h2>{run.step}: {run.status}</h2>
+    {run.stalled && <p role="alert">No Session activity for 15 minutes. The Step is still running.</p>}
+    {run.status !== "done" && <button disabled={action.isPending} onClick={() => action.mutate(command)}>
+      {command === "clear" ? "Clear" : command === "retry" ? "Retry" : "Stop Step"}
+    </button>}
+    {action.error && <p role="alert">{action.error.message}</p>}
+    {run.attempts?.map((attempt, index) => <details key={attempt.log}>
+      <summary>Attempt {index + 1}: {attempt.status}</summary>
+      <div>Session {attempt.sessionId}, log: <code>{attempt.log}</code></div>
+      <pre>{attempt.handoff ?? attempt.error}</pre>
+    </details>)}
     <div>{run.workspace}</div>
     <div>Session <code>{run.sessionId}</code> at <code>{run.startingSha.slice(0, 12)}</code></div>
     {details.error && <p role="alert">{details.error.message}</p>}

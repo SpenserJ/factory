@@ -5,12 +5,12 @@ import { createInterface } from "node:readline"
 import { setTimeout as wait } from "node:timers/promises"
 
 assert.deepEqual(process.argv.slice(2), ["--acp", "--stdio"])
-const sessionId = "assigned-by-copilot"
+const sessionId = existsSync("retry") ? `retry-${process.pid}` : "assigned-by-copilot"
 const send = body => console.log(JSON.stringify({ jsonrpc: "2.0", ...body }))
 let promptId, handoff, forms
 let questions, repairs = 0
 function finish(id, mode) {
-  const header = "---\nstatus: done\nproduced: []\n---\n"
+  const header = `---\nstatus: ${mode === "blocked" ? "blocked" : "done"}\nproduced: []\n---\n`
   if (mode !== "idle")
     writeFileSync(handoff, mode === "truncated" ? header :
       header + "## Produced\nNothing\n## Decisions and why\nNo changes needed\n## Open items\nNone\n")
@@ -34,6 +34,14 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (method === "session/prompt") {
     assert.equal(params.sessionId, sessionId)
     const message = params.prompt[0].text
+    if (message.startsWith("Repair ") && message.includes("HANDOFF.md")) {
+      assert.match(message, /Incomplete Handoff/)
+      send({ method: "session/update", params: { sessionId, update: {
+        sessionUpdate: "agent_message_chunk", content: { type: "text", text: `Repair ${++repairs}` },
+      } } })
+      finish(id, readFileSync("finish", "utf8"))
+      continue
+    }
     if (questions) {
       if (message.includes("QUESTIONS.json")) {
         assert.ok(++repairs <= 2)
@@ -54,16 +62,18 @@ for await (const line of createInterface({ input: process.stdin })) {
     }
     const contract = message.split("\n")[0].match(/\.factory\/[\w/-]+\.md/)[0]
     assert.match(message, /\/implement/)
+    if (existsSync("retry")) assert.ok(message.includes(readFileSync("retry", "utf8")))
     const instructions = readFileSync(contract, "utf8")
     handoff = instructions.match(/\.factory\/[\w/-]+\/HANDOFF\.md/)[0]
     const chunk = text => send({ method: "session/update", params: { sessionId, update: {
       sessionUpdate: "agent_message_chunk", content: { type: "text", text },
     } } })
-    chunk("Working now")
+    chunk(message.includes("status: blocked") ? "Read blocked Handoff" : "Working now")
     while (!existsSync("continue") && !existsSync("finish")) await wait(25)
     if (existsSync("continue")) chunk(", still running")
     while (!existsSync("finish")) await wait(25)
     const mode = readFileSync("finish", "utf8")
+    if (mode === "exit") process.exit(1)
     if (mode === "file" || mode === "broken") {
       if (mode === "broken") chunk(": Which database?")
       questions = instructions.match(/\.factory\/[\w/-]+\/QUESTIONS\.json/)[0]

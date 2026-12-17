@@ -5,6 +5,29 @@ import test from "node:test"
 import { chromium } from "playwright"
 import { fixture } from "./fixture.ts"
 
+test("Stop Step, Retry and Clear keep earlier attempts separate from fresh output", async t => {
+  const { cli, adopt } = fixture(t)
+  const { workspace } = adopt()
+  await cli("queue", "dev", "app#1", "--workspace", workspace)
+  const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL })
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  page.setDefaultTimeout(5000)
+  await page.goto((await cli("open", "--print")).stdout.trim())
+  await page.getByText("Working now").waitFor()
+  await page.getByRole("button", { name: "Stop Step" }).click()
+  await page.getByRole("alert").filter({ hasText: /stopped/i }).waitFor()
+  writeFileSync(join(workspace, "finish"), "blocked")
+  await page.getByRole("button", { name: "Retry" }).click()
+  await page.getByText("implement: blocked").waitFor()
+  writeFileSync(join(workspace, "finish"), "")
+  await page.getByRole("button", { name: "Clear" }).click()
+  await page.getByText("implement: done").waitFor()
+  await page.getByText("Read blocked Handoff", { exact: true }).waitFor()
+  await page.getByText("Attempt 1: failed").waitFor()
+  await page.getByText("Attempt 2: blocked").waitFor()
+})
+
 test("preview one reply for all items and answer the native Question in place", async t => {
   const { cli, adopt } = fixture(t)
   const { workspace } = adopt()

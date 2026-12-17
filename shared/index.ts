@@ -32,11 +32,17 @@ export function formatReply(items: Question["items"], reply: Answers) {
     return `${id}: ${prompt}\n${Array.isArray(answer) ? answer.join(", ") : answer}`
   }).join("\n\n")
 }
-export const runSchema = request.extend({
-  workspace: z.string(), startingSha: z.string(), sessionId: z.string(), step: z.string(),
+const attempt = z.strictObject({
+  sessionId: z.string(), error: z.string().optional(), folder: z.string().optional(),
   status: z.enum(["running", "waiting", "done", "blocked", "failed"]), log: z.string(),
-  questions: z.array(question).optional(),
   handoff: z.string().optional(),
+})
+export const runSchema = request.extend(attempt.shape).extend({
+  workspace: z.string(), startingSha: z.string(), step: z.string(),
+  inputs: z.strictObject({ brief: z.string(), prompt: z.string() }).optional(),
+  attempts: z.array(attempt).optional(),
+  questions: z.array(question).optional(),
+  stalled: z.boolean().optional(),
 })
 export const paused = z.array(request)
 export type RequestRecord = z.infer<typeof request>
