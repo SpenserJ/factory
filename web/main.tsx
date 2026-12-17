@@ -1,7 +1,7 @@
-import { useEffect } from "react"
+import { useEffect, useState } from "react"
 import { createRoot } from "react-dom/client"
 import { QueryClient, QueryClientProvider, useMutation, useQuery } from "@tanstack/react-query"
-import type { RequestRecord, Run } from "@factory/shared"
+import { formatReply, type Answers, type Question, type RequestRecord, type Run } from "@factory/shared"
 import "./style.css"
 
 const client = new QueryClient()
@@ -51,6 +51,52 @@ async function appendOutput({ id, offset, text }: { id: string, offset: number, 
   else if (output.length < offset) await client.invalidateQueries(query)
 }
 
+function QuestionCard({ run, question }: { run: string, question: Question }) {
+  const [answers, setAnswers] = useState<Answers>({})
+  const [preview, setPreview] = useState(false)
+  const send = useMutation({
+    mutationFn: () => request(`/answer/${run}/${question.id}`, "POST", answers),
+    onSettled: refresh,
+  })
+  const fields: Question["items"] = question.items.length ? question.items : [{ id: "reply", prompt: "Reply" }]
+  const complete = fields.every(({ id }) => Object.hasOwn(answers, id) &&
+    [answers[id]].flat().some(value => value?.trim()))
+  return <div className="question">
+    <h3>{question.message}</h3>
+    {preview ? <>
+      <pre>{formatReply(question.items, answers)}</pre>
+      <button disabled={send.isPending} onClick={() => send.mutate()}>Send reply</button>
+      <button disabled={send.isPending} onClick={() => setPreview(false)}>Edit</button>
+    </> : <>
+      {fields.map(({ id, prompt, context, options = [], multiSelect, recommended }) => {
+        const selected = Object.hasOwn(answers, id) ? [answers[id]!].flat() : []
+        const custom = selected.filter(value => !options.some(option => option.id === value))
+        const choose = (values: string[]) => setAnswers({ ...answers, [id]: multiSelect ? values : values[0] ?? "" })
+        return <fieldset key={id}>
+          <legend>{prompt}</legend>
+          {context && <p>{context}</p>}
+          {recommended && <p>Recommended: {[recommended.answer].flat().join(", ")} {recommended.reason}
+            <button onClick={() => choose([recommended.answer].flat())}>Use recommendation</button></p>}
+          {options.map(option => <label key={option.id}>
+            <input type={multiSelect ? "checkbox" : "radio"} name={`${question.id}:${id}`}
+              checked={selected.includes(option.id)} onChange={event => choose(!multiSelect ? [option.id] :
+                event.target.checked ? [...selected, option.id] : selected.filter(value => value !== option.id))} />
+            {option.label} {option.description}
+          </label>)}
+          <textarea aria-label={prompt} placeholder={options.length ? "Other answer" : "Your answer"}
+            value={custom.join("\n")} onChange={event => {
+              const text = event.target.value
+              const keep = multiSelect ? selected.filter(value => !custom.includes(value)) : []
+              choose(text ? [...keep, text] : keep)
+            }} />
+        </fieldset>
+      })}
+      <button disabled={!complete} onClick={() => setPreview(true)}>Preview reply</button>
+    </>}
+    {send.error && <p role="alert">{send.error.message}</p>}
+  </div>
+}
+
 function Session({ run }: { run: Run }) {
   const details = useQuery(outputQuery(run.id))
   return <section>
@@ -59,6 +105,7 @@ function Session({ run }: { run: Run }) {
     <div>Session <code>{run.sessionId}</code> at <code>{run.startingSha.slice(0, 12)}</code></div>
     {details.error && <p role="alert">{details.error.message}</p>}
     <pre>{details.data}</pre>
+    {run.questions?.map(question => <QuestionCard key={question.id} run={run.id} question={question} />)}
     {run.error && <p role="alert">{run.error}</p>}
     {run.handoff && <><h3>Handoff</h3><pre>{run.handoff}</pre></>}
   </section>

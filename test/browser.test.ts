@@ -5,6 +5,47 @@ import test from "node:test"
 import { chromium } from "playwright"
 import { fixture } from "./fixture.ts"
 
+test("preview one reply for all items and answer the native Question in place", async t => {
+  const { cli, adopt } = fixture(t)
+  const { workspace } = adopt()
+  writeFileSync(join(workspace, "finish"), "native")
+  await cli("queue", "dev", "app#1", "--workspace", workspace)
+  const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL })
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  page.setDefaultTimeout(5000)
+  await page.goto((await cli("open", "--print")).stdout.trim())
+  await page.getByText("Plan release").waitFor()
+  await page.getByText("Choose a safe target").waitFor()
+  await page.getByText("Use recommendation").click()
+  assert.ok(await page.getByLabel("Staging").isChecked())
+  await page.getByLabel("unit").check()
+  await page.getByLabel("web").check()
+  await page.getByLabel("Notes").fill("Go ahead")
+  await page.getByText("Preview reply").click()
+  await page.getByText(/target: Environment\s+stage\s+checks: Tests\s+unit, web\s+note: Notes\s+Go ahead/).waitFor()
+  await page.getByText("Send reply").click()
+  await page.getByText("implement: done").waitFor()
+})
+
+test("a repaired Questions file continues the Session with one labeled message", async t => {
+  const { cli, adopt } = fixture(t)
+  const { workspace } = adopt()
+  writeFileSync(join(workspace, "finish"), "file")
+  await cli("queue", "dev", "app#5", "--workspace", workspace)
+  const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL })
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  page.setDefaultTimeout(5000)
+  await page.goto((await cli("open", "--print")).stdout.trim())
+  await page.getByText(/Local only/).waitFor()
+  await page.getByText("Use recommendation").click()
+  await page.getByLabel("Reason").fill("No server")
+  await page.getByText("Preview reply").click()
+  await page.getByText("Send reply").click()
+  await page.getByText("implement: done").waitFor()
+})
+
 test("browser Start reports setup errors, then streams the Step through its Handoff", async t => {
   const { cli, adopt } = fixture(t)
   const { workspace } = adopt()

@@ -7,22 +7,53 @@ import { setTimeout as wait } from "node:timers/promises"
 assert.deepEqual(process.argv.slice(2), ["--acp", "--stdio"])
 const sessionId = "assigned-by-copilot"
 const send = body => console.log(JSON.stringify({ jsonrpc: "2.0", ...body }))
+let promptId, handoff, forms
+let questions, repairs = 0
+function finish(id, mode) {
+  const header = "---\nstatus: done\nproduced: []\n---\n"
+  if (mode !== "idle")
+    writeFileSync(handoff, mode === "truncated" ? header :
+      header + "## Produced\nNothing\n## Decisions and why\nNo changes needed\n## Open items\nNone\n")
+  send({ id, result: { stopReason: "end_turn" } })
+}
 for await (const line of createInterface({ input: process.stdin })) {
-  const { id, method, params } = JSON.parse(line)
+  const { id, method, params, result } = JSON.parse(line)
   if (method === "initialize") {
+    forms = params.clientCapabilities.elicitation?.form
     send({ id, result: { protocolVersion: 1, agentCapabilities: {} } })
   } else if (method === "session/new") {
     assert.equal(params.cwd, process.cwd())
     assert.deepEqual(params.mcpServers, [])
     if (existsSync("reject")) send({ id, error: { code: -32603, message: "Session refused" } })
     else send({ id, result: { sessionId } })
+  } else if (id === "ask") {
+    assert.deepEqual(result, { action: "accept", content: { target: "stage", checks: ["unit", "web"], note: "Go ahead" } })
+    finish(promptId)
   } else if (method === "session/prompt") {
     assert.equal(params.sessionId, sessionId)
     const message = params.prompt[0].text
+    if (questions) {
+      if (message.includes("QUESTIONS.json")) {
+        assert.ok(++repairs <= 2)
+        if (readFileSync("finish", "utf8") === "broken") {
+          send({ method: "session/update", params: { sessionId, update: {
+            sessionUpdate: "agent_message_chunk", content: { type: "text", text: `Repair ${repairs}` },
+          } } })
+        } else writeFileSync(questions, JSON.stringify({ items: [
+          { id: "db", prompt: "Database", recommended: { answer: "SQLite", reason: "Local only" } },
+          { id: "why", prompt: "Reason" },
+        ] }))
+        finish(id, "idle")
+      } else {
+        assert.equal(message, "db: Database\nSQLite\n\nwhy: Reason\nNo server")
+        finish(id)
+      }
+      continue
+    }
     const contract = message.split("\n")[0].match(/\.factory\/[\w/-]+\.md/)[0]
     assert.match(message, /\/implement/)
     const instructions = readFileSync(contract, "utf8")
-    const handoff = instructions.match(/\.factory\/[\w/-]+\/HANDOFF\.md/)[0]
+    handoff = instructions.match(/\.factory\/[\w/-]+\/HANDOFF\.md/)[0]
     const chunk = text => send({ method: "session/update", params: { sessionId, update: {
       sessionUpdate: "agent_message_chunk", content: { type: "text", text },
     } } })
@@ -31,10 +62,22 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (existsSync("continue")) chunk(", still running")
     while (!existsSync("finish")) await wait(25)
     const mode = readFileSync("finish", "utf8")
-    const header = "---\nstatus: done\nproduced: []\n---\n"
-    if (mode !== "idle")
-      writeFileSync(handoff, mode === "truncated" ? header :
-        header + "## Produced\nNothing\n## Decisions and why\nNo changes needed\n## Open items\nNone\n")
-    send({ id, result: { stopReason: "end_turn" } })
+    if (mode === "file" || mode === "broken") {
+      if (mode === "broken") chunk(": Which database?")
+      questions = instructions.match(/\.factory\/[\w/-]+\/QUESTIONS\.json/)[0]
+      writeFileSync(questions, "{}")
+      finish(id, "idle")
+    } else if (mode === "native") {
+      assert.ok(forms)
+      promptId = id
+      send({ id: "ask", method: "elicitation/create", params: {
+        sessionId, mode: "form", message: "Plan release", requestedSchema: { type: "object", properties: {
+          target: { type: "string", title: "Environment", description: "Choose a safe target", default: "stage",
+            oneOf: [{ const: "stage", title: "Staging" }, { const: "prod", title: "Production" }] },
+          checks: { type: "array", title: "Tests", items: { type: "string", enum: ["unit", "web"] } },
+          note: { type: "string", title: "Notes" },
+        } },
+      } })
+    } else finish(id, mode)
   }
 }

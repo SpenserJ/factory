@@ -10,6 +10,7 @@ const file = join(home, "paused.json")
 const token = randomBytes(32).toString("hex")
 let records: RequestRecord[]
 const runs = new Map<string, Run>()
+const active = new Map<string, Awaited<ReturnType<typeof prepare>>>()
 const shutdown = new AbortController()
 const starting = new Set<RequestRecord>()
 const tickets = new Set<string>()
@@ -44,7 +45,7 @@ async function kickoff(record: RequestRecord, path = record.workspace) {
   starting.add(record)
   try {
     const session = await prepare(record, path, shutdown.signal, (offset, text) =>
-      notify(JSON.stringify({ id: record.id, offset, text })))
+      notify(JSON.stringify({ id: record.id, offset, text })), saveRun)
     try {
       saveRun(session.run)
     } catch (error) {
@@ -56,7 +57,8 @@ async function kickoff(record: RequestRecord, path = record.workspace) {
       records = records.filter(r => r.id !== record.id)
       try { replace(file, JSON.stringify(records)) } catch (error) { console.error(error) }
     }
-    void session.execute().then(saveRun).catch(console.error)
+    active.set(record.id, session)
+    void session.execute().finally(() => active.delete(record.id)).then(saveRun).catch(console.error)
     return session.run
   } catch (error) {
     if (records.includes(record)) {
@@ -125,12 +127,19 @@ const server = createServer(async (req, res) => {
       const run = runs.get(url.slice(6))
       if (run) return send(200, show(run))
     }
-    if (method === "POST" && (url?.startsWith("/start/") || (cli && (url === "/paused" || url === "/queue")))) {
+    if (method === "POST" && url && (url.startsWith("/answer/") || url.startsWith("/start/") ||
+        (cli && (url === "/paused" || url === "/queue")))) {
       req.setEncoding("utf8")
       let body = ""
       for await (const chunk of req) {
         body += chunk
         if (body.length > 65536) return send(413, "Request too large")
+      }
+      if (url.startsWith("/answer/")) {
+        const [, , run, question] = url.split("/")
+        if (!run || !question || !active.get(run)?.answer(question, JSON.parse(body)))
+          return send(409, "Question no longer pending")
+        return send(200, "Answered")
       }
       if (url.startsWith("/start/")) {
         const record = records.find(r => url === `/start/${r.id}`)
@@ -144,7 +153,7 @@ const server = createServer(async (req, res) => {
         JSON.stringify(r.key) === JSON.stringify(key))
       if (existing && starting.has(existing)) return send(409, "Run in progress")
       if (existing && "status" in existing)
-        return send(409, existing.status === "running" ? "Run in progress" : `Task already ran: ${existing.id}`)
+        return send(409, existing.status === "running" || existing.status === "waiting" ? "Run in progress" : `Task already ran: ${existing.id}`)
       if (existing) return send(409, `Already paused: ${existing.id}`)
       const record = { id: randomUUID(), pipeline, params, key, workspace }
       if (url === "/queue") return send(201, await kickoff(record))
@@ -170,7 +179,8 @@ server.listen(port, "127.0.0.1", () => {
   for (const name of readdirSync(runDir)) {
     if (!name.endsWith(".json")) continue
     const run = runSchema.parse(JSON.parse(readFileSync(join(runDir, name), "utf8")))
-    if (run.status === "running") saveRun({ ...run, status: "failed", error: "Daemon restarted during Step" })
+    if (run.status === "running" || run.status === "waiting")
+      saveRun({ ...run, questions: undefined, status: "failed", error: "Daemon restarted during Step" })
     else runs.set(run.id, run)
   }
   records = existsSync(file) ? paused.parse(JSON.parse(readFileSync(file, "utf8"))).filter(r => !runs.has(r.id)) : []

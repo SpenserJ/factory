@@ -1,11 +1,39 @@
-import { client, ndJsonStream, PROTOCOL_VERSION, type SessionNotification } from "@agentclientprotocol/sdk"
+import { client, ndJsonStream, PROTOCOL_VERSION, type ElicitationSchema, type StringPropertySchema,
+  type MultiSelectPropertySchema, type SessionNotification } from "@agentclientprotocol/sdk"
+import type { Answers, Question } from "@factory/shared"
 import { spawn } from "node:child_process"
 import { Readable, Writable } from "node:stream"
 
-export async function copilot(cwd: string, update: (event: SessionNotification) => void, signal: AbortSignal) {
+function items(schema: ElicitationSchema): Question["items"] {
+  return Object.entries(schema.properties ?? {}).map(([id, field]) => {
+    const single = field as StringPropertySchema
+    const multiSelect = field.type === "array"
+    const choices = multiSelect ? (field as MultiSelectPropertySchema).items : undefined
+    const titled = choices && "anyOf" in choices ? choices.anyOf as StringPropertySchema["oneOf"] : single.oneOf
+    const values = choices && "enum" in choices ? choices.enum as string[] : single.enum
+    const options = titled?.map(option => ({
+      id: option.const, label: option.title, description: option.description ?? undefined,
+    })) ?? values?.map(value => ({ id: value, label: value }))
+    const answer = field.default
+    return {
+      id, prompt: single.title || id, context: single.description ?? undefined, multiSelect, options,
+      recommended: answer == null || answer === "" || (Array.isArray(answer) && !answer.length)
+        ? undefined : { answer: Array.isArray(answer) ? answer.map(String) : String(answer) },
+    }
+  })
+}
+
+export async function copilot(cwd: string, update: (event: SessionNotification) => void, signal: AbortSignal,
+  ask: (message: string, items: Question["items"]) => Promise<Answers>) {
   const child = spawn("copilot", ["--acp", "--stdio"], { cwd, stdio: ["pipe", "pipe", "inherit"], signal })
   const connection = client()
     .onNotification("session/update", ({ params }) => update(params))
+    .onRequest("elicitation/create", async ({ params }) => {
+      if (params.mode !== "form") return { action: "decline" }
+      const schema = params.requestedSchema as ElicitationSchema
+      const content = await ask(params.message, items(schema))
+      return { action: "accept", content }
+    })
     .onRequest("session/request_permission", ({ params }) => {
       const allow = params.options.find(option => option.kind === "allow_once")
       return allow ? { outcome: { outcome: "selected", optionId: allow.optionId } }
@@ -20,7 +48,9 @@ export async function copilot(cwd: string, update: (event: SessionNotification) 
   }
   try {
     const options = { cancellationSignal: AbortSignal.timeout(60000), stopWaitingOnCancel: true }
-    await connection.agent.request("initialize", { protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} }, options)
+    await connection.agent.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION, clientCapabilities: { elicitation: { form: {} } },
+    }, options)
     const { sessionId } = await connection.agent.request("session/new", { cwd, mcpServers: [] }, options)
     return {
       sessionId, close,
