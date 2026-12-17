@@ -12,6 +12,21 @@ import type { SessionNotification } from "@agentclientprotocol/sdk"
 
 export const runDir = join(home, "runs")
 
+const contract = `Do not post externally or merge. Read only the listed Handoffs. Consult their transcripts only for missing detail.
+Use the output directory in your prompt for these files:
+
+- Ask Questions with the native tool. If unavailable, write QUESTIONS.json, print the same numbered items and end the turn without a Handoff.
+  Example: {"items":[{"id":"target","prompt":"Environment","options":[{"id":"stage","label":"Staging"}],"recommended":{"answer":"stage","reason":"Isolated"}}]}
+  Only unique id and prompt are required per item. For multiSelect use an array of recommended answers. Always allow free text.
+- When finished, write HANDOFF.md with YAML frontmatter:
+---
+status: done
+produced: []
+---
+Use done, blocked or failed. List produced paths, branches and URLs in produced.
+Include ## Produced, ## Decisions and why, and ## Open items. Write None for empty sections.
+`
+
 function outputText({ update }: SessionNotification) {
   return update.sessionUpdate === "agent_message_chunk" && update.content.type === "text" ? update.content.text : ""
 }
@@ -66,6 +81,7 @@ export async function prepare(record: RequestRecord | Run, path: string | undefi
   const directory = (step: RunStep) => `${step.folder}/${step.name}`
   mkdirSync(join(workspace, folder), { recursive: true })
   writeFileSync(join(workspace, folder, "BRIEF.md"), `${brief}\n`)
+  writeFileSync(join(workspace, folder, "CONTRACT.md"), contract)
   const start = previous?.steps?.findIndex(s => s.name === previous.step) ?? 0
   const steps = previous?.steps?.slice(0, start) ?? []
   for (const { name, prompt, model, skipHandoffs } of plan.slice(start)) {
@@ -79,36 +95,25 @@ export async function prepare(record: RequestRecord | Run, path: string | undefi
     const parent = `${folder}/steps${suffix}`
     const dir = `${parent}/${name}`
     const inputs = steps.filter(s => !skipHandoffs?.includes(s.name))
-      .map(s => `Read ${directory(s)}/HANDOFF.md (Session log: ${s.log}).\n`).join("")
-    const contract = `Read ${folder}/BRIEF.md for the goal.
-${inputs}Do not read other Handoffs or Session logs.
-Ask Questions with the native question tool. If unavailable, write ${dir}/QUESTIONS.json, print the same numbered items and end the turn without a Handoff.
-Example: {"message":"Choose a target","items":[{"id":"target","prompt":"Environment","context":"Where to test","options":[{"id":"stage","label":"Staging","description":"Private"}],"multiSelect":false,"recommended":{"answer":"stage","reason":"Isolated"}}]}
-Only items and each unique id and prompt are required. Use an array of answers for multiSelect recommendations. Free text is always allowed.
-Do not post externally or merge. When finished, write ${dir}/HANDOFF.md as Markdown with YAML frontmatter:
----
-status: done
-produced: []
----
-Use status done, blocked or failed. List produced paths, branches and URLs in produced.
-Include the sections ## Produced, ## Decisions and why, and ## Open items. Write None for empty sections.
-`
-    let message = `Follow ${dir}/CONTRACT.md.\n${prompt}`
+      .map(s => `Read ${directory(s)}/HANDOFF.md (optional: ${directory(s)}/TRANSCRIPT.md)`)
+    let message = [`Follow ${folder}/CONTRACT.md.`, `Output: ${dir}`, ...inputs,
+      `\nBrief: ${brief}`, `\n${prompt}`].join("\n")
     if (retry?.status === "blocked") message += `\nBlocker cleared. Previous Handoff:\n${retry.handoff}`
     else if (retry) message += `\nPrevious attempt failed: ${retry.error ?? retry.handoff}`
-    steps.push({ name, model, skipHandoffs, originalPrompt: prompt, prompt: message, contract, folder: parent, attempts,
+    steps.push({ name, model, skipHandoffs, originalPrompt: prompt, prompt: message, folder: parent, attempts,
       status: "pending", log: join(runDir, `${record.id}.${name}${suffix.replace("/", "-")}.jsonl`) })
   }
   let current = steps[start]!
   let turn = ""
+  const transcript: { role: string, text: string }[] = []
   let clock: ReturnType<typeof activityClock> | undefined
   const controller = new AbortController()
   const sessionSignal = AbortSignal.any([signal, controller.signal])
   async function launch(step: RunStep) {
+    transcript.length = 0
     const dir = join(workspace, directory(step))
     mkdirSync(dir, { recursive: true })
     if (existsSync(join(dir, "HANDOFF.md"))) throw Error(`Existing Handoff for ${step.name}`)
-    writeFileSync(join(dir, "CONTRACT.md"), step.contract)
     writeFileSync(step.log, "", { mode: 0o600 })
     let offset = 0
     const attempt = generation
@@ -117,7 +122,12 @@ Include the sections ## Produced, ## Decisions and why, and ## Open items. Write
       appendFileSync(step.log, JSON.stringify(event) + "\n")
       const text = outputText(event)
       turn += text
-      if (text) notify(step.name, attempt, offset, text)
+      if (text) {
+        const last = transcript.at(-1)
+        if (last?.role === "Agent") last.text += text
+        else transcript.push({ role: "Agent", text })
+        notify(step.name, attempt, offset, text)
+      }
       offset += text.length
     }, sessionSignal, ask, step.model)
     step.sessionId = session.sessionId
@@ -126,7 +136,7 @@ Include the sections ## Produced, ## Decisions and why, and ## Open items. Write
   }
   function snapshot(step: RunStep): Run {
     return { id: record.id, pipeline: record.pipeline, params: record.params, key: record.key,
-      workspace, startingSha, inputs: { brief, prompt: step.originalPrompt }, steps: structuredClone(steps),
+      workspace, startingSha, contract, inputs: { brief, prompt: step.originalPrompt }, steps: structuredClone(steps),
       generation, folder: step.folder, attempts: step.attempts,
       step: step.name, log: step.log, sessionId: step.sessionId ?? "", error: step.error,
       handoff: step.handoff, status: step.status === "pending" ? "running" : step.status }
@@ -141,6 +151,7 @@ Include the sections ## Produced, ## Decisions and why, and ## Open items. Write
   }
   function ask(message: string, items: Question["items"]) {
     const question = { id: randomUUID(), message, items }
+    if (message !== turn) transcript.push({ role: "Question", text: message })
     return new Promise<Answers>(resolve => {
       pending.set(question.id, { question, resolve })
       refresh()
@@ -151,6 +162,7 @@ Include the sections ## Produced, ## Decisions and why, and ## Open items. Write
     const file = join(workspace, questions)
     const handoff = `${directory(step)}/HANDOFF.md`
     let message = step.prompt
+    transcript.push({ role: "Prompt", text: message })
     let repairs = 0
     let title = ""
     while (true) {
@@ -163,6 +175,7 @@ Include the sections ## Produced, ## Decisions and why, and ## Open items. Write
         } catch (error) {
           if (repairs++ >= 2) throw error
           message = `Repair ${handoff} and end the turn. Validation error: ${error}`
+          transcript.push({ role: "Prompt", text: message })
           continue
         }
       }
@@ -176,6 +189,7 @@ Include the sections ## Produced, ## Decisions and why, and ## Open items. Write
         } catch (error) {
           if (repairs++ < 2) {
             message = `Repair ${questions} and end the turn. Validation error: ${error}`
+            transcript.push({ role: "Prompt", text: message })
             continue
           }
         }
@@ -204,6 +218,7 @@ Include the sections ## Produced, ## Decisions and why, and ## Open items. Write
         !Object.hasOwn(reply, field.id) || Array.isArray(reply[field.id]) !== !!field.multiSelect))
         throw Error("Answer each Question item")
       pending.delete(id)
+      transcript.push({ role: "Human", text: formatReply(entry.question.items, reply) })
       refresh()
       entry.resolve(reply)
       return true
@@ -219,6 +234,8 @@ Include the sections ## Produced, ## Decisions and why, and ## Open items. Write
           } finally {
             clock?.pause()
             await session.close()
+            const markdown = transcript.map(({ role, text }) => `## ${role}\n\n${text}`).join("\n\n")
+            writeFileSync(join(workspace, directory(current), "TRANSCRIPT.md"), `${markdown}\n`, { mode: 0o600, flag: "wx" })
           }
           sessionSignal.throwIfAborted()
         } catch (error) {

@@ -177,12 +177,13 @@ test("Clear resumes the blocked Step and passes its successful attempt to the ne
   assert.equal(review.attempts[0].log, blocked.log)
   assert.equal(review.output, "Read blocked Handoff")
   assert.equal(review.model, "sonnet")
-  assert.ok(!review.contract.includes(implement.log))
-  assert.ok(finish.contract.includes(review.log) && !finish.contract.includes(blocked.log))
-  assert.ok(finish.contract.includes(`${review.folder}/review/HANDOFF.md`))
+  assert.ok(!review.prompt.includes(`${implement.folder}/implement/`))
+  assert.ok(!finish.prompt.includes(`${blocked.folder}/review/`))
+  assert.ok(finish.prompt.includes(`${review.folder}/review/HANDOFF.md`))
+  assert.ok(finish.prompt.includes(`${review.folder}/review/TRANSCRIPT.md`))
 })
 
-test("fresh Steps receive only the selected earlier Handoffs and logs", async t => {
+test("fresh Steps receive the Brief, a shared contract and only permitted Workspace inputs", async t => {
   const { cli, configure, adopt } = fixture(t)
   const { workspace } = adopt()
   configure({ dev: { ...dev, items: [...dev.items,
@@ -207,13 +208,24 @@ test("fresh Steps receive only the selected earlier Handoffs and logs", async t 
     join(workspace, folder, "steps", name, "HANDOFF.md.received"), "utf8"))
   const review = received("review")
   assert.deepEqual(review.args, ["--model", "sonnet"])
-  assert.ok(review.instructions.includes(`${folder}/BRIEF.md`))
-  assert.ok(!review.instructions.includes("implement") && !review.instructions.includes(steps[0].log))
+  assert.ok(!review.message.includes("implement"))
   const finish = received("finish")
   assert.deepEqual(finish.args, [])
+  for (const step of steps) {
+    const { message, instructions } = received(step.name)
+    assert.ok(message.startsWith(`Follow ${folder}/CONTRACT.md`))
+    assert.ok(message.includes("Fix example/app#5"))
+    assert.ok(!message.includes(".jsonl") && !instructions.includes(".jsonl"))
+    assert.ok(!instructions.includes(folder))
+    assert.equal(message, step.prompt)
+  }
   for (const step of steps.slice(0, 2)) {
-    assert.ok(finish.instructions.includes(`${folder}/steps/${step.name}/HANDOFF.md`))
-    assert.ok(finish.instructions.includes(step.log))
+    const dir = `${folder}/steps/${step.name}`
+    assert.ok(finish.message.includes(`${dir}/HANDOFF.md`))
+    assert.ok(finish.message.includes(`${dir}/TRANSCRIPT.md`))
+    const transcript = readFileSync(join(workspace, dir, "TRANSCRIPT.md"), "utf8")
+    assert.ok(transcript.includes(step.prompt) && transcript.includes(step.output))
+    assert.ok(!transcript.includes("agent_message_chunk"))
   }
 })
 

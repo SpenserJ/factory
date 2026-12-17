@@ -72,26 +72,28 @@ for await (const line of createInterface({ input: process.stdin })) {
     const contract = message.split("\n")[0].match(/\.factory\/[\w/-]+\.md/)[0]
     if (existsSync("retry")) assert.ok(message.includes(readFileSync("retry", "utf8")))
     const instructions = readFileSync(contract, "utf8")
-    handoff = instructions.match(/write (\.factory\/[\w/-]+\/HANDOFF\.md)/)[1]
+    const dir = message.match(/^Output: (\.factory\/[\w/-]+)$/m)[1]
+    handoff = `${dir}/HANDOFF.md`
     writeFileSync(`${handoff}.received`, JSON.stringify({ message, instructions, args: process.argv.slice(4) }))
     const chunk = text => send({ method: "session/update", params: { sessionId, update: {
       sessionUpdate: "agent_message_chunk", content: { type: "text", text },
     } } })
+    const assignment = message.match(/^\/.+$/m)[0]
     chunk(message.includes("status: blocked") ? "Read blocked Handoff" :
-      message.includes("/implement") ? "Working now" : message.split("\n")[1])
+      assignment === "/implement" ? "Working now" : assignment)
     while (!existsSync("continue") && !existsSync("finish")) await wait(25)
     if (existsSync("continue")) chunk(", still running")
     while (!existsSync("finish")) await wait(25)
-    const mode = existsSync("block-review") && message.includes("/review") ? "blocked" : readFileSync("finish", "utf8")
+    const mode = existsSync("block-review") && assignment === "/review" ? "blocked" : readFileSync("finish", "utf8")
     if (mode === "hold-next") writeFileSync("hold-next", "")
     if (mode === "exit") process.exit(1)
     if (mode === "conflict") {
-      questions = instructions.match(/\.factory\/[\w/-]+\/QUESTIONS\.json/)[0]
+      questions = `${dir}/QUESTIONS.json`
       writeFileSync(questions, "{}")
     }
     if (mode === "file" || mode === "broken") {
       if (mode === "broken") chunk(": Which database?")
-      questions = instructions.match(/\.factory\/[\w/-]+\/QUESTIONS\.json/)[0]
+      questions = `${dir}/QUESTIONS.json`
       writeFileSync(questions, "{}")
       finish(id, "idle")
     } else if (mode === "native") {

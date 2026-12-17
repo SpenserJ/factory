@@ -40,12 +40,13 @@ const attempt = z.strictObject({
 })
 const runStep = attempt.extend({
   name: z.string(), prompt: z.string(), originalPrompt: z.string(), model: z.string().optional(),
-  skipHandoffs: z.array(z.string()).optional(), contract: z.string(), folder: z.string(),
+  skipHandoffs: z.array(z.string()).optional(), contract: z.string().optional(), folder: z.string(),
   sessionId: z.string().optional(), status: status.or(z.literal("pending")), attempts: z.array(attempt),
 })
 export type RunStep = z.infer<typeof runStep>
 export const runSchema = request.extend(attempt.shape).extend({
   workspace: z.string(), startingSha: z.string(), step: z.string(),
+  contract: z.string().optional(),
   steps: z.array(runStep).optional(), generation: z.int().optional(),
   inputs: z.strictObject({ brief: z.string(), prompt: z.string() }).optional(),
   attempts: z.array(attempt).optional(),

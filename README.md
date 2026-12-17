@@ -37,7 +37,9 @@ pnpm factory stop
 
 Use `pnpm factory queue dev 'workflows#9' --workspace /path/to/workspace` to start immediately. A paused request can also save `--workspace` for Start. In the browser, enter or edit the absolute Workspace path and select Start to watch output and read the Handoff. Setup errors leave paused requests available for another attempt. `remove <id>` or Remove releases a paused key.
 
-Only start trusted Workspaces. The daemon launches a signed-in `copilot --acp --stdio` at the Workspace root and grants tool requests automatically. The contract instructs Copilot not to post or merge, but does not enforce this. The starting SHA comes from the first declared `owner/repo` directory or the Git root itself if that directory is absent. The factory writes the Brief under `.factory/runs/<id>/` and each contract and Handoff under `steps/<name>/` there. Run records and per-Step ACP logs live under `runs/` in daemon state. It never deletes the Workspace.
+Only start trusted Workspaces. The daemon launches a signed-in `copilot --acp --stdio` at the Workspace root and grants tool requests automatically. The contract instructs Copilot not to post or merge, but does not enforce this. The starting SHA comes from the first declared `owner/repo` directory or the Git root itself if that directory is absent. The factory never deletes the Workspace.
+
+Each Run keeps `BRIEF.md` and a shared `CONTRACT.md` under `.factory/runs/<id>/`. Each Step has its own `HANDOFF.md` and `TRANSCRIPT.md` under `steps/<name>/`, with separate directories for retries. **Transcripts include prompts, visible agent output and human replies.** Keep `.factory/` out of version control. Run records and raw ACP logs stay in daemon storage.
 
 Use `pnpm factory serve` for foreground operation. Otherwise the CLI starts the daemon on demand. `open --print` prints a single-use login URL valid for 60 seconds instead of launching the browser. Reopen after restart. `list` prints paused requests and Runs as JSON. `show <id>` includes current output. Stopping the daemon interrupts running Steps.
 
@@ -53,7 +55,7 @@ Older Runs that did not save the original prompt remain readable but cannot be r
 
 Kickoff supports sequential `step` items. Each starts a fresh Session using its configured `model` or Copilot's default. Only a valid `done` Handoff starts the next Step. Other Pipeline shapes can be paused.
 
-Open **Inputs** on a Step in the Task flowchart to inspect its rendered prompt, model, Brief and contract. The contract points to every earlier Handoff and Session log in the Run except those named in `skipHandoffs`. Exclusions are instructions, not filesystem restrictions.
+Open **Inputs** on a Step in the Task flowchart to inspect its first message, model and contract. The first message includes the Brief, assignment, output directory and references to earlier Handoffs. Consult the adjacent transcripts only for details missing from the Handoffs. `skipHandoffs` omits both references for the named Steps. Exclusions are instructions, not filesystem restrictions.
 
 Pipelines are flat. Give parameters in declaration order. They are required unless `required: false`; pass `""` to skip an optional positional. Only a terminal prompts for missing required values. `key` defaults to the required names. At least one key value is required. Identity is the Pipeline plus the named key values, not all inputs.
 

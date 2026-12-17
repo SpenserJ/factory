@@ -141,12 +141,12 @@ function Flowchart({ run }: { run: Run }) {
           <pre>{attempt.handoff ?? attempt.error}</pre>
         </details>)}
         {step.sessionId && <div>Session <code>{step.sessionId}</code></div>}
-        {"contract" in step && <details>
+        {"originalPrompt" in step && <details>
           <summary>Inputs</summary>
           Model: <code>{step.model ?? "Copilot default"}</code>
           <h3>Prompt</h3><pre>{step.prompt}</pre>
-          <h3>Brief</h3><pre>{run.inputs?.brief}</pre>
-          <h3>Contract</h3><pre>{step.contract}</pre>
+          {step.contract && <><h3>Brief</h3><pre>{run.inputs?.brief}</pre></>}
+          <h3>Contract</h3><pre>{step.contract ?? run.contract}</pre>
         </details>}
         {details.data?.[step.name] && <pre>{details.data[step.name]}</pre>}
         {step.name === run.step && run.questions?.map(question =>
