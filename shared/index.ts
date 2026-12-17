@@ -1,11 +1,21 @@
 import { z } from "zod"
 
-export const input = z.strictObject({ pipeline: z.string(), args: z.array(z.string()) })
-export const paused = z.array(z.strictObject({
+export const start = z.strictObject({ workspace: z.string().trim().min(1).optional() })
+export const input = start.extend({ pipeline: z.string(), args: z.array(z.string()) })
+const request = z.strictObject({
+  workspace: start.shape.workspace,
+  error: z.string().optional(),
   id: z.uuid(), pipeline: z.string(), params: z.record(z.string(), z.string()),
   key: z.record(z.string(), z.string()),
-}))
-export type RequestRecord = z.infer<typeof paused>[number]
+})
+export const runSchema = request.extend({
+  workspace: z.string(), startingSha: z.string(), sessionId: z.string(), step: z.string(),
+  status: z.enum(["running", "done", "blocked", "failed"]), log: z.string(),
+  handoff: z.string().optional(),
+})
+export const paused = z.array(request)
+export type RequestRecord = z.infer<typeof request>
+export type Run = z.infer<typeof runSchema>
 
 const name = z.string().regex(/^[a-zA-Z][\w-]*$/).refine(s => !(s in Object.prototype))
 const text = z.string().trim().min(1)
@@ -155,6 +165,14 @@ function canonicalUrl(value: string) {
   return url.href.replace(/\/+$/, "") + query
 }
 
+function repoPath(value: string, owner?: string) {
+  const remote = /^(?:https:\/\/github\.com\/|git@github\.com:)([\w-]+\/[\w.-]+?)\/?$/i.exec(value)
+  const repo = remote ? remote[1]!.replace(/\.git$/, "") :
+    owner && !value.includes("/") ? `${owner}/${value}` : value
+  if (!/^[\w-]+\/(?!\.{1,2}$)[\w.-]+$/.test(repo)) throw Error(`Invalid repo: ${value}`)
+  return repo
+}
+
 function canonical(type: z.infer<typeof param>["type"], value: string, owner?: string): string {
   if (type === "string") return value
   if (type === "url" && /^https?:\/\/\S+$/i.test(value)) return canonicalUrl(value)
@@ -169,12 +187,7 @@ function canonical(type: z.infer<typeof param>["type"], value: string, owner?: s
         ?? /^((?:[\w-]+\/)?[\w.-]+)#([1-9]\d*)$/.exec(value)
     if (match) return `${canonical("repo", match[1]!, owner)}#${match[2]}`
   }
-  if (type === "repo" || type === "project") {
-    const remote = /^(?:https:\/\/github\.com\/|git@github\.com:)([\w-]+\/[\w.-]+?)\/?$/i.exec(value)
-    const repo = remote ? remote[1]!.replace(/\.git$/, "") :
-      owner && !value.includes("/") ? `${owner}/${value}` : value
-    if (/^[\w-]+\/(?!\.{1,2}$)[\w.-]+$/.test(repo)) return repo.toLowerCase()
-  }
+  if (type === "repo" || type === "project") return repoPath(value, owner).toLowerCase()
   throw Error(`Invalid ${type}: ${value}`)
 }
 
@@ -201,8 +214,11 @@ export function resolveRequest(config: Config, pipeline: string, args: string[])
       return values[field] ?? ""
     })
   }
-  for (const repo of p.repos) canonical("repo", render(repo), config.defaultOwner)
+  const repos = p.repos.map(repo => repoPath(render(repo), config.defaultOwner))
   for (const item of p.items)
     if (item.kind === "wait" && item.pr) canonical("pr", render(item.pr))
-  return { pipeline, params, key }
+  const first = p.items[0]!
+  const step = first.kind === "step" && p.items.length === 1
+    ? { name: first.name, prompt: render(first.prompt) } : undefined
+  return { pipeline, params, key, repos, brief: render(p.brief), step }
 }

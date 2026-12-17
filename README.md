@@ -1,6 +1,6 @@
 # factory
 
-The factory owns its Tasks and uses the [Suite](https://github.com/SpenserJ/workflows) only for Workspaces. This first slice reserves a Task without creating a Run, Workspace or Session. Kickoff is not available yet.
+The factory owns its Tasks and uses the [Suite](https://github.com/SpenserJ/workflows) only for Workspaces. Run one Copilot Step in an existing Workspace or pause a request for later.
 
 ## Try it
 
@@ -18,7 +18,6 @@ Daemon state stays in `~/.factory`. For an isolated setup, `FACTORY_HOME` overri
       "repos": ["SpenserJ/workflows"],
       "brief": "Resolve {{.issue}}",
       "items": [
-        { "kind": "wait", "condition": "issue-unblocked" },
         { "kind": "step", "name": "implement", "prompt": "/implement" }
       ]
     }
@@ -30,13 +29,20 @@ Daemon state stays in `~/.factory`. For an isolated setup, `FACTORY_HOME` overri
 pnpm factory queue --paused dev 'workflows#9'
 pnpm factory open
 pnpm factory list
-pnpm factory remove <id>
+pnpm factory start <id> --workspace /path/to/workspace
+pnpm factory show <id>
 pnpm factory stop
 ```
 
-Use `pnpm factory serve` for foreground operation. Otherwise the CLI starts the daemon on demand. `open --print` prints a single-use login URL valid for 60 seconds instead of launching the browser. Reopen after restart. `list` prints JSON including request IDs. Removing a request in either client releases its key.
+Use `pnpm factory queue dev 'workflows#9' --workspace /path/to/workspace` to start immediately. A paused request can also save `--workspace` for Start. In the browser, enter or edit the absolute Workspace path and select Start to watch output and read the Handoff. Setup errors leave paused requests available for another attempt. `remove <id>` or Remove releases a paused key.
+
+Only start trusted Workspaces. The daemon launches a signed-in `copilot --acp --stdio` at the Workspace root with Copilot's defaults and grants tool requests automatically. The contract instructs Copilot not to post or merge, but does not enforce this. The starting SHA comes from the first declared `owner/repo` directory or the Git root itself if that directory is absent. The factory writes the Brief, contract and Step output under `.factory/<id>/` in the Workspace and stores Run records and ACP logs under `runs/` in daemon state. It never deletes the Workspace.
+
+Use `pnpm factory serve` for foreground operation. Otherwise the CLI starts the daemon on demand. `open --print` prints a single-use login URL valid for 60 seconds instead of launching the browser. Reopen after restart. `list` prints paused requests and Runs as JSON. `show <id>` includes current output. Stopping the daemon interrupts running Steps.
 
 ## Configuration
+
+Kickoff currently supports one `step` using Copilot's default model. Other Pipeline shapes can be paused.
 
 Pipelines are flat. Give parameters in declaration order. They are required unless `required: false`; pass `""` to skip an optional positional. Only a terminal prompts for missing required values. `key` defaults to the required names. At least one key value is required. Identity is the Pipeline plus the named key values, not all inputs.
 

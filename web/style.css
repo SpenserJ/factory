@@ -3,6 +3,7 @@ main { max-width: 48rem; margin: 8vh auto; padding: 1rem; }
 header { color: #46628b; font-weight: 600; }
 article {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 1rem;
@@ -16,3 +17,8 @@ article {
 button { background: white; padding: .5rem .8rem; border: 1px solid #d1a8a8; border-radius: .5rem; cursor: pointer; }
 button, [role=alert] { color: #962828; }
 button:hover { background: #fff1f1; }
+section { width: 100%; min-width: 0; }
+pre { white-space: pre-wrap; max-height: 26rem; overflow: auto; padding: .75rem; background: #f6f7fa; }
+input { padding: .5rem; margin-right: .5rem; }
+button:first-of-type { color: #204578; border-color: #9ab3d5; margin-right: .5rem; }
+button:first-of-type:hover { background: #edf5ff; }
