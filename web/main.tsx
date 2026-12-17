@@ -56,9 +56,10 @@ function QuestionCard({ run, question }: { run: string, question: Question }) {
   const fields: Question["items"] = question.items.length ? question.items : [{ id: "reply", prompt: "Reply" }]
   const answers: Answers = Object.fromEntries(fields.map(({ id, multiSelect }) => {
     const draft = drafts[id]
-    const values = [...(draft?.selected ?? [])]
-    if (draft?.text?.trim()) values.push(draft.text.trim())
-    return [id, multiSelect ? values : values[0] ?? ""]
+    const selected = draft?.selected ?? []
+    const text = draft?.text?.trim() ?? ""
+    if (!multiSelect) return [id, selected[0] ?? text]
+    return [id, text ? [...selected, text] : selected]
   }))
   const [preview, setPreview] = useState(false)
   const send = useMutation({
@@ -83,15 +84,20 @@ function QuestionCard({ run, question }: { run: string, question: Question }) {
           {context && <p>{context}</p>}
           {recommended && <p>Recommended: {[recommended.answer].flat().join(", ")} {recommended.reason}
             <button onClick={() => choose(suggested.filter(isOption),
-              suggested.filter(value => !isOption(value)).join("\n"))}>Use recommendation</button></p>}
+              suggested.filter(value => !isOption(value)).join("\n") || (multiSelect ? "" : text))}>Use recommendation</button></p>}
           {options.map(option => <label key={option.id}>
             <input type={multiSelect ? "checkbox" : "radio"} name={`${question.id}:${id}`}
               checked={selected.includes(option.id)} onChange={event => {
-                if (!multiSelect) choose([option.id], "")
+                if (!multiSelect) choose([option.id], text)
                 else choose(event.target.checked ? [...selected, option.id] : selected.filter(value => value !== option.id), text)
               }} />
             {option.label} {option.description}
           </label>)}
+          {!multiSelect && options.length > 0 && <label>
+            <input type="radio" name={`${question.id}:${id}`} checked={!selected.length && !!drafts[id]}
+              onChange={() => choose([], text)} />
+            Custom answer
+          </label>}
           <textarea aria-label={prompt} placeholder={options.length ? "Other answer" : "Your answer"}
             value={text} onChange={event => choose(multiSelect ? selected : [], event.target.value)} />
         </fieldset>
