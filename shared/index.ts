@@ -1,0 +1,208 @@
+import { z } from "zod"
+
+export const input = z.strictObject({ pipeline: z.string(), args: z.array(z.string()) })
+export const paused = z.array(z.strictObject({
+  id: z.uuid(), pipeline: z.string(), params: z.record(z.string(), z.string()),
+  key: z.record(z.string(), z.string()),
+}))
+export type RequestRecord = z.infer<typeof paused>[number]
+
+const name = z.string().regex(/^[a-zA-Z][\w-]*$/).refine(s => !(s in Object.prototype))
+const text = z.string().trim().min(1)
+const step = z.strictObject({
+  kind: z.literal("step"), name, prompt: text,
+  model: text.optional(), skipHandoffs: z.array(name).optional(),
+})
+const condition = z.enum(["map-clear", "issue-unblocked", "ci-passing", "ready-to-merge"])
+const item = z.discriminatedUnion("kind", [
+  step,
+  z.strictObject({ kind: z.literal("parallel"), steps: z.array(step).min(2) }),
+  z.strictObject({ kind: z.literal("gate"), name, action: z.literal("merge").optional() }),
+  z.strictObject({
+    kind: z.literal("wait"), condition, pr: text.optional(),
+    reactions: z.array(z.strictObject({
+      event: z.enum(["ci-failed", "review-feedback"]),
+      debounce: z.int().nonnegative().optional(), step,
+    })).optional(),
+  }),
+])
+const param = z.strictObject({
+  type: z.enum(["work-item", "repo", "project", "url", "pr", "string"]),
+  required: z.boolean().default(true),
+})
+const pipeline = z.strictObject({
+  params: z.record(name, param),
+  key: z.array(name).nonempty().optional(),
+  vars: z.record(name, text).default({}),
+  repos: z.array(text),
+  brief: text,
+  items: z.array(item).nonempty(),
+})
+const schema = z.strictObject({
+  defaultOwner: z.string().regex(/^[\w-]+$/).optional(),
+  workspacesRoot: text.optional(),
+  snippets: z.record(name, text).default({}),
+  pipelines: z.record(name, pipeline),
+})
+type Pipeline = z.infer<typeof pipeline>
+type Config = z.infer<typeof schema>
+
+function keys(p: Pipeline) {
+  return p.key ?? Object.keys(p.params).filter(k => p.params[k]!.required)
+}
+
+const reference = /\{\{\s*(?:\.([\w-]+)|template "([\w-]+)" \.)\s*\}\}/g
+
+function checkTemplates(id: string, p: Pick<Pipeline, "params" | "vars">, snippets: Config["snippets"],
+  templates: string[], used: Set<string>) {
+  const visiting = new Set<string>()
+  const checked = new Set<string>()
+  function visit(key: string, value: string | undefined) {
+    if (value === undefined) throw Error(`${id}: unknown template reference ${key}`)
+    if (visiting.has(key)) throw Error(`${id}: template cycle at ${key}`)
+    if (checked.has(key)) return
+    visiting.add(key)
+    check(value)
+    visiting.delete(key)
+    checked.add(key)
+  }
+  function check(template: string) {
+    const rest = template.replace(reference,
+      (_, field, snippet) => {
+        if (snippet) {
+          used.add(snippet)
+          visit(`snippet:${snippet}`, Object.hasOwn(snippets, snippet) ? snippets[snippet] : undefined)
+        } else if (!Object.hasOwn(p.params, field))
+          visit(field, Object.hasOwn(p.vars, field) ? p.vars[field] : undefined)
+        return ""
+      })
+    if (/{{|}}/.test(rest)) throw Error(`${id}: invalid template`)
+  }
+  for (const [key, value] of Object.entries(p.vars)) {
+    if (Object.hasOwn(p.params, key)) throw Error(`${id}: duplicate parameter and var ${key}`)
+    visit(key, value)
+  }
+  for (const template of templates) check(template)
+}
+
+export function parseConfig(raw: unknown) {
+  const result = schema.safeParse(raw)
+  if (!result.success) throw Error(z.prettifyError(result.error))
+  const config = result.data
+  if (!Object.keys(config.pipelines).length) throw Error("No pipelines configured")
+  const usedSnippets = new Set<string>()
+  for (const [id, p] of Object.entries(config.pipelines)) {
+    const key = keys(p)
+    if (!key.length || new Set(key).size !== key.length || key.some(k => !Object.hasOwn(p.params, k)))
+      throw Error(`${id}: invalid key ${key.join(", ")}`)
+    const earlier = new Set<string>()
+    for (const repo of p.repos)
+      if (!repo.includes("{{")) canonical("repo", repo, config.defaultOwner)
+    const templates = [p.brief, ...p.repos]
+    for (const item of p.items) {
+      if (item.kind === "wait") {
+        if (item.pr) {
+          if (!["ci-passing", "ready-to-merge"].includes(item.condition))
+            throw Error(`${id}: pr requires a PR condition`)
+          if (!item.pr.includes("{{")) canonical("pr", item.pr)
+          templates.push(item.pr)
+        }
+        const events = item.reactions?.map(r => r.event) ?? []
+        if (new Set(events).size !== events.length) throw Error(`${id}: duplicate reaction`)
+      }
+      const steps = item.kind === "parallel" ? item.steps :
+        item.kind === "step" ? [item] :
+        item.kind === "wait" ? item.reactions?.map(r => r.step) ?? [] : []
+      for (const s of steps) {
+        templates.push(s.prompt)
+        for (const skip of s.skipHandoffs ?? [])
+          if (!earlier.has(skip)) throw Error(`${id}: not an earlier Step: ${skip}`)
+      }
+      for (const s of steps) {
+        if (earlier.has(s.name)) throw Error(`${id}: duplicate Step ${s.name}`)
+        earlier.add(s.name)
+      }
+    }
+    if (!earlier.size) throw Error(`${id}: expected a Step`)
+    checkTemplates(id, p, config.snippets, templates, usedSnippets)
+  }
+  for (const [key, text] of Object.entries(config.snippets))
+    if (!usedSnippets.has(key))
+      checkTemplates("snippets", { params: {}, vars: {} }, config.snippets, [text], usedSnippets)
+  return config
+}
+
+function canonicalUrl(value: string) {
+  const url = new URL(value)
+  const { host, pathname } = url
+  if (host === "docs.google.com") {
+    const doc = /^\/(?:a\/[^/]+\/)?([a-z]+)\/(?:u\/\d+\/)?d\/([\w-]+)(?:\/|$)/.exec(pathname)
+    if (doc) return `https://${host}/${doc[1]}/d/${doc[2]}`
+  }
+  if (host.endsWith(".atlassian.net")) {
+    const page = /^\/wiki\/spaces\/([^/]+)\/pages\/(?:edit-v2\/)?(\d+)(?:\/|$)/.exec(pathname)
+    if (page) return `https://${host}/wiki/spaces/${page[1]}/pages/${page[2]}`
+  }
+  if (host.endsWith(".slack.com")) {
+    const message = /^\/archives\/([A-Za-z0-9]+)\/p(\d{7,})(?:\/|$)/.exec(pathname)
+    const parent = url.searchParams.get("thread_ts")
+    if (message && (!parent || /^\d+\.\d{6}$/.test(parent)))
+      return `https://${host}/archives/${message[1]}/p${parent?.replace(".", "") || message[2]}`
+  }
+  url.hash = ""
+  const query = url.search
+  url.search = ""
+  return url.href.replace(/\/+$/, "") + query
+}
+
+function canonical(type: z.infer<typeof param>["type"], value: string, owner?: string): string {
+  if (type === "string") return value
+  if (type === "url" && /^https?:\/\/\S+$/i.test(value)) return canonicalUrl(value)
+  if (type === "work-item") {
+    const jira = /^(?:https:\/\/[^/]+\/browse\/)?([A-Z][A-Z0-9_]*-[1-9]\d*)\/?$/.exec(value)
+    if (jira) return jira[1]!
+  }
+  if (type === "work-item" || type === "pr") {
+    const match = type === "pr"
+      ? /^https:\/\/github\.com\/([\w-]+\/[\w.-]+)\/pull\/([1-9]\d*)\/?$/i.exec(value)
+      : /^https:\/\/github\.com\/([\w-]+\/[\w.-]+)\/issues\/([1-9]\d*)\/?$/i.exec(value)
+        ?? /^((?:[\w-]+\/)?[\w.-]+)#([1-9]\d*)$/.exec(value)
+    if (match) return `${canonical("repo", match[1]!, owner)}#${match[2]}`
+  }
+  if (type === "repo" || type === "project") {
+    const remote = /^(?:https:\/\/github\.com\/|git@github\.com:)([\w-]+\/[\w.-]+?)\/?$/i.exec(value)
+    const repo = remote ? remote[1]!.replace(/\.git$/, "") :
+      owner && !value.includes("/") ? `${owner}/${value}` : value
+    if (/^[\w-]+\/(?!\.{1,2}$)[\w.-]+$/.test(repo)) return repo.toLowerCase()
+  }
+  throw Error(`Invalid ${type}: ${value}`)
+}
+
+export function resolveRequest(config: Config, pipeline: string, args: string[]) {
+  const p = config.pipelines[pipeline]
+  if (!p || !Object.hasOwn(config.pipelines, pipeline)) throw Error(`Unknown Pipeline: ${pipeline}`)
+  const entries = Object.entries(p.params)
+  if (args.length > entries.length) throw Error("Too many parameters")
+  const params: Record<string, string> = {}
+  const values: Record<string, string> = {}
+  for (const [i, [name, param]] of entries.entries()) {
+    const value = args[i]?.trim()
+    if (value) {
+      params[name] = canonical(param.type, value, config.defaultOwner)
+      values[name] = param.type === "pr" ? value : params[name]
+    } else if (param.required) throw Error(`Missing parameter: ${name}`)
+  }
+  const key = Object.fromEntries(keys(p).sort().filter(k => params[k]).map(k => [k, params[k]!]))
+  if (!Object.keys(key).length) throw Error(`Supply a key: ${keys(p).join(", ")}`)
+  const render = (template: string): string => {
+    return template.replace(reference, (_, field, snippet) => {
+      if (snippet) return render(config.snippets[snippet]!)
+      if (Object.hasOwn(p.vars, field)) return render(p.vars[field]!)
+      return values[field] ?? ""
+    })
+  }
+  for (const repo of p.repos) canonical("repo", render(repo), config.defaultOwner)
+  for (const item of p.items)
+    if (item.kind === "wait" && item.pr) canonical("pr", render(item.pr))
+  return { pipeline, params, key }
+}

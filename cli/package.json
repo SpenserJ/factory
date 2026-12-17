@@ -1,0 +1,7 @@
+{
+  "name": "@factory/cli",
+  "private": true,
+  "type": "module",
+  "bin": { "factory": "main.ts" },
+  "dependencies": { "@factory/shared": "workspace:*" }
+}

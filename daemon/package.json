@@ -1,0 +1,6 @@
+{
+  "name": "@factory/daemon",
+  "private": true,
+  "type": "module",
+  "dependencies": { "@factory/shared": "workspace:*" }
+}

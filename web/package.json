@@ -1,0 +1,12 @@
+{
+  "name": "@factory/web",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@factory/shared": "workspace:*",
+    "@tanstack/react-query": "^5",
+    "react": "^19",
+    "react-dom": "^19"
+  },
+  "devDependencies": { "@types/react": "^19", "@types/react-dom": "^19" }
+}
