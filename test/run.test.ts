@@ -241,9 +241,10 @@ test("Clear resumes the blocked Step and passes its successful attempt to the ne
 test("fresh Steps receive the Brief, a shared contract and only permitted Workspace inputs", async t => {
   const { cli, configure, adopt } = fixture(t)
   const { workspace } = adopt()
+  const publish = "/pr Push the branch and open a pull request."
   configure({ dev: { ...dev, items: [...dev.items,
     { kind: "step", name: "review", prompt: "/review {{.issue}}", model: "sonnet", skipHandoffs: ["implement"] },
-    { kind: "step", name: "finish", prompt: "/finish" },
+    { kind: "step", name: "finish", prompt: publish },
   ] } }, {}, "mai-code-2-flash")
   writeFileSync(join(workspace, "finish"), "")
   const { id } = JSON.parse((await cli("queue", "dev", "app#5", "--workspace", workspace)).stdout)
@@ -256,7 +257,7 @@ test("fresh Steps receive the Brief, a shared contract and only permitted Worksp
   assert.equal(run.status, "done", run.error)
   await cli("stop")
   const { steps } = await show()
-  assert.deepEqual(steps.map((s: { output: string }) => s.output), ["Working now", "/review example/app#5", "/finish"])
+  assert.deepEqual(steps.map((s: { output: string }) => s.output), ["Working now", "/review example/app#5", publish])
   assert.equal(new Set(steps.map((s: { sessionId: string }) => s.sessionId)).size, 3)
   const folder = `.factory/runs/${id}`
   const received = (name: string) => JSON.parse(readFileSync(
@@ -269,8 +270,9 @@ test("fresh Steps receive the Brief, a shared contract and only permitted Worksp
   assert.deepEqual(finish.args, ["--model", "mai-code-2-flash"])
   for (const step of steps) {
     const { message, instructions } = received(step.name)
-    assert.ok(message.startsWith(`Follow ${folder}/CONTRACT.md`))
-    assert.ok(message.includes("Fix example/app#5"))
+    assert.match(instructions, /Do not post externally or merge unless the current Step prompt explicitly requests that action/)
+    assert.ok(message.startsWith(`Brief: Fix example/app#5\n\nStep prompt:\n${step.originalPrompt}\n\nFollow ${folder}/CONTRACT.md.\nOutput: `))
+    assert.equal(message.includes(publish), step.name === "finish")
     assert.ok(!message.includes(".jsonl") && !instructions.includes(".jsonl"))
     assert.ok(!instructions.includes(folder))
     assert.equal(message, step.prompt)

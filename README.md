@@ -44,7 +44,9 @@ Pass `--workspace /path/to/workspace` at queue or Start to adopt an existing Wor
 
 If setup fails after creation, even an immediate queue keeps the request paused with its factory-owned Workspace. Use `pnpm factory list` to find the ID, then Start to retry in the same Workspace or `remove <id>` to release the key without deleting the Workspace.
 
-Only start trusted Workspaces. The daemon launches a signed-in `copilot --acp --stdio` at the Workspace root and grants tool requests automatically. The contract instructs Copilot not to post or merge, but does not enforce this. The starting SHA comes from the Suite's primary checkout or, for adopted Workspaces, the first declared `owner/repo` directory or the Git root itself. The factory never deletes the Workspace.
+Only start trusted Workspaces. The daemon launches a signed-in `copilot --acp --stdio` at the Workspace root and grants tool requests automatically. The contract tells Copilot not to post externally or merge unless the current Step's `prompt` explicitly requests that action. The Brief alone cannot authorize it. For example, `"/pr Push the branch and open a pull request."` authorizes publishing the PR, not merging it. These are instructions, not enforced permissions.
+
+The starting SHA comes from the Suite's primary checkout or, for adopted Workspaces, the first declared `owner/repo` directory or the Git root itself. The factory never deletes the Workspace.
 
 Each Run keeps `BRIEF.md` and a shared `CONTRACT.md` under `.factory/runs/<id>/`. Each Step has its own `HANDOFF.md` and `TRANSCRIPT.md` under `steps/<name>/`, with separate directories for retries. **Transcripts include prompts, visible agent output and human replies.** Keep `.factory/` out of version control. Run records and raw ACP logs stay in daemon storage.
 
