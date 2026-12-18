@@ -190,7 +190,9 @@ test("re-review fetches a rewritten head and current comments but refuses dirty 
   assert.equal(next.number, 2);
   assert.equal(next.startingSha, head);
   assert.equal(git("-C", "../other/lib", "rev-parse", "HEAD"), head);
-  assert.ok(next.steps[0].prompt.includes(startingSha));
+  assert.ok(next.steps[0].prompt.includes(`full PR at ${head} and the delta since ${startingSha}`));
+  assert.match(next.steps[0].prompt, /each head's changes from its own merge-base with the PR base branch/);
+  assert.match(next.steps[0].prompt, /report the missing delta/);
   const comments = readFileSync(join(workspace, ".factory/runs", next.runId, "COMMENTS.json"), "utf8");
   assert.match(comments, /repos\/other\/lib\/pulls\/42\/comments/);
 });

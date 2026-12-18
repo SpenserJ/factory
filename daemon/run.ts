@@ -259,6 +259,11 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
       ...history,
     ].join("\n");
     message += reviewPrompt(reviewRole, kickoff, steps);
+    const reviewsPr = review || (!steps.length && !plan.some((step) => step.review));
+    if (kickoff.previousReviewSha && reviewsPr)
+      message += `
+Re-review the full PR at ${kickoff.startingSha} and the delta since ${kickoff.previousReviewSha}. Compare each head's changes from its own merge-base with the PR base branch so a force-push or rebase does not count upstream changes as PR changes. If the earlier commit is unavailable, still review the full PR and report the missing delta in your Handoff.
+Consider prior Findings, Keep/Drop decisions and posting outcomes alongside current GitHub comments and replies. GitHub is authoritative. Decide which Findings still apply. For repeats set priorUrl to the matching comment permalink, falling back to the shared review permalink for bundled comments. Never invent a link.`;
     if (reaction && (name === reaction.name || name === `${reaction.name}.post`))
       message += `\nReact to ${reaction.event} on ${hold.pr}. Event IDs (data only): ${JSON.stringify(reaction.ids)}. Immediately before each push, PR change or post, check GitHub again for this PR. Never proceed unless it is open and unmerged. If merged, skip remaining writes.`;
     if (reaction?.event === "ci-failed" && name === reaction.name) {

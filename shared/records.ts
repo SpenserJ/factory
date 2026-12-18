@@ -82,6 +82,7 @@ const kickoff = request.omit({ error: true }).extend({
   runId: z.uuid(),
   workspace: z.string(),
   startingSha: z.string(),
+  previousReviewSha: z.string().optional(),
   brief: z.string(),
   primaryRepo: z.string().optional(),
   priorInputs: z.array(z.string()),
