@@ -71,49 +71,56 @@ async function queue(tasks: unknown[], detail: unknown = { steps: [] }) {
   return { user: userEvent.setup(), posts };
 }
 
-test.each(["wrong ask", "resumed", "wrong session", "wrong attempt", "wrong run", "missing position", "stale output"])(
-  "keeps an uncertain Question usable: %s",
-  async (reason) => {
-    const run = { ...dev, generation: 2, steps: [{ name: "implement", sessionId: "s" }] };
-    const context = {
-      runId: reason === "wrong run" ? "old" : run.runId,
-      generation: reason === "wrong attempt" ? 1 : 2,
-      step: "implement",
-      sessionId: reason === "wrong session" ? "other" : "s",
-      resumed: reason === "resumed",
-      position: reason === "missing position" || reason === "stale output" ? undefined : 1,
-      events: [
-        { id: "prior", kind: "assistant", text: "Unverified" },
-        { id: reason === "wrong ask" ? "another" : "middle", kind: "ask", text: "Implementation" },
-      ],
-    };
-    const { user, posts } = await queue([{ ...run, questions: [{ ...dev.questions[0], context }] }], {
-      ...run,
-      runId: reason === "stale output" ? "replacement" : run.runId,
-      steps: [
-        { ...run.steps[0], output: "Matching raw text", diffs: [] },
-        { name: "other", output: "Sibling", diffs: [] },
-      ],
-    });
-    expect(screen.getByText("Recent context unavailable")).toBeDefined();
-    expect(screen.queryByText("Unverified")).toBeNull();
-    if (reason === "stale output") {
-      await user.click(screen.getByRole("button", { name: "Raw Session output" }));
-      expect(await screen.findByText("Raw output unavailable")).toBeDefined();
-    } else if (reason === "wrong ask" || reason === "resumed" || reason === "missing position") {
-      await user.click(screen.getByRole("button", { name: "Raw Session output" }));
-      expect(await screen.findByRole("region", { name: "Raw Session output" })).toHaveProperty(
-        "textContent",
-        "Matching raw text",
-      );
-      expect(screen.queryByText("Sibling")).toBeNull();
-    } else expect(screen.queryByText("Raw Session output")).toBeNull();
-    await user.type(screen.getByRole("textbox"), "Proceed");
-    await user.click(screen.getByRole("button", { name: "Preview reply" }));
-    await user.click(screen.getByRole("button", { name: "Send reply" }));
-    expect(posts).toEqual(["/answer/dev/middle"]);
-  },
-);
+test.each([
+  "wrong ask",
+  "resumed",
+  "uncertain reply",
+  "wrong session",
+  "wrong attempt",
+  "wrong run",
+  "missing position",
+  "stale output",
+])("keeps an uncertain Question usable: %s", async (reason) => {
+  const run = { ...dev, generation: 2, steps: [{ name: "implement", sessionId: "s" }] };
+  const context = {
+    runId: reason === "wrong run" ? "old" : run.runId,
+    generation: reason === "wrong attempt" ? 1 : 2,
+    step: "implement",
+    sessionId: reason === "wrong session" ? "other" : "s",
+    resumed: reason === "resumed",
+    uncertainReply: reason === "uncertain reply",
+    position: reason === "missing position" || reason === "stale output" ? undefined : 1,
+    events: [
+      { id: "prior", kind: "assistant", text: "Unverified" },
+      { id: reason === "wrong ask" ? "another" : "middle", kind: "ask", text: "Implementation" },
+    ],
+  };
+  const { user, posts } = await queue([{ ...run, questions: [{ ...dev.questions[0], context }] }], {
+    ...run,
+    runId: reason === "stale output" ? "replacement" : run.runId,
+    steps: [
+      { ...run.steps[0], output: "Mixed output", sessionOutput: "Matching raw text", diffs: [] },
+      { name: "other", output: "Sibling", diffs: [] },
+    ],
+  });
+  expect(screen.getByText("Recent context unavailable")).toBeDefined();
+  expect(screen.queryByText("Unverified")).toBeNull();
+  if (reason === "stale output") {
+    await user.click(screen.getByRole("button", { name: "Raw Session output" }));
+    expect(await screen.findByText("Raw output unavailable")).toBeDefined();
+  } else if (["wrong ask", "resumed", "missing position", "uncertain reply"].includes(reason)) {
+    await user.click(screen.getByRole("button", { name: "Raw Session output" }));
+    expect(await screen.findByRole("region", { name: "Raw Session output" })).toHaveProperty(
+      "textContent",
+      "Matching raw text",
+    );
+    expect(screen.queryByText("Sibling")).toBeNull();
+  } else expect(screen.queryByText("Raw Session output")).toBeNull();
+  await user.type(screen.getByRole("textbox"), "Proceed");
+  await user.click(screen.getByRole("button", { name: "Preview reply" }));
+  await user.click(screen.getByRole("button", { name: "Send reply" }));
+  expect(posts).toEqual(["/answer/dev/middle"]);
+});
 
 test("a plain ask appears once with its reply box, without dropping earlier identical output", async () => {
   const { user } = await queue([
@@ -155,6 +162,7 @@ test("queue and Task show only the exchange through the selected ask", async () 
     { id: "answer", kind: "human", text: "Yes\nin full" },
     { id: "one", kind: "assistant", text: "Again" },
     { id: "tool", kind: "tool", text: "Inspect" },
+    { id: "next-tool", kind: "tool", text: "Read" },
     { id: "two", kind: "assistant", text: "Again" },
     { id: "first", kind: "ask", text: "First reviewer" },
     { id: "after", kind: "assistant", text: "Too late" },
@@ -170,7 +178,7 @@ test("queue and Task show only the exchange through the selected ask", async () 
       questions: [
         {
           ...review.questions[1],
-          context: { ...source, resumed: true, step: "a", sessionId: "s1", position: 6, events },
+          context: { ...source, resumed: true, step: "a", sessionId: "s1", position: 7, events },
         },
         {
           ...review.questions[0],
@@ -198,6 +206,7 @@ test("queue and Task show only the exchange through the selected ask", async () 
   expect(first.queryByText("Inspect")).toBeNull();
   await user.click(first.getByText("Tool activity"));
   expect(first.getByText("Inspect")).toBeDefined();
+  expect(first.getByText("Read")).toBeDefined();
   await user.click(first.getByRole("button", { name: "Open Task" }));
   await user.click(first.getByText("Earlier Session history"));
   expect(

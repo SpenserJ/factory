@@ -3,6 +3,7 @@ import { client, request } from "./client.ts";
 
 export type Output = Pick<Run, "runId" | "generation"> & {
   sessionId?: string;
+  sessionOutput?: string;
   output: string;
   diffs: { path: string; before: string; after: string }[];
 };
@@ -14,9 +15,9 @@ export function outputQuery(id: string, attempt: number) {
       const run = await request(`/runs/${id}`);
       return run.steps
         ? Object.fromEntries(
-            run.steps.map(({ name, sessionId, output, diffs }: RunStep & Output) => [
+            run.steps.map(({ name, sessionId, sessionOutput, output, diffs }: RunStep & Output) => [
               name,
-              { runId: run.runId, generation: run.generation, sessionId, output, diffs },
+              { runId: run.runId, generation: run.generation, sessionId, sessionOutput, output, diffs },
             ]),
           )
         : { [run.step]: run };

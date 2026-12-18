@@ -420,14 +420,14 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
     const session = await copilot(
       workspace,
       (event) => {
-        if (event.sessionId !== sessionId) return;
         clock?.update(event.update);
         appendFileSync(step.log, JSON.stringify(event) + "\n");
         const text = outputText(event);
         const { update } = event;
-        if (text) record("assistant", text);
-        if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update")
-          record("tool", update.title ?? update.status ?? update.toolCallId);
+        if (sessionId && event.sessionId === sessionId) {
+          if (text) record("assistant", text);
+          if (update.sessionUpdate === "tool_call") record("tool", update.title);
+        }
         if (changes(event).length) notify(step.name, attempt, offset, "");
         if (text) {
           const last = transcript.at(-1);
@@ -761,23 +761,30 @@ function readHandoff(path: string) {
   return { status: data.status, handoff: text, header: data, body: text.slice(header[0].length), decisions };
 }
 
-function outputFor(log: string) {
+function outputFor(log: string, sessionId?: string) {
   let output = "";
+  let sessionOutput = "";
   const diffs: ReturnType<typeof changes> = [];
   if (!existsSync(log)) return { output, diffs };
   for (const line of readFileSync(log, "utf8").split("\n")) {
     if (!line) continue;
     const event = JSON.parse(line);
-    output += outputText(event);
+    const text = outputText(event);
+    output += text;
+    if (event.sessionId === sessionId) sessionOutput += text;
     diffs.push(...changes(event));
   }
-  return { output, diffs };
+  return {
+    output,
+    diffs,
+    sessionOutput: sessionId && sessionOutput.length !== output.length ? sessionOutput : undefined,
+  };
 }
 
 export function show(run: Run) {
   const steps = run.steps?.map((step) => ({
     ...step,
-    ...(step.status === "skipped" ? { output: "", diffs: [] } : outputFor(step.log)),
+    ...(step.status === "skipped" ? { output: "", diffs: [] } : outputFor(step.log, step.sessionId)),
   }));
   const { output, diffs } = steps?.find((s) => s.name === run.step) ?? outputFor(run.log);
   return { ...run, steps, output, diffs };

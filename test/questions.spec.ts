@@ -18,7 +18,7 @@ test("a plain Question points to its original turn, not subsequent repair output
     });
     expect(
       question.context.events.slice(0, question.context.position).map((event: { text: string }) => event.text),
-    ).toEqual(["Working now", ": Which database?"]);
+    ).toEqual(["Working now: Which database?"]);
   }));
 
 test("an unmatched native callback stays answerable without borrowing the Step's Session", () =>
@@ -31,14 +31,8 @@ test("an unmatched native callback stays answerable without borrowing the Step's
     expect(first.context).toBeUndefined();
     await request("POST", `/answer/${run.id}/${first.id}`, { reply: "Yes\nin full" });
     await request("POST", `/answer/${run.id}/${first.id}`, { reply: "Duplicate" }, 409);
-    await expect.poll(async () => (await pending())?.message).toBe("Working nowAgainAgain");
-    expect((await pending()).context.events.map((event: { kind: string }) => event.kind)).toEqual([
-      "assistant",
-      "tool",
-      "assistant",
-      "assistant",
-      "ask",
-    ]);
+    await expect.poll(async () => (await pending())?.message).toBe("AgainAgain");
+    expect((await pending()).context.uncertainReply).toBe(true);
   }));
 
 test("a plain follow-up in the same ACP turn starts after the native reply", () =>
@@ -49,11 +43,12 @@ test("a plain follow-up in the same ACP turn starts after the native reply", () 
     await expect.poll(pending).toBeDefined();
     const first = await pending();
     await request("POST", `/answer/${run.id}/${first.id}`, { reply: "Yes\nin full" });
-    await expect.poll(async () => (await pending())?.context.position).toBe(6);
+    await expect.poll(async () => (await pending())?.message).toBe("AgainAgain");
     const second = await pending();
-    expect(second.message).toBe("AgainAgain");
-    expect(second.context.events[6].plainFrom).toBe(4);
-    expect((await request("GET", `/runs/${run.id}`)).output).toBe("Working nowAgainAgain");
+    expect(second.context.events[second.context.position].plainFrom).toBe(4);
+    const detail = await request("GET", `/runs/${run.id}`);
+    expect(detail.output).toBe("Working nowUnrelatedAgainAgain");
+    expect(detail.steps[0].sessionOutput).toBe("Working nowAgainAgain");
   }));
 
 test("pending Questions identify the exact exchange across native and file asks", () =>
@@ -79,13 +74,12 @@ test("pending Questions identify the exact exchange across native and file asks"
     await request("POST", `/answer/${run.id}/${first.id}`, { reply: "Yes\nin full" });
     await expect.poll(async () => (await pending())?.message).toBe("Next");
     const second = await pending();
-    expect(second.context.position).toBe(6);
+    expect(second.context.position).toBe(5);
     expect(second.context.events).toMatchObject([
       ...first.context.events,
       { kind: "human", text: "Yes\nin full" },
-      { kind: "assistant", text: "Again" },
-      { kind: "assistant", text: "Again" },
+      { kind: "assistant", text: "AgainAgain" },
       { kind: "ask", id: second.id, text: "Next" },
     ]);
-    expect(new Set(second.context.events.map(({ id }: { id: string }) => id)).size).toBe(7);
+    expect(new Set(second.context.events.map(({ id }: { id: string }) => id)).size).toBe(6);
   }));

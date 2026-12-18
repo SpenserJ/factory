@@ -34,6 +34,7 @@ export const question = z.strictObject({
       step: z.string(),
       sessionId: z.string(),
       resumed: z.boolean(),
+      uncertainReply: z.boolean().optional(),
       position: z.int().nonnegative(),
       events: z.array(sessionEvent),
     })

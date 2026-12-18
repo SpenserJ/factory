@@ -217,6 +217,13 @@ for await (const line of createInterface({ input: process.stdin })) {
         params: { sessionId, update: { sessionUpdate: "tool_call", toolCallId: "inspect", title: "Inspect" } },
       });
       send({
+        method: "session/update",
+        params: {
+          sessionId,
+          update: { sessionUpdate: "tool_call_update", toolCallId: "inspect", status: "completed" },
+        },
+      });
+      send({
         id: "exchange",
         method: "elicitation/create",
         params: {

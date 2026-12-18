@@ -8,14 +8,23 @@ type Events = NonNullable<Question["context"]>["events"];
 type Source = Pick<Run, "id" | "runId" | "generation" | "steps">;
 
 function Exchange({ events }: { events: Events }) {
+  const groups: Events[] = [];
+  for (const event of events) {
+    const last = groups.at(-1);
+    if (event.kind === "tool" && last?.[0]?.kind === "tool") last.push(event);
+    else groups.push([event]);
+  }
   return (
     <div className="exchange">
-      {events.map(({ id, kind, text, plainFrom }) => {
+      {groups.map((group) => {
+        const { id, kind, text, plainFrom } = group[0]!;
         if (plainFrom !== undefined) return null;
         if (kind === "tool")
           return (
             <Disclosure key={id} label="Tool activity">
-              <p>{text}</p>
+              {group.map((tool) => (
+                <p key={tool.id}>{tool.text}</p>
+              ))}
             </Disclosure>
           );
         if (kind === "assistant") return <span key={id}>{text}</span>;
@@ -43,12 +52,18 @@ function Disclosure({ label, children }: { label: string; children: React.ReactN
 }
 
 function RawOutput({ id, context }: { id: string; context: NonNullable<Question["context"]> }) {
-  const result = useQuery(outputQuery(id, context.generation));
+  // Live Step appends have no Session ID. Read a Session-filtered snapshot instead.
+  const result = useQuery({
+    queryKey: ["session-output", id, context.runId, context.generation, context.step, context.position],
+    queryFn: outputQuery(id, context.generation).queryFn,
+  });
   if (result.isPending) return <p>Loading...</p>;
   if (result.error) return <p role="alert">{result.error.message}</p>;
   const output = result.data[context.step];
+  const text = output?.sessionOutput ?? output?.output;
   if (
-    !output?.output ||
+    !output ||
+    !text ||
     output.runId !== context.runId ||
     output.generation !== context.generation ||
     output.sessionId !== context.sessionId
@@ -56,7 +71,7 @@ function RawOutput({ id, context }: { id: string; context: NonNullable<Question[
     return <p>Raw output unavailable</p>;
   return (
     <section aria-label="Raw Session output">
-      <pre>{output.output}</pre>
+      <pre>{text}</pre>
     </section>
   );
 }
@@ -76,7 +91,7 @@ function SessionContext({ run, question, jump }: { run: Source; question: Questi
     .slice(0, position)
     .filter((event, index) => event.kind !== "assistant" || ask?.plainFrom === undefined || index < ask.plainFrom);
   const reply = before.findLastIndex((event) => event.kind === "human");
-  if (ask?.kind !== "ask" || ask.id !== question.id || (context.resumed && reply < 0))
+  if (ask?.kind !== "ask" || ask.id !== question.id || context.uncertainReply || (context.resumed && reply < 0))
     return (
       <>
         <p>Recent context unavailable</p>
