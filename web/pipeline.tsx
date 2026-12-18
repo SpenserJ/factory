@@ -3,7 +3,7 @@ import { pendingGate, type Run } from "@factory/shared"
 import { outputQuery } from "./output.ts"
 import { QuestionCard } from "./questions.tsx"
 import { Gate } from "./gate.tsx"
-import { AttemptHistory, RecoveryControls } from "./recovery.tsx"
+import { ArchiveControls, AttemptHistory, RecoveryControls } from "./recovery.tsx"
 
 export function Flowchart({ run }: { run: Run }) {
   const steps = run.steps ?? [{ ...run, name: run.step }]
@@ -13,7 +13,7 @@ export function Flowchart({ run }: { run: Run }) {
   return <section>
     <div>{run.workspace} at <code>{run.startingSha.slice(0, 12)}</code></div>
     {run.stalled && <p role="alert">No Session activity for 15 minutes. The Step is still running.</p>}
-    {!gate && <RecoveryControls run={run} generation={generation} />}
+    {run.status === "done" ? <ArchiveControls run={run} /> : !gate && <RecoveryControls run={run} generation={generation} />}
     {details.error && <p role="alert">{details.error.message}</p>}
     <ol aria-label="Pipeline">
       {steps.map(step => <li key={step.name}>
