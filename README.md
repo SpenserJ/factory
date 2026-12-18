@@ -204,15 +204,50 @@ Re-reviews receive prior `DECISIONS.json` files and a `prior/<step>/POSTED.json`
 
 Review kickoff fetches `refs/pull/<number>/head` directly from the base repository named in the PR URL and records that SHA. It uses GitHub CLI's `git_protocol` for `github.com` (HTTPS by default). Even in an Adopted Workspace, it never changes or falls back to `origin`. A dirty checkout or failed fetch stops kickoff.
 
-## Queue Peer review after a successful Run
+## Queue work after a successful Run
 
 Choose what should happen after each successful Run:
 
 | Pattern | When to use it | What Factory does today |
 | --- | --- | --- |
-| `dev -> review -> dev -> review` | Balance writing PRs with reviewing teammates' work so they stay unblocked. | Each successful `dev` Run starts up to one review. You queue the next `dev` Task. |
+| `dev -> review -> dev -> review` | Balance writing PRs with reviewing teammates' work so they stay unblocked. | Pair a review Trigger with an implementation Trigger sourced from `review`. |
 | `review -> review -> review` | Work through a repository where you review every eligible PR. | Start one review manually. Each successful review looks for the next PR. |
-| `dev -> dev -> dev` | Keep writing PRs from an issue backlog. | You queue each `dev` Task. [#82](https://github.com/SpenserJ/factory/issues/82) tracks automatically claiming the next issue for both patterns that return to `dev`. |
+| `dev -> dev -> dev` | Keep writing PRs from an issue backlog. | Each successful `dev` Run starts a search for the next unblocked issue. |
+
+### Claim an implementation issue
+
+Add this top-level entry alongside `pipelines` for the [example dev Pipeline](#try-it). Start the first Task manually. To alternate with Peer review, change `source.pipeline` to `review` and include `nextReview` below in the same `triggers` object.
+
+```json
+{
+  "triggers": {
+    "nextIssue": {
+      "source": { "pipeline": "dev", "repo": "SpenserJ/workflows" },
+      "repo": "SpenserJ/workflows",
+      "selection": "wait-for-one",
+      "target": { "pipeline": "dev", "issue": "issue" }
+    }
+  }
+}
+```
+
+`target.issue` names a required `work-item` input in the target key. Use `target.inputs` or Pipeline defaults for other required values. Set `label` alongside `repo` to override `ready-for-agent`. Omit `selection` to take up to one issue now, or use `take` with a positive count or `"all"` for a batch.
+
+The daemon checks oldest first for open, unassigned issues with that label, no `spec` label, zero open native blockers and zero native sub-issues (even closed). A leaf can have a parent. Unknown counts never qualify. If no confirmed candidate remains and counts are unknown, the scan backs off instead of reporting empty. Any existing Task with the same Pipeline and canonical key reserves the issue, including paused and archived Tasks.
+
+The daemon rechecks eligibility, assigns the authenticated `gh` user and verifies sole assignment before queueing. This serializes Claims within one daemon, not across daemons using the same account. A pre-existing assignment, even to you, is not permission to start.
+
+Inspect `pnpm factory triggers` for `items[].claim`, `error`, `nextCheck` and `task`. Use the **Activation item ID** for Claim actions:
+
+- `pnpm factory triggers confirm <item-id>`: confirm uncertain ownership only after checking who assigned the issue. Sole assignment is required. An active rule retries that item.
+- `pnpm factory triggers reject <item-id>`: abandon an uncertain Claim without changing GitHub.
+- `pnpm factory triggers release <item-id>`: remove only the verified user's assignment from an unstarted issue and abandon that selection. Other assignees stay assigned.
+
+If someone else is assigned during the assignment request, the Claim can be uncertain even when GitHub lists you both. You cannot confirm while another assignee remains or release an unverified Claim. To abandon it, reject the Claim, then remove your own assignment on GitHub if appropriate.
+
+Transient failures retry the same item. For permanent failures, correct the problem and use `pnpm factory triggers retry <activation-id>`. Cancelling, disabling or removing a rule preserves Claims for resolution only. Confirmation then records ownership without starting work, even after re-enabling. Once a Task is accepted, manage it directly. A failed Run never triggers a substitute or automatic release.
+
+### Queue Peer review after a successful Run
 
 For the first pattern, keep the [`dev` Pipeline](#try-it) and add `review` alongside it inside `pipelines`:
 

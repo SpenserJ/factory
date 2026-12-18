@@ -48,6 +48,7 @@ const param = z.strictObject({
   default: text.optional(),
 });
 const literals = z.record(name, text).default({});
+const target = z.strictObject({ pipeline: name, inputs: literals });
 export const trigger = z.strictObject({
   enabled: z.boolean().optional(),
   selection: z.literal("wait-for-one").optional(),
@@ -55,7 +56,8 @@ export const trigger = z.strictObject({
   source: z.strictObject({ pipeline: name, repo: text.optional(), inputs: literals }),
   repo: text,
   take: z.union([z.int().positive(), z.literal("all")]).optional(),
-  target: z.strictObject({ pipeline: name, pr: name, inputs: literals }),
+  label: text.optional(),
+  target: z.union([target.extend({ pr: name }), target.extend({ issue: name })]),
 });
 type Trigger = z.infer<typeof trigger>;
 const pipeline = z.strictObject({
@@ -231,22 +233,30 @@ export function parseConfig(raw: unknown) {
       if (!input) throw Error(`${id}: unknown source input ${key}`);
       source.inputs[key] = canonical(input.type, value, config.defaultOwner);
     }
-    if (to.params[target.pr]?.type !== "pr" || !keys(to).includes(target.pr))
-      throw Error(`${id}: selected PR must be a keyed pr input`);
+    if ("issue" in target) rule.label ??= "ready-for-agent";
+    else if (rule.label) throw Error(`${id}: label requires an issue target`);
+    const selected = "issue" in target ? target.issue : target.pr;
     for (const key of Object.keys(target.inputs))
-      if (!to.params[key] || key === target.pr) throw Error(`${id}: invalid fixed input ${key}`);
-    reviewRequest(config, rule, 1);
+      if (!to.params[key] || key === selected) throw Error(`${id}: invalid fixed input ${key}`);
+    triggerRequest(config, rule, 1);
   }
   return config;
 }
 
-export function reviewRequest(config: Config, { repo, target }: Trigger, number: number, inputsSnapshotted = false) {
+export function triggerRequest(config: Config, { repo, target }: Trigger, number: number, inputsSnapshotted = false) {
   const pipeline = config.pipelines[target.pipeline];
   if (!pipeline) throw Error(`Unknown Pipeline: ${target.pipeline}`);
+  const selected = "issue" in target ? target.issue : target.pr;
+  const type = "issue" in target ? "work-item" : "pr";
+  if (
+    pipeline.params[selected]?.type !== type ||
+    !pipeline.params[selected].required ||
+    !keys(pipeline).includes(selected)
+  )
+    throw Error(`${target.pipeline}: selected ${type === "pr" ? "PR" : "issue"} must be a keyed ${type} input`);
   for (const key of Object.keys(target.inputs)) if (!pipeline.params[key]) throw Error(`Unknown target input: ${key}`);
-  const args = Object.keys(pipeline.params).map((key) =>
-    key === target.pr ? `https://github.com/${repo}/pull/${number}` : (target.inputs[key] ?? ""),
-  );
+  const value = "issue" in target ? `${repo}#${number}` : `https://github.com/${repo}/pull/${number}`;
+  const args = Object.keys(pipeline.params).map((key) => (key === selected ? value : (target.inputs[key] ?? "")));
   const request = resolveRequest(config, target.pipeline, args, inputsSnapshotted);
   if (
     !request.steps?.length ||
