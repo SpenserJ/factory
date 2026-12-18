@@ -245,7 +245,7 @@ On startup the daemon warns and skips malformed or incompatible Run records, inc
 
 ## Configuration
 
-Kickoff supports sequential `step` items, one [parallel dev review pair](#independent-dev-reviews), posting and Findings Gates, GitHub or Jira blocker Waits, PR merge Waits and the Wayfinder chart's `map-clear` Wait. Each Step starts a fresh Session using the Step's `model`, then the optional top-level `defaultModel` if the Step omits it, otherwise Copilot's default. Only a valid `done` Handoff with no pending Gate or Wait starts the next Step. Other Waits and Gates without a preceding Step hold the Run across restarts until cancellation. Pipelines with other parallel groups or `action: merge` can only be paused.
+Kickoff supports sequential `step` items, one [parallel dev review pair](#independent-dev-reviews), posting, Findings and merge Gates, GitHub or Jira blocker Waits, PR merge Waits and the Wayfinder chart's `map-clear` Wait. Each Step starts a fresh Session using the Step's `model`, then the optional top-level `defaultModel` if the Step omits it, otherwise Copilot's default. Only a valid `done` Handoff with no pending Gate or Wait starts the next Step. Other Waits and Gates without a preceding Step hold the Run across restarts until cancellation. Pipelines with other parallel groups can only be paused.
 
 Place `{ "kind": "wait", "condition": "issue-unblocked" }` before a Step. The Wait uses the only required `work-item` parameter. If there are several, name one with `"issue": "target"`. Set `intervalSeconds` to a positive integer to override the 60-second interval.
 
@@ -275,6 +275,17 @@ The bundled `/factory-pr-respond` checks related threads and earlier decisions, 
 
 Trusted producers can still submit `POST /reactions/<task-id>` with the daemon bearer token and JSON such as `{"event":"review-feedback","id":"comment:123"}`. Use the same IDs as polling to avoid duplicates. CI failures still require a producer. Duplicates do not extend the debounce. Each new ID restarts that kind's delay in seconds. Ready groups run one at a time, with separate numbered Handoffs (`respond.1`, `respond.2`). Arrivals during a reaction queue for a later Step. `factory show` and `factory list` expose `hold.pr`, `poll`, `hold.pending` and `hold.active`; the dashboard shows the same state.
 
+For human-approved squash merging instead of observation, use this adjacent pair in `items`. Both items are required. The Wait accepts the same PR target, polling interval and reactions as `merged`.
+
+```json
+[
+  { "kind": "wait", "condition": "ready-to-merge" },
+  { "kind": "gate", "name": "Merge", "action": "merge" }
+]
+```
+
+The dashboard shows outstanding checks, GitHub's review decision and unresolved threads. Merge requires a clean GitHub merge status and passing checks on the latest head, including optional checks and commit statuses. Skipped and neutral checks pass, as does an empty check list. Threads are advisory. Polling continues across restart and while approval is pending. New reactions withdraw the offer until handled. A changed head requires new approval. On **Merge**, the daemon rechecks readiness and runs `gh pr merge --squash --match-head-commit` without a Session. Retry after a merge error checks again, never repeats approval. An external merge completes either Wait without a merge command.
+
 Reactions return to the Wait after completion, including any posting Gate. Merge discards pending work. The daemon checks before dispatch, Retry and posting, and instructs trusted Sessions to verify the PR is still open before each push or post. A check cannot undo an external write already in flight.
 
 Open **Inputs** on a Step in the Task flowchart to inspect its first message, model and contract. The first message includes the Brief, assignment, output directory and references to earlier Handoffs. Consult the adjacent transcripts only for details missing from the Handoffs. `skipHandoffs` omits both references for the named Steps. Exclusions are instructions, not filesystem restrictions.
@@ -292,7 +303,7 @@ Use `{{.name}}` for params and Pipeline `vars`, and `{{template "name" .}}` for 
 - `step`: `name` (unique even ignoring case), `prompt`, optional `model` and `skipHandoffs` naming earlier Steps with their exact spelling.
 - `parallel`: `steps` containing two or more Steps.
 - `gate`: `name`, optional `action` of `merge`.
-- `wait`: `condition` of `map-clear`, `issue-unblocked`, `merged`, `ci-passing` or `ready-to-merge`. PR conditions accept a `pr` reference. Only `merged` runs reactions. Each declares an `event` (`ci-failed` or `review-feedback`), a `step` and optional nonnegative integer `debounce` in seconds.
+- `wait`: `condition` of `map-clear`, `issue-unblocked`, `merged`, `ci-passing` or `ready-to-merge`. PR conditions accept a `pr` reference. `merged` and `ready-to-merge` run reactions. Each declares an `event` (`ci-failed` or `review-feedback`), a `step` and optional nonnegative integer `debounce` in seconds.
 
 ## Pull request checks
 

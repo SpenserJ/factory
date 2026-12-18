@@ -13,6 +13,9 @@ const step = z.strictObject({
   skipHandoffs: z.array(name).optional(),
 });
 const condition = z.enum(["map-clear", "issue-unblocked", "ci-passing", "ready-to-merge", "merged"]);
+function mergeWait(condition: string) {
+  return condition === "merged" || condition === "ready-to-merge";
+}
 const event = z.enum(["ci-failed", "review-feedback"]);
 export const reactionEvent = z.strictObject({ event, id: text });
 export const reaction = z.strictObject({
@@ -167,6 +170,17 @@ Read the live GitHub map, linked decisions and ticket. Verify native parentage a
     });
     const templates = [p.brief, ...p.repos];
     for (const [i, item] of p.items.entries()) {
+      const previous = p.items[i - 1];
+      const next = p.items[i + 1];
+      if (
+        (item.kind === "gate" &&
+          item.action === "merge" &&
+          !(previous?.kind === "wait" && previous.condition === "ready-to-merge")) ||
+        (item.kind === "wait" &&
+          item.condition === "ready-to-merge" &&
+          !(next?.kind === "gate" && next.action === "merge"))
+      )
+        throw Error(`${id}: ready-to-merge must be immediately followed by a merge Gate`);
       if (item.kind === "gate" && item.action === "findings" && (!targets.length || p.items[i - 1]?.kind !== "step"))
         throw Error(`${id}: a findings Gate requires a keyed PR and an immediately preceding Step`);
       if (item.kind === "wait") {
@@ -177,8 +191,10 @@ Read the live GitHub map, linked decisions and ticket. Verify native parentage a
           if (!item.issue && candidates.length === 1) item.issue = candidates[0];
           if (!item.issue || !candidates.includes(item.issue))
             throw Error(`${id}: issue-unblocked must identify a required work-item parameter with issue`);
-        } else if (item.issue || (item.intervalSeconds !== undefined && item.condition !== "merged"))
-          throw Error(`${id}: issue requires issue-unblocked; intervalSeconds requires issue-unblocked or merged`);
+        } else if (item.issue || (item.intervalSeconds !== undefined && !mergeWait(item.condition)))
+          throw Error(
+            `${id}: issue requires issue-unblocked; intervalSeconds requires issue-unblocked, ready-to-merge or merged`,
+          );
         if (item.pr) {
           if (!["ci-passing", "ready-to-merge", "merged"].includes(item.condition))
             throw Error(`${id}: pr requires a PR condition`);
@@ -352,15 +368,18 @@ export function resolveRequest(config: Config, pipeline: string, args: string[])
   const [hold, ...remainingHolds] = p.items.flatMap((item, i) => {
     if (item.kind === "step") after++;
     if (item.kind === "parallel") after += item.steps.length;
-    if (item.kind !== "wait" && !(item.kind === "gate" && p.items[i - 1]?.kind !== "step")) return [];
+    if (item.kind !== "wait" && !(item.kind === "gate" && item.action !== "merge" && p.items[i - 1]?.kind !== "step"))
+      return [];
+    const next = p.items[i + 1];
     return [
       {
         kind: item.kind,
         after,
         label: item.kind === "gate" ? item.name : item.condition,
+        mergeGate: next?.kind === "gate" && next.action === "merge" ? next.name : undefined,
         pr: item.kind === "wait" && item.pr ? canonical("pr", render(item.pr)) : undefined,
         reactions:
-          item.kind === "wait" && item.condition === "merged"
+          item.kind === "wait" && mergeWait(item.condition)
             ? item.reactions?.map((r) => ({ ...r, step: { ...r.step, prompt: render(r.step.prompt) } }))
             : undefined,
         issue: item.kind === "wait" && item.issue ? params[item.issue] : undefined,
@@ -383,10 +402,7 @@ export function resolveRequest(config: Config, pipeline: string, args: string[])
     ["my-code-review", "code-review"].every((name) =>
       group.steps.some((s) => s.name === name && render(s.prompt).split(/\s/)[0] === `/${name}`),
     );
-  const unsupported = p.items.some(
-    (item) =>
-      (item.kind === "gate" && item.action === "merge") || (item.kind === "parallel" && (item !== group || !reviews)),
-  );
+  const unsupported = p.items.some((item) => item.kind === "parallel" && (item !== group || !reviews));
   const steps = unsupported
     ? undefined
     : p.items.flatMap((item, i) => {

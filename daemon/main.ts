@@ -149,6 +149,20 @@ const server = createServer(async (req, res) => {
       const conflict = await tasks.archive(run, action!, refusal);
       return conflict ? send(409, conflict) : send(200, tasks.run(run.id));
     }
+    const merge = url?.match(/^\/merge\/([^/]+)\/([^/]+)\/(\d+)$/);
+    if (method === "POST" && merge) {
+      const run = tasks.run(merge[1]!);
+      if (
+        !run ||
+        run.runId !== merge[2] ||
+        run.generation !== Number(merge[3]) ||
+        !tasks.mergeGate(run) ||
+        tasks.isStarting(run) ||
+        active.has(run.id)
+      )
+        return send(409, "Merge Gate no longer pending");
+      return send(200, await tasks.approveMerge(run));
+    }
     const recovery = url?.match(/^\/(cancel|stop-step|retry|clear)\/([^/]+)(?:\/(\d+))?$/);
     if (method === "POST" && recovery) {
       const [, command, id, expected] = recovery;

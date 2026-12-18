@@ -65,6 +65,7 @@ const hold = z.strictObject({
   kind: z.enum(["gate", "wait"]),
   label: z.string(),
   after: z.int(),
+  mergeGate: z.string().optional(),
   pr: z.string().optional(),
   reactions: z.array(reaction).optional(),
   pending: z
@@ -97,6 +98,14 @@ const progress = attempt.extend(position.shape).extend({
       result: z.enum(["blocked", "unknown", "error", "open"]),
       error: z.string().optional(),
       blockers: z.array(z.string()).optional(),
+      readiness: z
+        .strictObject({
+          sha: z.string(),
+          review: z.string(),
+          mergeStatus: z.string(),
+          threads: z.array(z.strictObject({ path: z.string(), url: z.url() })),
+        })
+        .optional(),
       failures: z.int(),
       nextCheck: z.number(),
     })
