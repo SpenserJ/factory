@@ -1,8 +1,9 @@
 import { execFile, execFileSync } from "node:child_process"
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { TestContext } from "node:test"
+import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 
 export const dev = {
@@ -14,33 +15,52 @@ export const dev = {
 
 export function fixture(t: TestContext) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "factory-")))
-  const env = { ...process.env, FACTORY_HOME: home, PATH: `${home}:${process.env.PATH}` }
+  const instance = simulated(home)
+  instance.configure({ dev })
+  t.after(async () => {
+    await instance.cli("stop").catch(() => {})
+    rmSync(home, { recursive: true })
+  })
+  return instance
+}
+
+export function preview(t: TestContext) {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "factory-checkout-")))
+  const script = fileURLToPath(new URL("dev.ts", import.meta.url))
   const cli = (...args: string[]) =>
-    promisify(execFile)(process.execPath, ["cli/main.ts", ...args], { env, timeout: 8000 })
+    promisify(execFile)(process.execPath, [script, ...args], { cwd, timeout: 15000 })
+  t.after(async () => {
+    await cli("stop")
+    rmSync(cwd, { recursive: true })
+  })
+  return { cli, cwd, script }
+}
+
+export function simulated(home: string) {
+  const env = { ...process.env, FACTORY_HOME: home, PATH: `${home}:${process.env.PATH}` }
+  const script = fileURLToPath(new URL("../cli/main.ts", import.meta.url))
+  const cli = (...args: string[]) =>
+    promisify(execFile)(process.execPath, [script, ...args], { env, timeout: 8000 })
   function configure(pipelines: object, snippets = {}, defaultModel?: string) {
     writeFileSync(join(home, "config.json"), JSON.stringify({
       defaultOwner: "example", defaultModel, pipelines, snippets, workspacesRoot: join(home, "factory workspaces"),
     }))
   }
-  configure({ dev })
-  t.after(async () => {
-    await cli("stop").catch(() => {})
-    rmSync(home, { recursive: true })
-  })
-  function adopt() {
+  function adopt(workspace = realpathSync(mkdtempSync(join(home, "workspace-")))) {
     const executable = join(home, "copilot")
     copyFileSync(new URL("copilot.mjs", import.meta.url), executable)
     chmodSync(executable, 0o700)
-    const workspace = realpathSync(mkdtempSync(join(home, "workspace-")))
     const cwd = join(workspace, "example/app")
-    mkdirSync(cwd, { recursive: true })
     const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim()
-    git("init", "-q")
-    git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--no-gpg-sign", "--allow-empty", "-m", "initial")
+    if (!existsSync(cwd)) {
+      mkdirSync(cwd, { recursive: true })
+      git("init", "-q")
+      git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--no-gpg-sign", "--allow-empty", "-m", "initial")
+    }
     return { workspace, sha: git("rev-parse", "HEAD") }
   }
   function suite() {
-    const { workspace, sha } = adopt()
+    const { workspace, sha } = adopt(join(home, "seed"))
     writeFileSync(join(home, "gh"), `#!/bin/sh
 case "$1" in
   config) echo https ;;

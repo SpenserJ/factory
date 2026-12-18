@@ -1,2 +1,4 @@
 node_modules/
 dist/
+/.factory-dev/
+/pr-media/

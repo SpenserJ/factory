@@ -4,6 +4,10 @@ Guidance for agents working on `SpenserJ/factory`. See `README.md` for what the 
 
 ## Agent skills
 
+### Feature PRs
+
+Before opening or updating a feature PR here, follow [PR demos](docs/agents/pr-demos.md) to capture and attach feature-specific screenshots and videos. Use `pnpm dev` for manual previews and `pnpm dev stop` to stop only that checkout's daemon. Reserve `pnpm factory` and `pnpm build` for the active instance.
+
 ### Issue tracker
 
 GitHub issues and issue artifacts on `SpenserJ/factory`, through the `gh` CLI. See `docs/agents/issue-tracker.md`, and read its **Issue artifacts** section before creating an HTML artifact: scripts need a workaround there.
