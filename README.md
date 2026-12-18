@@ -240,7 +240,9 @@ The daemon validates the entire configuration at completion. Each matching rule 
 
 With `gh` authenticated on github.com, the daemon scans oldest first across all open PRs, without assigning or requiring a review request. It excludes drafts, forks, your PRs, your submitted non-dismissed reviews and any PR already keyed for review, including paused, failed and archived Tasks across Pipelines. Use manual queueing for re-review.
 
-`pnpm factory triggers` prints configured rules and Activations as JSON. Combine `rule.repo` and `selection` (PR number) to identify the PR. `pending` work resumes after restart. An `empty` scan ends immediately; a selection that loses eligibility on recheck is `skipped`, not replaced. Removing a rule also skips its pending Activations, with an `error` saying so. Read failures report `failed` and `error`. An `accepted` Activation links to `task`, even if setup leaves a paused request or its Run later fails. Inspect it with `list` or `show <id>`.
+`pnpm factory triggers` prints configured rules and Activations as JSON. Match `sourceRun` to `runId` on the Task or in its `history` in `list`. For archived Tasks, use `show <task-id>` instead. Each successful re-run gets a new `sourceRun` even though the Task ID stays the same. Failed and cancelled Runs do not fire.
+
+Combine `rule.repo` and `selection` (PR number) to identify the PR. `pending` work resumes after restart. An `empty` scan ends immediately; a selection that loses eligibility on recheck is `skipped`, not replaced. Removing a rule also skips its pending Activations, with an `error` saying so. Read failures report `failed` and `error`. An `accepted` Activation links to `task`, even if setup leaves a paused request or its Run later fails. Inspect it with `list` or `show <id>`.
 
 ## Preview a branch
 
