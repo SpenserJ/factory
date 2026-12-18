@@ -18,6 +18,7 @@ const request = z.strictObject({
   params: z.record(z.string(), z.string()),
   key: z.record(z.string(), z.string()),
   reviewTarget: z.string().optional(),
+  pulls: z.array(z.string().regex(/^[\w-]+\/[\w.-]+#[1-9]\d*$/)).optional(),
 });
 const activation = z.strictObject({
   id: z.uuid(),

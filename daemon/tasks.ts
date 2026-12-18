@@ -30,6 +30,7 @@ import { blockers } from "./blockers.ts";
 import { childTickets, mapRef } from "./wayfinder.ts";
 import { backoff, schedule } from "./scheduler.ts";
 import { dispatch, enqueue, mergeState, watchedPr } from "./merge.ts";
+import { MissingPullInputsError } from "./run-inputs.ts";
 import { collectFeedback, discussion } from "./feedback.ts";
 
 const file = join(home, "paused.json");
@@ -163,6 +164,18 @@ export function createTasks(
           } else await advance(run);
         } catch (error) {
           if (polling.aborted) return;
+          if (error instanceof MissingPullInputsError) {
+            const next: Run = {
+              ...run,
+              status: "failed",
+              error: error.message,
+              poll: undefined,
+              batch: undefined,
+              hold: { ...run.hold!, intervention: run.status },
+            };
+            saveRun(next);
+            return;
+          }
           const failures = (run.poll?.failures ?? 0) + 1;
           saveRun({
             ...runs.get(run.id)!,
@@ -456,7 +469,7 @@ export function createTasks(
   }
 
   function queue(
-    { pipeline, params, key, workspace, reviewTarget, wayfinder }: Omit<RequestRecord, "id" | "number">,
+    { pipeline, params, key, workspace, reviewTarget, wayfinder, pulls }: Omit<RequestRecord, "id" | "number">,
     pause: boolean,
     activationId?: string,
   ) {
@@ -478,6 +491,7 @@ export function createTasks(
       key,
       reviewTarget,
       wayfinder,
+      pulls,
       workspace: existing?.workspace ?? workspace,
       workspaceOwnership: existing?.workspaceOwnership,
     };

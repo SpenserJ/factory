@@ -237,7 +237,10 @@ const server = createServer(async (req, res) => {
       const { pipeline, args, workspace } = input.parse(JSON.parse(body));
       const { params, key, reviewTarget, pulls, wayfinder } = resolveRequest(loadConfig(), pipeline, args);
       if (url === "/paused") await checkPulls(pulls, shutdown.signal);
-      const result = tasks.queue({ pipeline, params, key, workspace, reviewTarget, wayfinder }, url === "/paused");
+      const result = tasks.queue(
+        { pipeline, params, key, workspace, reviewTarget, wayfinder, pulls: [...pulls] },
+        url === "/paused",
+      );
       if (typeof result === "string") return send(409, result);
       return send(201, result instanceof Promise ? await result : result);
     }

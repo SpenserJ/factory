@@ -15,7 +15,7 @@ import {
   type RunStep,
 } from "@factory/shared";
 import { decide, postingPrompt, prPrompt, prProposal, readBatch, remaining, taskPrReceipt } from "./posts.ts";
-import { verifyTaskPr } from "./workspace.ts";
+import { checkPulls, PullVerificationError, verifyTaskPr } from "./workspace.ts";
 import { runDir } from "@factory/shared/local";
 import { copilot } from "./copilot.ts";
 import { pendingQuestions } from "./questions.ts";
@@ -335,6 +335,7 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
     if (active) publish(snapshot(active));
   }
   async function launch(step: RunStep) {
+    await checkPulls(kickoff.pulls, sessionSignal);
     let turn = "";
     const transcript: { role: string; text: string }[] = [];
     let clock: ReturnType<typeof activityClock> | undefined;
@@ -531,7 +532,11 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
         step.status = "cancelled";
         return;
       }
-      const message = controller.signal.aborted ? "Step stopped by user" : `Copilot Session failed: ${error}`;
+      const message = controller.signal.aborted
+        ? "Step stopped by user"
+        : error instanceof PullVerificationError
+          ? `PR verification failed: ${error.message}`
+          : `Copilot Session failed: ${error}`;
       step.status = "failed";
       step.error = message;
       step.handoff = failureHandoff(workspace, step.folder, step.name, message);
@@ -580,7 +585,12 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
           if (cancelling) return cancelled(snapshot(current));
           return controller.signal.aborted
             ? failed(snapshot(current), "Step stopped by user", true)
-            : failed(snapshot(current), `Copilot Session failed: ${error}`);
+            : failed(
+                snapshot(current),
+                error instanceof PullVerificationError
+                  ? `PR verification failed: ${error.message}`
+                  : `Copilot Session failed: ${error}`,
+              );
         }
         if (current.findings?.length) return { ...snapshot(current), status: "gate" };
         if (current.batch?.phase === "preview") return snapshot(current);

@@ -131,7 +131,9 @@ Add this entry inside `pipelines` in `~/.config/factory/config.json` (or the con
 }
 ```
 
-Run `pnpm factory queue review https://github.com/SpenserJ/workflows/pull/123` with a real PR URL, then `pnpm factory open`. The factory refuses forks everywhere, with no opt-in or trust bypass. It checks PR parameters and PR checkouts against GitHub before setup, including when saving and starting paused requests. Missing or unverifiable head repositories stop the request. This does not sandbox Sessions or verify other files in an adopted Workspace.
+Run `pnpm factory queue review https://github.com/SpenserJ/workflows/pull/123` with a real PR URL, then `pnpm factory open`. The factory refuses forks, with no opt-in or override. GitHub must confirm the requested PR number and the same requested repository for both base and head. The factory checks PR parameters, Workspace PRs and explicit Wait PRs before setup and each new or resumed Session. A failed lookup blocks launch. Retry after resolving the error.
+
+Paused requests are checked when saved. Start checks both the queued and current Pipeline declarations and saves their union with the Run. Later Pipeline edits do not change that list. If an older Run lacks the list, its history stays readable but you must queue a fresh Run. For an older paused request without a list, Start uses current declarations unless factory Workspace setup already began, in which case remove the request and requeue. A fresh Run checks its own declarations, not every file in a reused or Adopted Workspace. These checks do not sandbox Sessions or pin same-repository branches.
 
 The `findings` action requires a keyed PR and goes immediately after the review Step. Without it, the usual Draft behavior applies. The Step writes `FINDINGS.json` as an array using the schema in the Run contract. The factory validates it, asks for up to two repairs, then shows Findings in rank order. A clean review continues automatically.
 

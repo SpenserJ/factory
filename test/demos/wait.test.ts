@@ -28,7 +28,8 @@ test("merge Wait displays its PR, active reaction and queued events", async (t) 
     join(home, "gh"),
     `#!/bin/sh
 if test "$2" = --paginate; then echo '[[]]'; exit; fi
-echo 'HTTP/2.0 200 OK\n\n${JSON.stringify(pull)}'\n`,
+test "$4" = --include && echo 'HTTP/2.0 200 OK\n'
+echo '${JSON.stringify(pull)}'\n`,
   );
   writeFileSync(join(workspace, "finish"), "");
   const { id } = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout);
@@ -75,7 +76,11 @@ test("closed unmerged PR requires intervention until Retry confirms the merge", 
         }),
     );
   }
-  writeFileSync(join(home, "gh"), '#!/bin/sh\ncat "$FACTORY_HOME/response"\n', { mode: 0o700 });
+  writeFileSync(
+    join(home, "gh"),
+    '#!/bin/sh\nif test "$4" = --include; then cat "$FACTORY_HOME/response"; else tail -1 "$FACTORY_HOME/response"; fi\n',
+    { mode: 0o700 },
+  );
   state(false);
   writeFileSync(join(workspace, "finish"), "");
   const { id } = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout);

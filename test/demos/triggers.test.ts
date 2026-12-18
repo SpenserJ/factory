@@ -50,6 +50,7 @@ async function nextReview(t: TestContext, name: string, blocked: boolean) {
     state: "open",
     draft: false,
     user: { login: "teammate" },
+    base: { repo: { full_name: "other/lib" } },
     head: { repo: { full_name: "other/lib" } },
   };
   writeFileSync(

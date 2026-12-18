@@ -34,7 +34,8 @@ test ! -f fail
     path("gh"),
     `#!/bin/sh
 if test "$1" = config; then echo https; exit; fi
-if test "$4" = repos/example/app/pulls/42; then echo '{"head":{"repo":{"full_name":"example/app"}}}'; exit; fi
+if test "$4" = repos/example/app/pulls/42; then echo '{"number":42,"base":{"repo":{"full_name":"example/app"}},"head":{"repo":{"full_name":"example/app"}}}'; exit; fi
+if test "$4" = repos/example/app/pulls/12; then tail -1 "$FACTORY_HOME/response"; exit; fi
 cd "$FACTORY_HOME"
 if test "$2" = --paginate; then
   test "$3" = --slurp || exit 1
@@ -621,6 +622,28 @@ test("Jira resumes only after every blocker is Done and leaves paused requests a
   assert.equal(list[1].id, paused.id);
   assert.equal(list[1].status, undefined);
   assert.equal(calls().length, 5);
+});
+
+test("a changed Wait PR blocks resume after restart until fresh verification succeeds", async (t) => {
+  const { cli, configure, path, time, queue, reply, until } = setup(t);
+  const merged = { kind: "wait", condition: "merged", pr: "https://github.com/example/app/pull/42" };
+  configure({ dev: { ...dev, items: [wait, ...dev.items, merged] } });
+  reply("OPEN");
+  const { id } = await queue("app#1");
+  await until(id, (r) => r.poll?.result === "blocked");
+  await cli("stop");
+  configure({ dev });
+  const gh = readFileSync(path("gh"), "utf8");
+  writeFileSync(path("gh"), gh.replace('"number":42', '"number":43'));
+  reply();
+  time(60);
+  const held = await until(id, (r) => r.poll?.result === "error");
+  assert.match(held.poll!.error!, /example\/app#42.*wrong PR number/);
+  assert.equal(held.sessionId, "");
+  assert.equal(held.poll?.nextCheck, epoch + 180000);
+  writeFileSync(path("gh"), gh);
+  time(180);
+  await until(id, (r) => r.steps[0]?.status === "done");
 });
 
 test("a failed resume backs off and retries until the Run can start", async (t) => {

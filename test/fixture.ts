@@ -61,7 +61,9 @@ function stubGitHub(home: string) {
     `#!/bin/sh
 case "$*" in
   config*) echo https ;;
-  "api --hostname github.com repos/"*) printf '{"head":{"repo":{"full_name":"%s"}}}\\n' "$(echo "$4" | cut -d/ -f2,3)" ;;
+  "api --hostname github.com repos/"*)
+    repo=$(echo "$4" | cut -d/ -f2,3)
+    printf '{"number":%s,"base":{"repo":{"full_name":"%s"}},"head":{"repo":{"full_name":"%s"}}}\\n' "$(basename "$4")" "$repo" "$repo" ;;
   "api --paginate --slurp "*) echo "[[\\"$4\\"]]" ;;
   *) exit 1 ;;
 esac
