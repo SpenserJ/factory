@@ -272,6 +272,8 @@ Transient errors remain `pending` and retry with backoff at `nextCheck` (Unix mi
 
 ## Preview a branch
 
+For contributors and reviewers: [Naming and organizing code](docs/code-organization.md).
+
 After `pnpm install`, run **`pnpm dev`** in the checkout you want to try. It builds and opens a dashboard labeled `dev` with a paused example Task on first use. Click Start to run a simulated Step. `pnpm dev queue --paused dev app#2` adds another. Use only disposable Workspaces: adopting a path still writes Run files there.
 
 `pnpm dev list` and `pnpm dev stop` target only this checkout. Reopen with `pnpm dev` for web changes. For daemon changes, run `pnpm dev stop` first. State, config and simulated Workspaces persist in `.factory-dev/`. Use separate worktrees for simultaneous branches.

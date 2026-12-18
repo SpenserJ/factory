@@ -200,10 +200,35 @@ test("a cleared chart reconciles a partial split, verifies native blockers and r
   );
 });
 
+test("only a configured dev Pipeline adds a split after the chart's map-clear Wait", () => {
+  for (const pipelines of [{}, { dev }]) {
+    const config = parseConfig({ pipelines });
+    const chart = resolveRequest(config, "chart", [repo, "Plan"]);
+    const ticket = resolveRequest(config, "ticket", [`${repo}#1`, `${repo}#2`]);
+    assert.ok(chart.steps && ticket.steps);
+    assert.deepEqual(
+      chart.steps.map(({ name, gate }) => [name, gate]),
+      [["chart", "Publish-map-and-queue-tickets"], ...(pipelines.dev ? [["split", "File-and-queue-dev"]] : [])],
+    );
+    assert.equal(chart.progress.hold?.label, "map-clear");
+    assert.equal(chart.progress.hold?.after, 1);
+    assert.ok(chart.steps[0]?.prompt.startsWith("/wayfinder Plan\nDraft the map first"));
+    if (pipelines.dev) assert.ok(chart.steps[1]?.prompt.startsWith("/to-tickets\n"));
+    assert.deepEqual(ticket.repos, [repo]);
+    assert.deepEqual(
+      ticket.steps.map(({ name, gate }) => [name, gate]),
+      [["ticket", "Resolve-and-queue-tickets"]],
+    );
+    assert.ok(ticket.steps[0]?.prompt.startsWith(`/wayfinder ${repo}#1 ${repo}#2\n`));
+  }
+});
+
 test("Wayfinder reserves both built-in Pipeline names and requires distinct GitHub issues", () => {
   const config = parseConfig({ pipelines: {} });
   for (const name of ["chart", "ticket"])
-    assert.throws(() => parseConfig({ pipelines: { [name]: config.pipelines[name] } }), /reserves/);
+    assert.throws(() => parseConfig({ pipelines: { [name]: dev } }), {
+      message: `Wayfinder reserves the ${name} Pipeline name`,
+    });
   for (const ticket of ["ABC-1", issue(1)])
     assert.throws(() => resolveRequest(config, "ticket", ["example/app#1", ticket]), /distinct GitHub/);
 });
