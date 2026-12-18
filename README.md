@@ -58,7 +58,7 @@ Both Pipelines create context-only Workspaces without a feature branch. Neither 
 
 ## Independent dev reviews
 
-To opt in, use the Step names and order above. Both review Sessions receive the Brief, issue inputs and instructions to inspect the full working tree diff from kickoff, without earlier Handoffs or each other's results. Each must return a `done` Handoff and a valid `FINDINGS.json` array (empty if clean). Dev Findings use the Peer review fields without `draftComment`. Retry preserves a successful review and reruns unsuccessful reviewers. Start a new Run if the code changed.
+To opt in, use the Step names and order above. Both review Sessions receive the Brief, issue inputs and instructions to inspect the full working tree diff from kickoff (or from the merge-base with the base branch once newer base commits are integrated), without earlier Handoffs or each other's results. Each must return a `done` Handoff and a valid `FINDINGS.json` array (empty if clean). Dev Findings use the Peer review fields without `draftComment`. Retry preserves a successful review and reruns unsuccessful reviewers. Start a new Run if the code changed.
 
 The factory's `address-review` skill reads all three Handoffs and both Findings files, applies accepted fixes and asks only when uncertain. Its Handoff must include a reason for every Finding under `## Decisions and why`, for example `- code-review:F1 reject: Already covered by the existing guard.` Use `accept` for applied changes. No Findings Gate is needed.
 
