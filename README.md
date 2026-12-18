@@ -104,7 +104,15 @@ Review kickoff fetches `refs/pull/<number>/head` directly from the base reposito
 
 ## Queue Peer review after a successful Run
 
-Add a `review` entry to `pipelines`, for example:
+Choose what should happen after each successful Run:
+
+| Pattern | When to use it | What Factory does today |
+| --- | --- | --- |
+| `dev -> review -> dev -> review` | Balance writing PRs with reviewing teammates' work so they stay unblocked. | Each successful `dev` Run starts up to one review. You queue the next `dev` Task. |
+| `review -> review -> review` | Work through a repository where you review every eligible PR. | Start one review manually. Each successful review looks for the next PR. |
+| `dev -> dev -> dev` | Keep writing PRs from an issue backlog. | You queue each `dev` Task. [#82](https://github.com/SpenserJ/factory/issues/82) tracks automatically claiming the next issue for both patterns that return to `dev`. |
+
+For the first pattern, keep the [`dev` Pipeline](#try-it) and add `review` alongside it inside `pipelines`:
 
 ```json
 {
@@ -128,7 +136,7 @@ Add this top-level `triggers` entry alongside `pipelines`:
 {
   "triggers": {
     "nextReview": {
-      "source": { "pipeline": "dev", "repo": "SpenserJ/workflows", "inputs": { "issue": "SpenserJ/workflows#9" } },
+      "source": { "pipeline": "dev" },
       "repo": "SpenserJ/workflows",
       "target": { "pipeline": "review", "pr": "change", "inputs": { "scope": "all changes" } }
     }
@@ -136,7 +144,9 @@ Add this top-level `triggers` entry alongside `pipelines`:
 }
 ```
 
-The daemon validates the entire configuration at completion. Each matching rule fires once per successful Run, including Runs underway when enabled, never past successes. Omit `source.repo` (the resolved primary Workspace repository) or `source.inputs` (exact canonical values) to remove those filters. The separate `repo` names the PR Pool. `target.pr` must name a required `pr` input in the target key. Supply other required inputs as literals or parameter defaults. Defaults also apply to omitted or blank manual queue arguments. Trigger values are never evaluated or prompted for.
+For the review-only pattern, replace `source` with `{ "pipeline": "review" }`. Start with `pnpm factory queue review https://github.com/SpenserJ/workflows/pull/123 'all changes'`, substituting a real PR URL. There is no chain-length limit. If a Run fails or the scan finds no eligible PR, the chain stops. Queue another review to restart it.
+
+The daemon validates the entire configuration at completion. Each matching rule fires once per successful Run, including Runs underway when enabled, never past successes. To narrow the source, set `source.repo` to the resolved primary Workspace repository or `source.inputs` to exact values such as `{ "issue": "SpenserJ/workflows#9" }` for `dev`. The separate `repo` names the PR Pool. `target.pr` must name a required `pr` input in the target key. Supply other required inputs as literals or parameter defaults. Defaults also apply to omitted or blank manual queue arguments. Trigger values are never evaluated or prompted for.
 
 With `gh` authenticated on github.com, the daemon scans oldest first across all open PRs, without assigning or requiring a review request. It excludes drafts, forks, your PRs, your submitted non-dismissed reviews and any PR already keyed for review, including paused, failed and archived Tasks across Pipelines. Use manual queueing for re-review.
 
