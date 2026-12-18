@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
@@ -20,7 +20,12 @@ const finding = {
 async function setup(t: TestContext) {
   const { read, adopt, configure, cli, request } = fixture(t);
   const { workspace, sha } = adopt();
-  const put = (file: string, value = "") => writeFileSync(join(workspace, file), value);
+  const put = (file: string, value = "") => {
+    // The mock reviewer treats file existence as the signal to read it.
+    const path = join(workspace, file);
+    writeFileSync(`${path}.tmp`, value);
+    renameSync(`${path}.tmp`, path);
+  };
   const reviewers = ["my-code-review", "code-review"].map((name) => ({ kind: "step", name, prompt: `/${name}` }));
   configure({
     dev: {
