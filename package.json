@@ -7,11 +7,11 @@
   "scripts": {
     "factory": "node cli/main.ts",
     "dev": "node test/dev.ts",
-    "demo": "pnpm build:test && FACTORY_UI=test node --test test/demo.ts",
+    "demo": "pnpm build:test && FACTORY_UI=test node test/demo.ts",
     "build": "vite build web",
     "build:test": "vite build web --mode test --outDir ../dist/test",
     "check": "tsc --noEmit",
-    "test": "pnpm build:test && FACTORY_UI=test node --test test/*.test.ts"
+    "test": "pnpm build:test && FACTORY_UI=test node --test test/*.test.ts test/demos/*.test.ts"
   },
   "devDependencies": {
     "@types/node": "^24",
