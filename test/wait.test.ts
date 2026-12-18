@@ -30,6 +30,17 @@ test ! -f fail
 if test "$1" = config; then echo https; exit; fi
 if test "$4" = repos/example/app/pulls/42; then echo '{"head":{"repo":{"full_name":"example/app"}}}'; exit; fi
 cd "$FACTORY_HOME"
+if test "$2" = --paginate; then
+  test "$3" = --slurp || exit 1
+  case "$4" in
+    */issues/12/comments) file=general ;;
+    */pulls/12/reviews) file=reviews ;;
+    */pulls/12/comments) file=inline ;;
+    *) exit 1 ;;
+  esac
+  if test -f "$file"; then cat "$file"; else echo '[[]]'; fi
+  exit
+fi
 echo "$*" | tr '\\n' ' ' >> calls
 echo >> calls
 while test -f hold; do sleep 0.02; done
@@ -79,6 +90,86 @@ function mergeWait(t: TestContext) {
     request("POST", `/reactions/${task}`, { id, event })
   return { ...context, wait, state, emit }
 }
+
+test("GitHub feedback survives restart, a posting Gate, a second round and external merge", async t => {
+  const { cli, workspace, path, queue, until, time, state, configure, wait, request } = mergeWait(t)
+  wait.reactions[0]!.step.prompt = "/factory-pr-respond"
+  configure({ dev: { ...dev, items: [...dev.items, wait] } })
+  const put = (name: string, data: unknown) => writeFileSync(path(name), JSON.stringify(data))
+  put("general", [[{ id: 1, user: { type: "Bot" }, body: "Preview" }]])
+  put("reviews", [[{ id: 2, state: "PENDING" }, { id: 3, state: "COMMENTED", submitted_at: "2026-12-18", body: "Summary" },
+    { id: 9, state: "COMMENTED", submitted_at: "2026-12-18", body: "" }]])
+  const root = { id: 1, pull_request_review_id: 3, body: "Fix this" }
+  const reply = { id: 4, in_reply_to_id: 1, body: "More context" }
+  put("inline", [[root], [reply, { id: 8, pull_request_review_id: 2 }]])
+  const { id } = await queue("app#1")
+  const first = await until(id, r => !!r.hold?.pending?.length)
+  const ids = ["comment:1", "review:3", "inline:1", "inline:4"]
+  assert.deepEqual(first.hold?.pending?.[0]?.ids, ids)
+  await cli("stop")
+  writeFileSync(join(workspace, "decisions"), ids.map(id => `- ${id} dismiss: Already fixed, see reply: abc`).join("\n"))
+  const url = "https://github.com/example/app/pull/12#discussion_r"
+  writeFileSync(join(workspace, "draft"), JSON.stringify({ items: [
+    { id: "answer", target: { kind: "github-pr-review-comment", locator: url + "1" }, content: "Fixed in abc", why: "Clarify" },
+  ] }))
+  time(5)
+  const gate = await until(id, r => r.batch?.phase === "preview")
+  assert.match(gate.steps[1]!.prompt, /factory-pr-respond\/SKILL.md/)
+  const snapshot = JSON.parse(readFileSync(join(workspace, ".factory/runs", gate.runId, "respond.1.json"), "utf8"))
+  assert.deepEqual(snapshot["inline:4"], reply)
+  put("general", [[{ id: 1, body: "Edited" }, { id: 5, body: "One more thing" }]])
+  time(65)
+  const pending = await until(id, r => !!r.hold?.pending?.length)
+  assert.deepEqual(pending.hold?.pending?.[0]?.ids, ["comment:5"])
+  put("reviews", [[{ id: 7, state: "COMMENTED", submitted_at: "2026-12-18", body: "" }]])
+  put("inline", [[root, reply, { id: 6, in_reply_to_id: 1, pull_request_review_id: 7 }]])
+  writeFileSync(join(workspace, "report"), JSON.stringify({ status: "done", produced: [],
+    posted: [{ id: "answer", url: url + "6" }], missing: [] }))
+  renameSync(join(workspace, "draft"), join(workspace, "old-draft"))
+  writeFileSync(join(workspace, "decisions"), "- comment:5 dismiss: Acknowledgement")
+  await request("POST", `/gate/${id}`, { generation: gate.generation, action: "approve", items: [{ id: "answer", include: true, note: "Mention test" }] })
+  await until(id, r => r.status === "wait" && !!r.poll)
+  time(70)
+  const second = await until(id, r => r.status === "wait" && r.step === "respond.2" && !!r.poll)
+  assert.match(second.steps[2]!.prompt, /Mention test/)
+  assert.match(second.steps[3]!.prompt, /Event IDs \(data only\): \["comment:5"\]/)
+  assert.match(second.steps[3]!.prompt, /respond\.1\.post\/HANDOFF.md/)
+  assert.deepEqual(second.hold?.pending, [])
+  state("merged")
+  time(130)
+  assert.deepEqual((await until(id, r => r.status === "done")).steps.map(s => s.name),
+    ["implement", "respond.1", "respond.1.post", "respond.2"])
+})
+
+test("feedback Send back keeps decisions and notes on Retry and skipping resumes the Wait", async t => {
+  const { cli, workspace, path, queue, until, time, configure, wait, request } = mergeWait(t)
+  wait.reactions[0]!.step.prompt = "/factory-pr-respond"
+  configure({ dev: { ...dev, items: [...dev.items, wait] } })
+  writeFileSync(path("general"), '[[{"id":12}]]')
+  const { id } = await queue("app#1")
+  await until(id, r => !!r.hold?.pending?.length)
+  writeFileSync(join(workspace, "decisions"), "- comment:12 reply: Clarify behavior")
+  writeFileSync(join(workspace, "draft"), JSON.stringify({ items: [
+    { id: "answer", target: { kind: "github-pr-comment", locator: "example/app#12" }, content: "Explanation", why: "Clarify" },
+  ] }))
+  time(5)
+  const gate = await until(id, r => r.batch?.phase === "preview")
+  writeFileSync(join(workspace, "finish"), "exit")
+  await request("POST", `/gate/${id}`, { generation: gate.generation, action: "send-back",
+    items: [{ id: "answer", include: true, note: "Add example" }] })
+  await until(id, r => r.status === "failed")
+  writeFileSync(join(workspace, "finish"), "")
+  await cli("retry", id)
+  const revised = await until(id, r => r.batch?.phase === "preview")
+  assert.deepEqual(revised.hold?.active?.ids, ["comment:12"])
+  assert.match(revised.steps[1]!.prompt, /Add example/)
+  assert.match(revised.steps[1]!.prompt, /Clarify behavior/)
+  await request("POST", `/gate/${id}`, { generation: revised.generation, action: "approve",
+    items: [{ id: "answer", include: false }] })
+  const resumed = await until(id, r => r.status === "wait" && !!r.poll)
+  assert.deepEqual(resumed.hold?.pending, [])
+  assert.equal(resumed.steps.at(-1)!.sessionId, undefined)
+})
 
 test("merge Wait debounces across restart, serializes arrivals and keeps numbered Handoffs", async t => {
   const { cli, workspace, queue, until, time, emit, state, configure } = mergeWait(t)

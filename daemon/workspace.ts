@@ -69,11 +69,13 @@ export async function reviewComments(pr: string, signal: AbortSignal) {
   const [repo, number] = pr.split("#")
   const comments: Record<string, unknown[]> = {}
   for (const path of [`issues/${number}/comments`, `pulls/${number}/reviews`, `pulls/${number}/comments`]) {
-    const { stdout } = await execute("gh", ["api", "--paginate", "--slurp", `repos/${repo}/${path}`],
-      { signal, maxBuffer: 16 * 1024 * 1024 })
-    comments[path] = JSON.parse(stdout).flat()
+    const { stdout } = await execute("gh", ["api", "--paginate", "--slurp", `repos/${repo}/${path}`, "--hostname", "github.com"],
+      { signal, timeout: 60000, maxBuffer: 16 * 1024 * 1024 })
+    const pages = JSON.parse(stdout)
+    if (!Array.isArray(pages) || !pages.length || !pages.every(Array.isArray)) throw Error(`Invalid GitHub response for ${path}`)
+    comments[path] = pages.flat()
   }
-  return JSON.stringify(comments)
+  return comments
 }
 
 type Entry = { name: string, role: string, ref: string, pr?: { url: string } }

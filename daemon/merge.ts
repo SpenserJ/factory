@@ -35,18 +35,24 @@ export async function mergeState(pr: string | undefined, signal: AbortSignal) {
 }
 
 export function enqueue(hold: Hold, event: Event) {
-  const rule = hold.reactions?.find(r => r.event === event.event)
+  return enqueueGroup(hold, event.event, [event.id])
+}
+
+export function enqueueGroup(hold: Hold, event: Event["event"], ids: string[]) {
+  const rule = hold.reactions?.find(r => r.event === event)
   if (!rule) throw Error("Reaction not configured")
-  if (hold.seen?.some(e => e.event === event.event && e.id === event.id)) return hold
+  const seen = new Set(hold.seen?.filter(e => e.event === event).map(e => e.id))
+  const fresh = ids.filter(id => !seen.has(id))
+  if (!fresh.length) return hold
   const pending = structuredClone(hold.pending ?? [])
-  let group = pending.find(p => p.event === event.event)
+  let group = pending.find(p => p.event === event)
   if (!group) {
-    group = { event: event.event, ids: [], due: 0 }
+    group = { event, ids: [], due: 0 }
     pending.push(group)
   }
-  group.ids.push(event.id)
+  group.ids.push(...fresh)
   group.due = Date.now() + (rule.debounce ?? 0) * 1000
-  return { ...hold, pending, seen: [...hold.seen ?? [], event] }
+  return { ...hold, pending, seen: [...hold.seen ?? [], ...fresh.map(id => ({ event, id }))] }
 }
 
 export function dispatch(run: Run, hold: Hold) {

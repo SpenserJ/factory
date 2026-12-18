@@ -10,6 +10,7 @@ import { blockers } from "./blockers.ts"
 import { childTickets, mapRef } from "./wayfinder.ts"
 import { backoff, schedule } from "./scheduler.ts"
 import { dispatch, enqueue, mergeState, watchedPr } from "./merge.ts"
+import { collectFeedback, discussion } from "./feedback.ts"
 
 const file = join(home, "paused.json")
 
@@ -76,23 +77,34 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
     const polling = AbortSignal.any([signal, controller.signal])
     const previous = run.poll?.result === "open" && !current.active && current.pending?.length ?
       { ...run.poll, nextCheck: Math.min(run.poll.nextCheck, ...current.pending.map(p => p.due)) } : run.poll
-    void schedule(polling, previous, current.intervalSeconds, async () =>
-      merge ? mergeState(current.pr, polling) : blockers(issue!, polling, map)).then(async poll => {
+    let events: Awaited<ReturnType<typeof discussion>> | undefined
+    void schedule(polling, previous, current.intervalSeconds, async () => {
+      if (!merge) return blockers(issue!, polling, map)
+      const state = await mergeState(current.pr, polling)
+      if (state === "open" && current.reactions?.some(r => r.event === "review-feedback"))
+        events = await discussion(current.pr!, polling)
+      return state
+    }).then(async poll => {
       if (polling.aborted || runs.get(run.id) !== run) return
       if (poll.result === "closed" || poll.result === "missing" || poll.result === "unverifiable") {
         intervene(run, poll.result)
         return
       }
-      const reaction = poll.result === "open" && !current.active ? dispatch(run, current) : undefined
+      const hold = events ? collectFeedback(run, events) : current
+      const reaction = poll.result === "open" && !hold.active ? dispatch(run, hold) : undefined
       if (poll.result !== "clear" && !reaction) {
-        saveRun({ ...run, poll: Array.isArray(poll.result)
+        saveRun({ ...run, hold, poll: Array.isArray(poll.result)
           ? { ...poll, result: "blocked", blockers: poll.result }
-          : { ...poll, result: poll.result } })
+          : { ...poll, result: poll.result } }, "event")
         return
       }
       try {
-        if (reaction) await kickoff(reaction)
-        else await advance(run)
+        if (reaction) {
+          const active = reaction.hold.active
+          if (active.event === "review-feedback" && events)
+            replace(join(run.workspace, `.factory/runs/${run.runId}/${active.name}.json`), JSON.stringify(events))
+          await kickoff(reaction)
+        } else await advance(run)
       } catch (error) {
         if (polling.aborted) return
         const failures = (run.poll?.failures ?? 0) + 1
