@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
-import { client } from "./client.ts";
+import { client, refresh } from "./client.ts";
 import { Tasks } from "./tasks.tsx";
 
 afterEach(() => {
@@ -47,7 +47,7 @@ const dev = {
   waitingSince: { middle: at(3) },
 };
 
-async function queue(tasks: unknown[]) {
+async function queue(tasks: unknown[], source: (path: string) => unknown = () => ({ sources: [] })) {
   vi.spyOn(Date, "now").mockReturnValue(at(15));
   vi.stubGlobal("scrollTo", vi.fn());
   vi.stubGlobal(
@@ -60,6 +60,10 @@ async function queue(tasks: unknown[]) {
   const posts: string[] = [];
   vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
     if (init.method === "POST") posts.push(path);
+    if (path.startsWith("/sources/")) {
+      const result = await source(path);
+      return result instanceof Response ? result : Response.json(result);
+    }
     return Response.json(path === "/tasks" ? tasks : { steps: [] });
   });
   render(
@@ -70,6 +74,197 @@ async function queue(tasks: unknown[]) {
   await screen.findAllByRole("article");
   return { user: userEvent.setup(), posts };
 }
+
+test("same titles open the correct issues, with expandable context and a separate paused Brief", async () => {
+  const paused = { id: "paused", pipeline: "dev", number: 1, params: {}, key: { issue: "two/app#7" } };
+  const { user } = await queue([{ ...dev, key: { issue: "one/app#7" } }, paused], (path) => {
+    const owner = path.startsWith("/sources/dev") ? "one" : "two";
+    return path.includes("/issue/")
+      ? {
+          access: "available",
+          title: "Same title",
+          url: `https://github.com/${owner}/app/issues/7`,
+          description: "## Summary\n<!-- instructions -->\nFirst line\nSecond line\nLast detail",
+        }
+      : { sources: [{ role: "Issue", key: `${owner}/app#7` }], brief: `Fix ${owner}` };
+  });
+  await waitFor(() =>
+    expect(screen.getAllByRole("link", { name: "Same title" }).map((link) => link.getAttribute("href"))).toEqual([
+      "https://github.com/one/app/issues/7",
+      "https://github.com/two/app/issues/7",
+    ]),
+  );
+  expect(screen.getByText("Fix two")).toBeDefined();
+  expect(screen.getByRole("button", { name: "Start" })).toHaveProperty("disabled", false);
+  const row = within(screen.getByRole("article", { name: "Implementation" }));
+  expect(row.getByText("First line Second line")).toBeDefined();
+  expect(row.queryByText(/Last detail/)).toBeNull();
+  await user.click(row.getByRole("button", { name: "Show source" }));
+  expect(row.getByText(/Last detail/)).toBeDefined();
+  await user.click(row.getByRole("button", { name: "Open Task" }));
+  expect(screen.getByRole("heading", { name: "Task: dev · one/app#7" })).toBeDefined();
+});
+
+test("a live Run update adds the Produced PR without replacing the expanded issue", async () => {
+  const run = { ...dev, prUrl: "" };
+  let changed = false;
+  const context = Promise.withResolvers<void>();
+  const { user } = await queue([run], async (path) => {
+    if (path.includes("/issue/"))
+      return { access: "available", title: "Exports", description: changed ? "New" : "First\nSecond\nOriginal" };
+    if (path.includes("/pull/")) return { access: "available", title: "Patch" };
+    await context.promise;
+    const sources = [{ role: "Issue", key: "org/lib#2" }];
+    if (run.prUrl) sources.push({ role: "Produced PR", key: "org/lib#3" });
+    return { sources };
+  });
+  expect(screen.queryByText("Source unavailable")).toBeNull();
+  context.resolve();
+  await user.click(await screen.findByRole("button", { name: "Show source" }));
+  changed = true;
+  await user.click(screen.getByRole("button", { name: "Open Task" }));
+  await screen.findByText("Source changed");
+  run.prUrl = "https://github.com/org/lib/pull/3";
+  await refresh();
+  await screen.findByText("Patch");
+  expect(screen.getByText(/Original/)).toBeDefined();
+  expect(screen.getByRole("button", { name: "Show changes" })).toBeDefined();
+});
+
+test("dashboard session expiry keeps the passage and explains how to reconnect", async () => {
+  let expired = false;
+  const { user } = await queue([dev], (path) => {
+    if (!path.includes("/issue/")) return { sources: [{ role: "Issue", key: "org/lib#2" }] };
+    if (expired) return Response.json("Unauthorized", { status: 401 });
+    return { access: "available", checkedAt: at(5), title: "Exports" };
+  });
+  await screen.findByText("Exports");
+  expired = true;
+  await user.click(screen.getByRole("button", { name: "Open Task" }));
+  await screen.findByText(/Run factory open again/);
+  expect(screen.getByText("Exports")).toBeDefined();
+  expect(screen.getByText(`Stale · last checked ${new Date(at(5)).toLocaleString()}`)).toBeDefined();
+});
+
+test.each(["denied", "missing"])(
+  "offers changes, keeps stale text, then clears it on %s without losing Merge",
+  async (access) => {
+    const merge = {
+      ...dev,
+      status: "gate",
+      key: { issue: "one/app#7" },
+      questions: [],
+      hold: { kind: "wait", mergeGate: "Ship", pr: "one/app#8" },
+      poll: { readiness: { sha: "abc", threads: [] } },
+    };
+    let result: object = { access: "available", title: "Original", description: "Private body" };
+    const { user } = await queue([merge], (path) => {
+      if (path.includes("/issue/")) return { ...result, checkedAt: at(10) };
+      if (path.includes("/pull/")) return { access: "available", title: "Patch" };
+      return {
+        sources: [
+          { role: "Issue", key: "one/app#7" },
+          { role: "Produced PR", key: "one/app#8" },
+        ],
+      };
+    });
+    const click = async (name: string) => user.click(await screen.findByRole("button", { name }));
+    await screen.findByText("Original");
+    expect(screen.getByText("Produced PR")).toBeDefined();
+    expect(screen.queryByRole("link", { name: "Original" })).toBeNull();
+    result = { access: "available", title: "Changed", description: "Updated body" };
+    await click("Open Task");
+    await screen.findByText("Source changed");
+    expect(screen.getByText("Private body")).toBeDefined();
+    await click("Show changes");
+    expect(screen.getByText("Changed")).toBeDefined();
+    result = { access: "stale" };
+    await click("Back to queue");
+    await screen.findByText(/Stale.*last checked/i);
+    expect(screen.getByText("Updated body")).toBeDefined();
+    result = { access };
+    await click("Retry source");
+    await screen.findByText("Source unavailable");
+    expect(screen.queryByText(/Changed|Updated body|Private body/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Merge" })).toHaveProperty("disabled", false);
+  },
+);
+
+test("a refused refresh hides shared PR text in every reviewer card and leaves the related PR distinct", async () => {
+  let refused = false;
+  const { user } = await queue([{ ...review, key: { target: "org/app#1" } }], (path) => {
+    if (path.endsWith("/1"))
+      return refused ? { access: "denied", checkedAt: at(15) } : { access: "available", title: "Restricted change" };
+    if (path.endsWith("/2")) return { access: "available", title: "Context change" };
+    return {
+      sources: [
+        { role: "Review target", key: "org/app#1" },
+        { role: "Related PR", key: "org/app#2" },
+      ],
+    };
+  });
+  await waitFor(() => expect(screen.getAllByText("Restricted change")).toHaveLength(2));
+  const card = within(screen.getByRole("article", { name: "Second reviewer" }));
+  expect(card.getByText("Review target")).toBeDefined();
+  expect(card.getByText("Related PR")).toBeDefined();
+  refused = true;
+  await user.click(card.getByRole("button", { name: "Open Task" }));
+  await waitFor(() => expect(screen.queryAllByText("Restricted change")).toHaveLength(0));
+  expect(card.getByText("Context change")).toBeDefined();
+  expect(screen.getByRole("heading", { name: "Task: review · target: org/app#1" })).toBeDefined();
+});
+
+test("a failed source list can be retried without losing the kickoff Brief or the reply", async () => {
+  let offline = true;
+  const { user } = await queue([{ ...dev, inputs: { brief: "Preserve exports" } }], (path) => {
+    if (offline) return Response.json("Offline", { status: 503 });
+    if (path.includes("/issue/")) return { access: "available", title: "Export format" };
+    return { sources: [{ role: "Issue", key: "org/lib#2" }] };
+  });
+  expect(screen.getByText("Preserve exports")).toBeDefined();
+  await user.type(screen.getByRole("textbox"), "Keep the header");
+  offline = false;
+  await user.click(await screen.findByRole("button", { name: "Retry source" }));
+  expect(await screen.findByText("Export format")).toBeDefined();
+  expect(screen.getByRole("textbox")).toHaveProperty("value", "Keep the header");
+});
+
+test("planning names both keys, previews the child Question and identifies a chart before publication", async () => {
+  const ticket = { ...dev, pipeline: "ticket", wayfinder: "ticket", key: { map: "org/app#1", ticket: "org/app#2" } };
+  const chart = {
+    id: "chart",
+    number: 1,
+    pipeline: "chart",
+    wayfinder: "chart",
+    params: {},
+    key: { repo: "org/app", idea: "Schedule exports" },
+  };
+  const { user } = await queue([ticket, chart], (path) => {
+    if (path === "/sources/chart") return { sources: [] };
+    if (path.endsWith("/2"))
+      return {
+        access: "available",
+        title: "Retention",
+        description: "Map: org/app#1\n## Question\nHow many days?\n## Context\nPolicy",
+      };
+    if (path.endsWith("/1"))
+      return { access: "available", title: "Exports", url: "https://github.com/org/app/issues/1" };
+    return {
+      sources: [
+        { role: "Decision", key: "org/app#2" },
+        { role: "Map", key: "org/app#1" },
+      ],
+    };
+  });
+  expect(await screen.findByText("How many days?")).toBeDefined();
+  expect(await screen.findByRole("link", { name: "Exports" })).toHaveProperty(
+    "href",
+    "https://github.com/org/app/issues/1",
+  );
+  expect(screen.getByText("chart · repo: org/app / idea: Schedule exports")).toBeDefined();
+  await user.click(screen.getByRole("button", { name: "Open Task" }));
+  expect(screen.getByRole("heading", { name: "Task: ticket · map: org/app#1 / ticket: org/app#2" })).toBeDefined();
+});
 
 test("interleaves individual Questions and filters without changing counts or executing work", async () => {
   const { user, posts } = await queue([review, dev]);

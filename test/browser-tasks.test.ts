@@ -5,6 +5,32 @@ import test from "node:test";
 import { browserContext } from "./browser.ts";
 import { dev, fixture } from "./fixture.ts";
 
+test("Task identity sits beside a wide decision and above a narrow one with a two-line excerpt", async (t) => {
+  const { cli, adopt } = fixture(t);
+  const { workspace } = adopt();
+  writeFileSync(join(workspace, "finish"), "native");
+  await cli("queue", "dev", "app#1", "--workspace", workspace);
+  const page = await (await browserContext(t)).newPage();
+  page.setDefaultTimeout(5000);
+  await page.route("**/sources/*/issue/example/app/1", (route) =>
+    route.fulfill({ json: { access: "available", title: "Exports", description: "A long description ".repeat(40) } }),
+  );
+  await page.goto((await cli("open", "--print")).stdout.trim());
+  const excerpt = page.getByText(/^A long description/);
+  await excerpt.waitFor();
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    const key = await page.getByText("dev · example/app#1", { exact: true }).boundingBox();
+    const action = await page.getByRole("heading", { name: "Plan release" }).boundingBox();
+    assert.ok(key && action);
+    if (width === 1440) assert.ok(key.x + key.width <= action.x);
+    else assert.ok(key.y + key.height <= action.y && key.x === action.x);
+    assert.ok(
+      await excerpt.evaluate((el) => el.clientHeight <= Math.ceil(2 * parseFloat(getComputedStyle(el).lineHeight))),
+    );
+  }
+});
+
 test("Task detail previews a move during a Question and hides recovery after success", async (t) => {
   const { cli, configure, adopt } = fixture(t);
   const { workspace } = adopt();
@@ -132,7 +158,7 @@ test("one-time open shows live queue and removal releases the key", async (t) =>
   await page.getByText("No paused Tasks").waitFor();
   assert.equal((await fetch(url)).status, 401);
   await cli("queue", "--paused", "dev", "app#2");
-  await page.getByText("example/app#2").waitFor();
+  await page.getByText("dev · example/app#2", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Remove" }).click();
   await page.getByText("No paused Tasks").waitFor();
   await cli("queue", "--paused", "dev", "app#2");

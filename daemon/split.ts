@@ -3,11 +3,10 @@ import { join } from "node:path";
 import { resolveRequest, splitDraft, type Batch, type Run } from "@factory/shared";
 import { loadConfig } from "@factory/shared/local";
 import { blockers } from "./blockers.ts";
-import { issueRef } from "./wayfinder.ts";
+import { issueRef, postedMap } from "./wayfinder.ts";
 
 export function clearedMap(run: Run) {
-  const chart = run.steps.find((step) => step.name === "chart.post");
-  const url = chart?.batch?.posted.find((p) => p.id === "map")?.url;
+  const url = postedMap(run);
   if (!url) throw Error("Missing cleared map receipt");
   return url;
 }
