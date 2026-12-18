@@ -51,24 +51,37 @@ const sidebar = ["Running", "Waiting", "Done"];
 function classify(task: Task) {
   const run = "status" in task ? task : undefined;
   const requests = run ? needs(run) : [];
-  const kind = requests[0]?.kind;
-  const group =
-    kind === "Failure"
-      ? "Quick"
-      : kind === "Question"
-        ? "Needs thought"
-        : kind
-          ? "Read, then decide"
-          : run?.status === "running"
-            ? "Running"
-            : run?.status === "done" || run?.status === "cancelled"
-              ? "Done"
-              : "Waiting";
-  const since = Math.min(...requests.map((r) => run?.waitingSince?.[r.id] ?? Infinity));
-  return { task, run, kind, group, since, count: requests.length };
+  return (requests.length ? requests : [undefined]).map((need) => {
+    const kind = need?.kind;
+    const merge =
+      kind === "Gate" &&
+      run?.status === "gate" &&
+      !!run.hold?.mergeGate &&
+      !!run.poll?.readiness &&
+      !pendingGate(run.batch);
+    const group =
+      kind === "Failure" || merge
+        ? "Quick"
+        : kind === "Question"
+          ? "Needs thought"
+          : kind
+            ? "Read, then decide"
+            : run?.status === "running"
+              ? "Running"
+              : run?.status === "done" || run?.status === "cancelled"
+                ? "Done"
+                : "Waiting";
+    const since = need ? (run?.waitingSince?.[need.id] ?? Infinity) : Infinity;
+    const key = JSON.stringify([task.id, run?.runId, task.number, need?.id]);
+    const question = need?.kind === "Question" ? run?.questions?.find((q) => q.id === need.id) : undefined;
+    return { task, run, kind, group, since, key, question, merge };
+  });
 }
 
+type Row = ReturnType<typeof classify>[number];
+
 function age(now: number, since: number) {
+  if (!Number.isFinite(since)) return "unknown";
   const minutes = Math.max(0, Math.floor((now - since) / 60000));
   return minutes < 1 ? "<1m" : minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
@@ -100,11 +113,13 @@ function MergeGate({ run }: { run: Run }) {
   );
 }
 
-function Card({ item, single, now }: { item: ReturnType<typeof classify>; single: boolean; now: number }) {
+function Card({ item, single, now, open }: { item: Row; single: boolean; now: number; open?: () => void }) {
   const { task, run, kind, since } = item;
   const [context, setContext] = useState(false);
   const [opened, setOpened] = useState(single);
   const pipeline = useRef<HTMLDetailsElement>(null);
+  const shared = (run?.questions?.length ?? 0) > 1;
+  const anchor = shared && item.question && run ? `${run.id}-${item.question.id}` : run?.id;
   const gate = pendingGate(run?.batch);
   const readiness = run?.poll?.readiness;
   const generation = run?.generation ?? run?.attempts?.length ?? 0;
@@ -115,7 +130,22 @@ function Card({ item, single, now }: { item: ReturnType<typeof classify>; single
   const quick = kind === "Failure";
   const compact = quick && !context;
   return (
-    <article className={compact ? "compact" : ""}>
+    // biome-ignore lint/a11y/useKeyWithClickEvents: Open Task provides the same action for keyboard users.
+    <article
+      aria-label={item.question?.message}
+      className={compact ? "compact" : ""}
+      onClick={
+        open &&
+        ((event) => {
+          if (
+            !(event.target instanceof Element) ||
+            event.target.closest("a, button, input, textarea, select, label, fieldset, details, pre")
+          )
+            return;
+          if (!window.getSelection()?.toString()) open();
+        })
+      }
+    >
       <div className="identity">
         <strong>
           {task.pipeline} · {Object.values(task.key).join(" / ")}
@@ -129,6 +159,11 @@ function Card({ item, single, now }: { item: ReturnType<typeof classify>; single
           </b>
         )}
         {run && <span>{run.status === run.hold?.kind ? run.hold.label : run.step}</span>}
+        {open && (
+          <button type="button" onClick={open}>
+            Open Task
+          </button>
+        )}
         {quick && (
           <button type="button" aria-expanded={context} onClick={() => setContext(!context)}>
             Context
@@ -216,7 +251,7 @@ function Card({ item, single, now }: { item: ReturnType<typeof classify>; single
             {earlier.map((step) => (
               <p key={step.name}>
                 <a
-                  href={`#${run.id}-${step.name}`}
+                  href={`#${anchor}-${step.name}`}
                   onClick={() => {
                     setOpened(true);
                     if (pipeline.current) pipeline.current.open = true;
@@ -234,13 +269,14 @@ function Card({ item, single, now }: { item: ReturnType<typeof classify>; single
             <Controls task={task} />
           ) : run.status === "done" ? (
             <ArchiveControls run={run} />
-          ) : (
-            <RecoveryControls run={run} generation={generation} />
+          ) : shared && open ? null : (
+            <>
+              {shared && <p>These controls affect all reviewers in this Run.</p>}
+              <RecoveryControls run={run} generation={generation} />
+            </>
           )}
-          {run?.questions?.map((question) => (
-            <QuestionCard key={question.id} run={run.id} question={question} />
-          ))}
-          {run?.status === "gate" && readiness && <MergeGate key={generation} run={run} />}
+          {run && item.question && <QuestionCard run={run.id} question={item.question} />}
+          {run && item.merge && <MergeGate key={generation} run={run} />}
           {run?.status === "gate" && !!run.findings?.length && (
             <>
               {run.selections && <pre>{run.handoff}</pre>}
@@ -271,7 +307,7 @@ function Card({ item, single, now }: { item: ReturnType<typeof classify>; single
         {run && (
           <details ref={pipeline} open={single} onToggle={(event) => setOpened(event.currentTarget.open)}>
             <summary>Pipeline · {run.steps?.map((s) => `${s.name} (${s.status})`).join(" / ") ?? run.step}</summary>
-            {opened && <Flowchart run={run} expanded={single} />}
+            {(opened || single) && <Flowchart run={run} expanded={single} anchor={anchor} />}
           </details>
         )}
         {task.history?.map((run) => (
@@ -302,39 +338,62 @@ function Card({ item, single, now }: { item: ReturnType<typeof classify>; single
 export function Tasks() {
   const queue = useQuery<Task[]>({ queryKey, queryFn: () => request("/tasks"), retry: false });
   const [tab, setTab] = useState("");
+  const [target, setTarget] = useState<{ key: string; questionRunId?: string }>();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const selectedTab = useRef<HTMLButtonElement>(null);
+  const previous = useRef<string | undefined>(undefined);
   const [allDone, setAllDone] = useState(false);
   const [now, setNow] = useState(Date.now);
   const openAll = useCallback(() => {
+    setTarget(undefined);
     setTab("");
     window.scrollTo(0, 0);
   }, []);
-  const items = (queue.data ?? []).map(classify);
+  const items = (queue.data ?? []).flatMap(classify);
   const tabs = ["", ...new Set(items.map((i) => i.task.pipeline))];
   const selected = tabs.includes(tab) ? tab : "";
-  const pending = items.filter((i) => i.count).sort((a, b) => a.since - b.since);
-  const count = pending.reduce((n, i) => n + i.count, 0);
+  const pending = items.filter((i) => i.kind).sort((a, b) => a.since - b.since);
+  const count = pending.length;
+  const active = pending.find((item) => item.key === target?.key);
+  if (target && !active) {
+    const next =
+      target.questionRunId && pending.find((item) => item.question && item.run?.runId === target.questionRunId);
+    setTarget(next ? { ...target, key: next.key } : undefined);
+  }
+  const siblings = active ? pending.filter((item) => item.task === active.task) : [];
+  function openTask(item: Row) {
+    setTarget({ key: item.key, questionRunId: item.question ? item.run?.runId : undefined });
+    window.scrollTo(0, 0);
+  }
+  useEffect(() => {
+    if (previous.current === active?.key) return;
+    previous.current = active?.key;
+    (active ? heading.current : selectedTab.current)?.focus();
+  }, [active?.key]);
   useEffect(() => {
     document.title = `(${count}) Needs you | Software Factory`;
     const timer = window.setInterval(() => setNow(Date.now()), 15000);
     return () => window.clearInterval(timer);
   }, [count]);
-  const single = items.length === 1;
+  const single = !!active || items.length === 1;
   function group(name: string) {
     const main = effort.includes(name);
     const rows = (main ? pending : items).filter((i) => i.group === name);
-    const visible = rows.filter((i) => !main || !selected || i.task.pipeline === selected);
+    const visible = rows.filter((i) => (active ? i === active : !main || !selected || i.task.pipeline === selected));
     if (name === "Done") rows.sort((a, b) => (b.run?.updatedAt ?? 0) - (a.run?.updatedAt ?? 0));
     return (
-      <section key={name} hidden={main && !visible.length}>
-        <h2>
-          {name} · {main ? visible.reduce((n, i) => n + i.count, 0) : visible.length}
+      <section key={name} hidden={(main || !!active) && !visible.length}>
+        <h2 hidden={!!active}>
+          {name} · {visible.length}
         </h2>
         {rows.map((item, index) => (
-          <div
-            key={`${item.task.id}:${item.task.number}`}
-            hidden={!visible.includes(item) || (name === "Done" && !allDone && index >= 3)}
-          >
-            <Card item={item} single={single} now={now} />
+          <div key={item.key} hidden={!visible.includes(item) || (name === "Done" && !allDone && index >= 3)}>
+            <Card
+              item={item}
+              single={active ? active === item : single}
+              now={now}
+              open={main && !active ? () => openTask(item) : undefined}
+            />
           </div>
         ))}
         {name === "Done" && rows.length > 3 && (
@@ -351,20 +410,42 @@ export function Tasks() {
         <strong>Software Factory{import.meta.env.MODE === "production" ? "" : ` / ${import.meta.env.MODE}`}</strong>
         <Alerts openAll={openAll} />
       </header>
-      <h1>Needs you</h1>
+      <h1 ref={heading} tabIndex={-1}>
+        {active ? `Task: ${active.task.pipeline} · ${Object.values(active.task.key).join(" / ")}` : "Needs you"}
+      </h1>
       {queue.error && <p role="alert">{queue.error.message}</p>}
       {queue.isPending && <p>Loading...</p>}
-      <nav aria-label="Pipelines">
-        {tabs.map((key) => {
-          const rows = pending.filter((i) => !key || i.task.pipeline === key);
-          return (
-            <button type="button" key={key} aria-pressed={selected === key} onClick={() => setTab(key)}>
-              {key ? key[0]!.toUpperCase() + key.slice(1) : "All"} · {rows.reduce((n, i) => n + i.count, 0)}
-              {rows[0] && <small>oldest {age(now, rows[0].since)}</small>}
-            </button>
-          );
-        })}
-      </nav>
+      {active ? (
+        <nav aria-label="Task requests">
+          <button type="button" onClick={() => setTarget(undefined)}>
+            Back to queue
+          </button>
+          {siblings.length > 1 &&
+            siblings.map((item, index) => (
+              <button type="button" key={item.key} aria-pressed={active === item} onClick={() => openTask(item)}>
+                Question {index + 1}: {item.question?.message}
+              </button>
+            ))}
+        </nav>
+      ) : (
+        <nav aria-label="Pipelines">
+          {tabs.map((key) => {
+            const rows = pending.filter((i) => !key || i.task.pipeline === key);
+            return (
+              <button
+                type="button"
+                key={key}
+                ref={selected === key ? selectedTab : undefined}
+                aria-pressed={selected === key}
+                onClick={() => setTab(key)}
+              >
+                {key ? key.charAt(0).toUpperCase() + key.slice(1) : "All"} · {rows.length}
+                {rows[0] && <small>oldest {age(now, rows[0].since)}</small>}
+              </button>
+            );
+          })}
+        </nav>
+      )}
       <div className={single ? "single" : "board"}>
         <div>
           {queue.data && !pending.some((i) => !selected || i.task.pipeline === selected) && (
