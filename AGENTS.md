@@ -2,6 +2,8 @@
 
 Guidance for agents working on `SpenserJ/factory`. See `README.md` for what the factory is, and `GLOSSARY.md` before naming things.
 
+When organizing or reviewing code, see [Naming and organizing code](docs/code-organization.md).
+
 ## Agent skills
 
 ### Feature PRs
