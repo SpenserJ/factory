@@ -12,6 +12,48 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+test("split previews show labels and require Send back for changes except Skip all", async () => {
+  const user = userEvent.setup();
+  const target = {
+    kind: "github-issue" as const,
+    locator: "example/app",
+    labels: ["ready-for-agent"],
+  };
+  const slice = {
+    target,
+    content: "Sources: https://github.com/example/app/issues/1",
+    why: "Required",
+    include: true,
+  };
+  render(
+    <QueryClientProvider client={client}>
+      <Gate
+        id="split"
+        generation={1}
+        batch={{
+          phase: "preview",
+          posted: [],
+          items: [
+            { ...slice, id: "a", title: "Start", blockedBy: [] },
+            { ...slice, id: "b", title: "Finish", blockedBy: ["a"] },
+          ],
+        }}
+      />
+    </QueryClientProvider>,
+  );
+  const second = within(screen.getByRole("group", { name: "b: github-issue at example/app" }));
+  for (const text of ["Finish", "Blocked by: a", "Labels: ready-for-agent", slice.content])
+    expect(second.getByText(text)).toBeDefined();
+  await user.type(second.getByRole("textbox"), "Rename");
+  expect(screen.getByRole("button", { name: "Approve (2)" })).toHaveProperty("disabled", true);
+  expect(screen.getByRole("button", { name: "Send back" })).toHaveProperty("disabled", false);
+  await user.clear(second.getByRole("textbox"));
+  await user.click(second.getByRole("checkbox"));
+  expect(screen.getByRole("button", { name: "Approve (1)" })).toHaveProperty("disabled", true);
+  await user.click(screen.getAllByRole("checkbox")[0]!);
+  expect(screen.getByRole("button", { name: "Skip posting" })).toHaveProperty("disabled", false);
+});
+
 function preview() {
   const user = userEvent.setup();
   const requests: unknown[] = [];

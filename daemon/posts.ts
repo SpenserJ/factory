@@ -1,7 +1,17 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { draft, results, reviewDraft, type Batch, type Decision, type Kickoff, type RunStep } from "@factory/shared";
+import {
+  draft,
+  results,
+  reviewDraft,
+  splitApproval,
+  type Batch,
+  type Decision,
+  type Kickoff,
+  type RunStep,
+} from "@factory/shared";
 import { verifyTaskPr } from "./workspace.ts";
+import { splitBatch } from "./split.ts";
 
 export function prPrompt(task: Kickoff) {
   return `
@@ -102,6 +112,8 @@ export function decide(batch: Batch, decision: Decision): Batch {
     const review = item.review && { ...item.review, event: edit.event ?? item.review.event };
     return { ...item, review, include: edit.include, note: edit.note?.trim() || undefined };
   });
+  if (decision.action === "approve" && splitApproval(batch, items) === "send-back")
+    throw Error("Send back split changes for a revised Draft");
   return {
     items: reconcile ? batch.items : items,
     posted,
@@ -127,9 +139,17 @@ function readDraft(dir: string) {
   return draft.parse(JSON.parse(readFileSync(join(dir, "DRAFT.json"), "utf8"))).items;
 }
 
-export function readBatch(step: RunStep, dir: string, status: string, header: unknown): Batch | undefined {
+export function readBatch(
+  step: RunStep,
+  dir: string,
+  status: string,
+  header: unknown,
+  splitMap?: string,
+): Batch | undefined {
   const batch = step.batch;
   if (!batch) {
+    if (status === "done" && splitMap)
+      return splitBatch(JSON.parse(readFileSync(join(dir, "DRAFT.json"), "utf8")), splitMap);
     if (status === "done" && (step.gate || existsSync(join(dir, "DRAFT.json"))))
       return { phase: "preview", items: readDraft(dir), posted: [] };
     return;
@@ -146,6 +166,7 @@ export function readBatch(step: RunStep, dir: string, status: string, header: un
     return { ...batch, phase: "reconcile", posted: receipts };
   }
   if (status === "blocked") {
+    if (splitMap) throw Error("Preserve the approved split and report partial failure or uncertainty");
     if (batch.items.some((item) => item.review)) throw Error("Report an unsubmitted review as failed, not blocked");
     const items = readDraft(dir);
     if (items.length !== missing.length || items.some((i) => !missing.includes(i.id)))

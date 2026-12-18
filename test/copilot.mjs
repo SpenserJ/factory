@@ -167,6 +167,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (mode === "exit") process.exit(1);
     if (
       (assignment === "/implement" ||
+        assignment === "/to-tickets" ||
         assignment === "/draft-review" ||
         assignment === "/factory-pr-respond" ||
         assignment.startsWith("/wayfinder ")) &&

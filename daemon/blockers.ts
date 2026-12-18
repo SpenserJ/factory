@@ -41,13 +41,16 @@ async function jiraBlockers(issue: string, signal: AbortSignal) {
   return remaining.length ? remaining : "clear";
 }
 
-export async function blockers(issue: string, signal: AbortSignal, map = false) {
+export async function blockers(issue: string, signal: AbortSignal, mode: "map" | "open" | { mapRef: string } = "open") {
+  const map = mode === "map";
+  const split = typeof mode === "object";
   if (!issue.includes("#")) return jiraBlockers(issue, signal);
   const field = map ? "subIssues" : "blockedBy";
   const nodeFields = map ? "id state" : "id state number repository { nameWithOwner }";
   const query = `query($owner:String!, $repo:String!, $number:Int!) {
     repository(owner:$owner, name:$repo) {
       issue(number:$number) {
+        ${split ? "parent { number repository { nameWithOwner } }" : ""}
         ${field}(first:100) { totalCount pageInfo { hasNextPage } nodes { ${nodeFields} } }
       }
     }
@@ -80,7 +83,14 @@ export async function blockers(issue: string, signal: AbortSignal, map = false) 
     throw new CheckError("Unexpected GitHub response", retryAt(headers));
   const response = JSON.parse(stdout.slice(separator.index).trim());
   if (response.errors) throw new CheckError("GitHub returned GraphQL errors", retryAt(headers));
-  const connection = response.data?.repository?.issue?.[map ? "subIssues" : "blockedBy"];
+  const result = response.data?.repository?.issue;
+  if (split && result?.parent !== null) {
+    const parent = result?.parent;
+    if (!parent?.repository?.nameWithOwner || !Number.isSafeInteger(parent.number)) return "unknown";
+    if (`${parent.repository.nameWithOwner.toLowerCase()}#${parent.number}` === mode.mapRef)
+      throw Error(`${issue} is a child of ${mode.mapRef}. Remove the parent link before Retry.`);
+  }
+  const connection = result?.[field];
   const nodes = connection?.nodes;
   if (
     !Array.isArray(nodes) ||
@@ -93,7 +103,7 @@ export async function blockers(issue: string, signal: AbortSignal, map = false) 
   if (map) return nodes.some((node) => node.state === "OPEN") ? "blocked" : "clear";
   const remaining: string[] = [];
   for (const node of nodes) {
-    if (node.state === "CLOSED") continue;
+    if (!split && node.state === "CLOSED") continue;
     if (!node.repository?.nameWithOwner || !Number.isSafeInteger(node.number) || node.number < 1) return "unknown";
     remaining.push(`${node.repository.nameWithOwner}#${node.number}`);
   }

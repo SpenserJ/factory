@@ -37,6 +37,15 @@ const item = z.strictObject({
     .regex(/^[0-9a-f]{40}$/)
     .optional(),
 });
+const splitTarget = destination("github-issue", /^[\w-]+\/[\w.-]+$/).extend({
+  labels: z.array(text).refine((labels) => labels.includes("ready-for-agent")),
+});
+const slice = item.pick({ id: true, content: true, why: true, include: true }).extend({
+  target: splitTarget,
+  title: text,
+  blockedBy: z.array(text),
+});
+export const splitDraft = z.strictObject({ items: z.array(slice).nonempty() });
 export const draft = z.strictObject({
   items: z
     .array(item)
@@ -67,7 +76,9 @@ export const results = z.object({
 export const batch = z.strictObject({
   items: z.array(
     item.extend({
-      target: z.union([target, destination("github-pr-review", githubRef)]),
+      target: z.union([splitTarget, target, destination("github-pr-review", githubRef)]),
+      title: text.optional(),
+      blockedBy: z.array(text).optional(),
       review: review.optional(),
       note: z.string().optional(),
     }),
@@ -90,6 +101,11 @@ export const decision = z.strictObject({
   ),
 });
 export type Decision = z.infer<typeof decision>;
+export function splitApproval(batch: Batch, choices: Decision["items"]) {
+  if (!batch.items[0]?.blockedBy) return;
+  const changed = choices.some((choice, i) => choice.note?.trim() || choice.include !== batch.items[i]!.include);
+  return changed && choices.some((choice) => choice.include) ? "send-back" : "approve";
+}
 export function pendingGate(batch: Batch | undefined) {
   return batch && ["preview", "revise", "reconcile"].includes(batch.phase) ? batch : undefined;
 }

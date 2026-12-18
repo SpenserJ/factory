@@ -33,6 +33,7 @@ import { runInputs } from "./run-inputs.ts";
 import { inspectPr, mergeState } from "./merge.ts";
 import { schedule } from "./scheduler.ts";
 import { mapRef, planningPost, planningRules, validatePlanning } from "./wayfinder.ts";
+import { clearedMap, splitConfig, splitMapping, splitPost, verifySplit } from "./split.ts";
 import { activityClock } from "./activity.ts";
 import { reviewDir, reviewPrompt, validateReview } from "./reviews.ts";
 import { validateFeedback } from "./feedback.ts";
@@ -172,7 +173,14 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
       : revision
         ? undefined
         : selection;
-  if (posting && kickoff.wayfinder) validatePlanning(kickoff, posting, true);
+  const splitMap =
+    kickoff.wayfinder === "chart" && (previous?.step === "split" || previous?.step === "split.post")
+      ? clearedMap(previous)
+      : undefined;
+  if (posting && splitMap) {
+    splitMapping(posting, splitMap);
+    if (remaining(posting).length) splitConfig();
+  } else if (posting && kickoff.wayfinder) validatePlanning(kickoff, posting, true);
   const draftsPr = (prompt: string) => !kickoff.reviewTarget && !kickoff.wayfinder && /^\/pr(?:\s|$)/.test(prompt);
   const source = previous?.steps.find((s) => s.name === previous.step.replace(/\.post$/, ""));
   const postsPr = posting && source && !source.review && draftsPr(source.originalPrompt);
@@ -207,7 +215,8 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
   } of plan.slice(steps.length)) {
     const batch = steps.length === start ? posting : undefined;
     const prompt = batch
-      ? postingPrompt(batch) + (kickoff.wayfinder ? `\n${planningPost(kickoff, batch)}` : "")
+      ? postingPrompt(batch) +
+        (splitMap ? `\n${splitPost(batch)}` : kickoff.wayfinder ? `\n${planningPost(kickoff, batch)}` : "")
       : original;
     const prior = previous?.steps[steps.length];
     if (reviewRole === "review" && prior?.status === "done") {
@@ -365,6 +374,7 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
     if (active) publish(snapshot(active));
   }
   async function launch(step: RunStep) {
+    if (splitMap && step.name === "split") step.prompt += `\nCleared map: ${splitMap}`;
     const review = step.batch && remaining(step.batch).find((item) => item.review);
     await checkPulls(kickoff.pulls, sessionSignal, review);
     if (step.draftReview) step.prompt += `\n${reviewPromptForDraft(steps[steps.indexOf(step) - 1]!)}`;
@@ -492,7 +502,7 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
             const batch =
               step.draftReview && result.status === "done"
                 ? reviewBatch(kickoff, steps[steps.indexOf(step) - 1]!, dir)
-                : readBatch(step, dir, result.status, result.header);
+                : readBatch(step, dir, result.status, result.header, splitMap);
             if (result.status === "done" && reaction && responds(step.name, step.originalPrompt))
               validateFeedback(reaction.ids, result.decisions, hold.pr!, batch);
             if (batch && (draftsPr(step.originalPrompt) || (postsPr && step.batch))) {
@@ -507,7 +517,8 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
                 throw Error("Only report prUrl for an authorized non-posting action and include it in produced");
               prUrl = await verifyTaskPr(kickoff, result.header.prUrl, sessionSignal);
             }
-            if (kickoff.wayfinder && batch) validatePlanning(kickoff, batch);
+            if (splitMap && batch) splitMapping(batch, splitMap);
+            else if (kickoff.wayfinder && batch) validatePlanning(kickoff, batch);
             else if (
               batch?.items.some(({ target }) => ["github-issue-update", "github-issue-close"].includes(target.kind))
             )
@@ -634,12 +645,29 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
             const reason =
               decision?.action === "approve"
                 ? "Human chose Skip posting. No remaining items selected."
-                : "No posts remaining after human confirmation.";
+                : splitMap
+                  ? "Reuse confirmed receipts and verify issue parentage and native blockers without reposting."
+                  : "No posts remaining after human confirmation.";
             current.handoff = `---\n${header}---\n## Produced\n${produced.join("\n") || "None"}\n## Decisions and why\n${reason}\n## Open items\nNone\n`;
             writeFileSync(join(dir, "HANDOFF.md"), current.handoff, { flag: "wx" });
             current.batch = { ...posting!, phase: "complete" };
             current.status = "done";
           } else await runSession(current, i === start ? first : undefined);
+          if (splitMap && current.batch?.phase === "complete" && current.batch.posted.length) {
+            const dir = join(workspace, directory(current));
+            // An interrupted read-back must retry verification, not issue creation.
+            current.batch = { ...current.batch, phase: "retry" };
+            current.status = "running";
+            publish(snapshot(current));
+            await verifySplit(current.batch, splitMap, dir, sessionSignal);
+            const mapping = `${directory(current)}/POSTED.json`;
+            const { header, body } = readHandoff(join(dir, "HANDOFF.md"));
+            header.produced.push(mapping);
+            current.handoff = `---\n${stringify(header)}---\n${body}`;
+            writeFileSync(join(dir, "HANDOFF.md"), current.handoff);
+            current.batch = { ...current.batch, phase: "complete" };
+            current.status = "done";
+          }
           sessionSignal.throwIfAborted();
         } catch (error) {
           if (cancelling) return cancelled(snapshot(current));
@@ -649,7 +677,9 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
                 snapshot(current),
                 error instanceof PullVerificationError
                   ? `PR verification failed: ${error.message}`
-                  : `Copilot Session failed: ${error}`,
+                  : splitMap && current.batch?.phase === "retry"
+                    ? `Split verification failed: ${error}`
+                    : `Copilot Session failed: ${error}`,
               );
         }
         if (current.findings?.length) return { ...snapshot(current), status: "gate" };

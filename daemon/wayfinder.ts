@@ -9,7 +9,7 @@ For a ticket, post the resolution comment, then append the decision with the com
 Confirmed receipts for reference only: ${JSON.stringify(batch.posted)}`;
 }
 
-function issueRef(url: string) {
+export function issueRef(url: string) {
   const match = /^https:\/\/github\.com\/([\w-]+\/[\w.-]+)\/issues\/([1-9]\d*)\/?$/i.exec(url);
   if (!match) throw Error(`Expected a GitHub issue URL: ${url}`);
   return `${match[1]!.toLowerCase()}#${match[2]}`;

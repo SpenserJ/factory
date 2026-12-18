@@ -61,7 +61,15 @@ Review the map and proposed tickets at the posting Gate. Edit individual items o
 
 Each ticket reads decisions from GitHub, not the chart's Workspace. Approve its resolution comment, Decisions-so-far append and closure together, or skip them all. Follow-up tickets can be selected at the same Gate and are also queued paused. The posting Step links children before closing the resolved ticket. When reconciling, verify native links and use plain issue URLs for issues, updates and closures, and the comment permalink for a resolution.
 
-Both Pipelines create context-only Workspaces without a feature branch. Neither implements changes nor opens a PR. The chart shows `map-clear` in Waiting until GitHub confirms no open native children, including ones added externally. Cross-references and Markdown checklists do not count. Restart preserves the map and polling schedule. A cleared chart finishes without splitting or queueing implementation work.
+Both Pipelines create context-only Workspaces without a feature branch. Neither implements changes nor opens a PR. The chart shows `map-clear` in Waiting until GitHub confirms no open native children, including ones added externally. Cross-references and Markdown checklists do not count. Restart preserves the map and polling schedule. Without a `dev` Pipeline, a cleared chart finishes here.
+
+### Split a cleared map
+
+New charts started with `dev` configured run `/to-tickets` directly on the cleared map and revised decisions. Install that skill and configure `dev` as above: the first parameter must be a keyed work item, the first item its `issue-unblocked` Wait, and any other required parameters need defaults. Charts support GitHub only. All implementation issues stay in the map's repository.
+
+One Gate shows each full Draft, its sources, destination, fields and blockers in filing order. Approve as shown, deselect everything to skip, or **Send back** any changes. Cycles and missing blockers cannot pass. Implementation issues are not map children.
+
+On partial failure, check GitHub before marking an item missing or confirming its plain issue URL. Retry posts only missing items. After filing, the daemon checks parentage and reads back native blockers, including closed ones. If a slice is a map child or a blocker is missing, repair the link and Retry to verify again without reposting. The posting Handoff lists `POSTED.json`, keyed by Draft ID with `ref` and `url`. Only after successful verification does the factory reserve the full batch as paused dev Tasks, skipping existing keys. Start each when ready; open blockers hold the Run.
 
 ## Independent dev reviews
 
