@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs"
 import { isAbsolute, join } from "node:path"
-import { needs, paused, pendingGate, restoreRun, serializeRun, type Decision, type RequestRecord, type Run } from "@factory/shared"
+import { draft, needs, paused, pendingGate, restoreRun, serializeRun, type Batch, type Decision,
+  type RequestRecord, type Run, type Selections } from "@factory/shared"
 import { home, runDir } from "@factory/shared/local"
 import { failed, prepare } from "./run.ts"
 import { removeWorkspace } from "./workspace.ts"
@@ -152,6 +153,38 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
     }
   }
 
+  async function select(run: Run, selections: Selections) {
+    const findings = run.findings
+    if (!findings || !run.reviewTarget || selections.length !== findings.length ||
+        selections.some((s, i) => s.id !== findings[i]?.id)) throw Error("Expected one decision per Finding")
+    const index = run.steps.findIndex(step => step.name === run.step)
+    const source = run.steps[index]!
+    const dir = join(run.workspace, source.folder, source.name)
+    replace(join(dir, "DECISIONS.json"), JSON.stringify(selections))
+    if (selections.some(s => s.action === "ask")) return kickoff({ ...run, selections })
+
+    const items = findings.filter((_, i) => selections[i]!.action === "keep").map(f => ({
+      id: f.id, sourceFinding: f.id, content: f.draftComment, why: f.body, location: f.location,
+      ...("surface" in f.location ? {} : { commit: run.startingSha }),
+      target: { kind: "surface" in f.location ? "github-pr-comment" : "github-pr-review-comment",
+        locator: run.reviewTarget },
+    }))
+    let batch: Batch | undefined
+    if (items.length) {
+      const proposed = draft.parse({ items })
+      replace(join(dir, "DRAFT.json"), JSON.stringify(proposed))
+      batch = { ...proposed, phase: "preview", posted: [] }
+    }
+    const steps = run.steps.map(step => step === source ? { ...step, selections, batch } : step)
+    const next = { ...run, steps, selections, batch, findings: undefined, generation: (run.generation ?? 0) + 1 }
+    if (batch) next.status = "waiting"
+    else if (run.hold?.after === index + 1) next.status = run.hold.kind
+    else if (steps[index + 1]) return kickoff({ ...next, step: steps[index + 1]!.name })
+    else next.status = "done"
+    finish(next)
+    return next
+  }
+
   async function archive(run: Run, action: string, refusal?: string) {
     if (run.status !== "done" || run.archived || archiving.has(run.workspace) ||
         isStarting(run) || records.some(r => r.id === run.id) ||
@@ -246,7 +279,7 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
       persist(latest?.number === run.number ? latest : run)
     },
     reservations: () => [...starting.keys(), ...records, ...allRuns()],
-    restore, queue, remove, kickoff, archive, saveRun, isStarting,
+    restore, queue, remove, kickoff, select, archive, saveRun, isStarting,
     paused: () => records,
     list: () => [
       ...[...runs.values()].filter(run => !run.archived && !records.some(r => r.id === run.id))

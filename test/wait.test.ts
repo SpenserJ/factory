@@ -28,6 +28,7 @@ test ! -f fail
 `, { mode: 0o700 })
   writeFileSync(path("gh"), `#!/bin/sh
 if test "$1" = config; then echo https; exit; fi
+if test "$4" = repos/example/app/pulls/42; then echo '{"head":{"repo":{"full_name":"example/app"}}}'; exit; fi
 cd "$FACTORY_HOME"
 echo "$*" | tr '\\n' ' ' >> calls
 echo >> calls

@@ -2,7 +2,8 @@ import { randomBytes } from "node:crypto"
 import { existsSync, readFileSync, unlinkSync } from "node:fs"
 import { createServer, type ServerResponse } from "node:http"
 import { pathToFileURL } from "node:url"
-import { decision, input, pendingGate, resolveRequest, start, type Run } from "@factory/shared"
+import { decision, input, pendingGate, resolveRequest, reviewDecision, start, type Run } from "@factory/shared"
+import { checkPulls } from "./workspace.ts"
 import { home, host, loadConfig, origin, port, tokenPath } from "@factory/shared/local"
 import { cancelled, show } from "./run.ts"
 import { createTasks, replace } from "./tasks.ts"
@@ -145,13 +146,21 @@ const server = createServer(async (req, res) => {
         return send(409, clear ? "Clear requires a blocked Step" : "Retry requires a failed Step")
       return send(201, await tasks.kickoff(run))
     }
-    if (method === "POST" && url && (url.startsWith("/gate/") || url.startsWith("/answer/") || url.startsWith("/start/") ||
+    if (method === "POST" && url && (url.startsWith("/gate/") || url.startsWith("/findings/") || url.startsWith("/answer/") || url.startsWith("/start/") ||
         (cli && (url === "/paused" || url === "/queue")))) {
       req.setEncoding("utf8")
       let body = ""
       for await (const chunk of req) {
         body += chunk
         if (body.length > 65536) return send(413, "Request too large")
+      }
+      if (url.startsWith("/findings/")) {
+        const run = tasks.run(url.slice(10))
+        const choice = reviewDecision.parse(JSON.parse(body))
+        if (!run || run.status !== "gate" || !run.findings?.length ||
+            run.generation !== choice.generation || tasks.isStarting(run) || active.has(run.id))
+          return send(409, "Findings Gate no longer pending")
+        return send(201, await tasks.select(run, choice.items))
       }
       if (url.startsWith("/gate/")) {
         const run = tasks.run(url.slice(6))
@@ -174,7 +183,8 @@ const server = createServer(async (req, res) => {
         return send(201, await tasks.kickoff(record, start.parse(JSON.parse(body)).workspace))
       }
       const { pipeline, args, workspace } = input.parse(JSON.parse(body))
-      const { params, key, reviewTarget } = resolveRequest(loadConfig(), pipeline, args)
+      const { params, key, reviewTarget, pulls } = resolveRequest(loadConfig(), pipeline, args)
+      if (url === "/paused") await checkPulls(pulls, shutdown.signal)
       const result = tasks.queue({ pipeline, params, key, workspace, reviewTarget }, url === "/paused")
       if (typeof result === "string") return send(409, result)
       return send(201, result instanceof Promise ? await result : result)

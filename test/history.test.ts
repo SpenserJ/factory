@@ -106,7 +106,8 @@ test("an adopted review fetches the keyed PR over SSH and never falls back to a 
   git("remote", "add", "origin", ".")
   git("update-ref", "refs/pull/42/head", sha)
   git("config", `url.${base}.insteadOf`, "git@github.com:example/app.git")
-  writeFileSync(join(home, "gh"), '#!/bin/sh\n[ "$*" = "config get git_protocol --host github.com" ] || exit 1\necho ssh\n', { mode: 0o700 })
+  const gh = join(home, "gh")
+  writeFileSync(gh, readFileSync(gh, "utf8").replace("echo https", "echo ssh"))
   configure({ review: { ...dev, params: { context: { type: "pr" }, issue: { type: "pr" } }, key: ["issue"] } })
   const queue = () => cli("queue", "--workspace", workspace, "review",
     "https://github.com/other/lib/pull/1", "https://github.com/Example/App/pull/42")

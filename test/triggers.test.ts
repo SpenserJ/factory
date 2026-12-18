@@ -125,6 +125,7 @@ test("overlapping rules skip reserved PRs and submitted reviews across pages, ne
   const { home, configure, get, finish, start, respond, activations, cli } = setup(t)
   configure({ ...pipelines, alternate: { ...pipelines.review, key: ["scope", "change"] } },
     {}, undefined, { a: rule, b: rule })
+  respond([[pull(4)]])
   const paused = await get("queue", "--paused", "alternate", "different", url(4))
   assert.equal(paused.params.style, "brief")
   respond([[pull(8), { ...pull(1), draft: true }, { ...pull(2), user: { login: "me" } }],

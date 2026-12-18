@@ -16,12 +16,24 @@ export const dev = {
 export function fixture(t: TestContext) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "factory-")))
   const instance = simulated(home)
+  stubGitHub(home)
   instance.configure({ dev })
   t.after(async () => {
     await instance.cli("stop").catch(() => {})
     rmSync(home, { recursive: true })
   })
   return instance
+}
+
+function stubGitHub(home: string) {
+  writeFileSync(join(home, "gh"), `#!/bin/sh
+case "$*" in
+  config*) echo https ;;
+  "api --hostname github.com repos/"*) printf '{"head":{"repo":{"full_name":"%s"}}}\\n' "$(echo "$4" | cut -d/ -f2,3)" ;;
+  "api --paginate --slurp "*) echo "[[\\"$4\\"]]" ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o700 })
 }
 
 export function preview(t: TestContext) {
@@ -61,13 +73,7 @@ export function simulated(home: string) {
   }
   function suite() {
     const { workspace, sha } = adopt(join(home, "seed"))
-    writeFileSync(join(home, "gh"), `#!/bin/sh
-case "$1" in
-  config) echo https ;;
-  api) echo "[[\\"$4\\"]]" ;;
-  *) exit 1 ;;
-esac
-`, { mode: 0o700 })
+    stubGitHub(home)
     const executable = join(home, "workspaces")
     copyFileSync(new URL("workspaces.mjs", import.meta.url), executable)
     chmodSync(executable, 0o700)

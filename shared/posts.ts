@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { text } from "./questions.ts"
+import { location } from "./findings.ts"
 
 const repo = /^(?:https:\/\/github\.com\/)?[\w-]+\/[\w.-]+\/?$/
 const githubRef = /^[\w-]+\/[\w.-]+#[1-9]\d*$/
@@ -24,6 +25,7 @@ const target = z.discriminatedUnion("kind", [
 const item = z.strictObject({
   id: text, target, content: z.string().refine(value => value.trim().length > 0),
   why: text, include: z.boolean().default(true), sourceFinding: text.optional(),
+  location: location.optional(), commit: z.string().regex(/^[0-9a-f]{40}$/).optional(),
 })
 export const draft = z.strictObject({
   items: z.array(item).nonempty().refine(items => new Set(items.map(i => i.id)).size === items.length,
