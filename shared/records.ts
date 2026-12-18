@@ -27,10 +27,18 @@ const runStep = attempt.extend({
   sessionId: z.string().optional(), status: status.or(z.literal("pending")), attempts: z.array(attempt),
 })
 export type RunStep = z.infer<typeof runStep>
+const hold = z.strictObject({
+  kind: z.enum(["gate", "wait"]), label: z.string(), after: z.int(),
+  issue: z.string().optional(), intervalSeconds: z.int().positive().optional(),
+})
 export const runSchema = request.extend(attempt.shape).extend({
   runId: z.uuid().optional(),
   priorInputs: z.array(z.string()).optional(),
-  hold: z.strictObject({ kind: z.enum(["gate", "wait"]), label: z.string(), after: z.int() }).optional(),
+  hold: hold.optional(), remainingHolds: z.array(hold).optional(),
+  poll: z.strictObject({
+    result: z.enum(["blocked", "unknown", "error"]), error: z.string().optional(),
+    failures: z.int(), nextCheck: z.number(),
+  }).optional(),
   archived: z.boolean().optional(),
   archiveRefusal: z.strictObject({
     id: z.uuid(), message: z.string(), canForce: z.boolean(), reason: z.string().optional(),
