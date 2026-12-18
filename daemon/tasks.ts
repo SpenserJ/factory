@@ -29,6 +29,7 @@ import { failed, prepare } from "./run.ts";
 import { removeWorkspace } from "./workspace.ts";
 import { blockers } from "./blockers.ts";
 import { childTickets, mapRef } from "./wayfinder.ts";
+import { clearedMap, devRequests, splitMapping } from "./split.ts";
 import { backoff, schedule } from "./scheduler.ts";
 import { collectFailures, dispatch, enqueue, inspectPr, mergeState, squash, watchedPr } from "./merge.ts";
 import { MissingPullInputsError } from "./run-inputs.ts";
@@ -133,7 +134,7 @@ export function createTasks(
         : run.poll;
     let events: Awaited<ReturnType<typeof discussion>> | undefined;
     void schedule(polling, previous, current.intervalSeconds, async () => {
-      if (!merge) return blockers(issue!, polling, map);
+      if (!merge) return blockers(issue!, polling, map ? "map" : "open");
       const state = await inspectPr(current, polling);
       if (
         (state === "open" || typeof state === "object") &&
@@ -251,9 +252,19 @@ export function createTasks(
 
   function queueChildren(run: Run) {
     if (!run.wayfinder || run.batch?.phase !== "complete") return;
+    const reserved = [...records, ...starting.keys(), ...runs.values()];
+    if (run.step === "split.post") {
+      if (run.status !== "done" || !run.batch.posted.length) return;
+      const mapping = splitMapping(run.batch, clearedMap(run));
+      const refs = run.batch.items.filter((i) => i.include).map((i) => mapping.get(i.id)!.ref);
+      const requests = devRequests(refs)
+        .filter(({ key }) => !reserved.some((r) => r.pipeline === "dev" && isDeepStrictEqual(r.key, key)))
+        .map((request) => ({ ...request, id: randomUUID(), number: 1 }));
+      if (requests.length) save([...records, ...requests]);
+      return;
+    }
     const map = run.params.map ?? mapRef(run.batch);
     if (!map) return;
-    const reserved = [...records, ...starting.keys(), ...runs.values()];
     const children = childTickets(run.batch).filter(
       (ticket) => !reserved.some((r) => r.pipeline === "ticket" && r.key.map === map && r.key.ticket === ticket),
     );
@@ -272,7 +283,7 @@ export function createTasks(
       ]);
   }
 
-  function saveRun(run: Run, source: "snapshot" | "event" | "advance" = "snapshot") {
+  function saveRun(run: Run, source: "snapshot" | "event" | "advance" = "snapshot", observe?: (run: Run) => void) {
     const previous = runs.get(run.id);
     // Session snapshots predate events accepted while the reaction was running.
     if (
@@ -298,7 +309,15 @@ export function createTasks(
     }
     if (run.status === "wait" && (run.hold?.label === "merged" || run.hold?.mergeGate) && !run.hold.pr)
       run.hold = { ...run.hold, pr: watchedPr(run) };
-    if (previous?.batch?.phase !== "complete") queueChildren(run);
+    if (previous?.batch?.phase !== "complete") {
+      try {
+        queueChildren(run);
+      } catch (error) {
+        if (run.step !== "split.post" || !run.batch) throw error;
+        run = failed({ ...run, batch: { ...run.batch, phase: "retry" } }, `Cannot queue split: ${error}`);
+      }
+    }
+    if (run.status === "done") observe?.(run);
     stamp(run, Date.now(), previous);
     persist(run);
     remember(run);
@@ -310,6 +329,7 @@ export function createTasks(
       const quiet = kind === "Blocked" || (kind === "Failure" && run.stopped);
       if (!quiet && previous?.waitingSince?.[id] === undefined) alert(kind, count);
     }
+    return run;
   }
 
   function receive(run: Run, event: Parameters<typeof enqueue>[1]) {

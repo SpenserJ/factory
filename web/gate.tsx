@@ -1,6 +1,14 @@
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { placement, reviewReply, type Batch, type Decision, type Finding, type Selections } from "@factory/shared";
+import {
+  placement,
+  reviewReply,
+  splitApproval,
+  type Batch,
+  type Decision,
+  type Finding,
+  type Selections,
+} from "@factory/shared";
 import { refresh, request } from "./client.ts";
 
 export function FindingsGate({
@@ -128,6 +136,7 @@ export function Gate({ id, generation, batch, name }: { id: string; generation: 
     onSettled: refresh,
   });
   const count = choices.filter((c) => (reconcile ? c.result === "missing" : c.include)).length;
+  const split = reconcile ? undefined : splitApproval(batch, choices);
   return (
     <div className="question">
       <h3>
@@ -138,6 +147,7 @@ export function Gate({ id, generation, batch, name }: { id: string; generation: 
             ? "Material changes require renewed approval"
             : "Review Draft"}
       </h3>
+      {split && <p>File in this order. Send back changes for revision, or deselect all to skip.</p>}
       {items.map((item, i) => {
         const choice = choices[i]!;
         const edit = (change: Partial<typeof choice>) =>
@@ -147,6 +157,13 @@ export function Gate({ id, generation, batch, name }: { id: string; generation: 
             <legend>
               {item.id}: {item.target.kind} at {item.target.locator}
             </legend>
+            {item.blockedBy && (
+              <>
+                <h4>{item.title}</h4>
+                <p>Blocked by: {item.blockedBy.join(", ") || "None"}</p>
+                {"labels" in item.target && <p>Labels: {item.target.labels.join(", ")}</p>}
+              </>
+            )}
             {item.location && <code>{placement(item.location)}</code>}
             {item.review && (
               <>
@@ -228,11 +245,15 @@ export function Gate({ id, generation, batch, name }: { id: string; generation: 
         </button>
       ) : (
         <>
-          <button type="button" disabled={action.isPending} onClick={() => action.mutate("approve")}>
+          <button
+            type="button"
+            disabled={action.isPending || split === "send-back"}
+            onClick={() => action.mutate("approve")}
+          >
             {count && choices[0]?.event
               ? `Submit review: ${verdicts[choices[0].event]}`
               : count
-                ? `${choices.some((c) => c.include && c.note.trim()) ? "Approve with edits" : "Approve"} (${count})`
+                ? `${!split && choices.some((c) => c.include && c.note.trim()) ? "Approve with edits" : "Approve"} (${count})`
                 : "Skip posting"}
           </button>
           {batch.phase === "preview" && (

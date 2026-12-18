@@ -136,6 +136,18 @@ Draft the map first (id map, github-issue at {{.repo}}, title, wayfinder:map lab
       },
       { kind: "gate", name: "Publish-map-and-queue-tickets" },
       { kind: "wait", condition: "map-clear" },
+      ...(config.pipelines.dev
+        ? [
+            {
+              kind: "step",
+              name: "split",
+              prompt: `/to-tickets
+Read the cleared GitHub map and linked resolutions directly, honoring revised decisions. Skip /to-spec. Ask Questions for missing decisions or ambiguity. Use only the map's GitHub repository. Never publish or queue. Explain the split and link DRAFT.json in your Handoff.
+Draft one dependency-ordered batch of end-to-end implementation slices, never map children. Link the map URL and relevant decisions in each full body. Use {"items":[{"id":"A","title":"Title","content":"Markdown","why":"Rationale","include":true,"blockedBy":[],"target":{"kind":"github-issue","locator":"{{.repo}}","labels":["ready-for-agent"]} }]}. blockedBy lists Draft IDs. Send structural changes through a revised Draft.`,
+            },
+            { kind: "gate", name: "File-and-queue-dev" },
+          ]
+        : []),
     ],
   });
   config.pipelines.ticket = pipeline.parse({

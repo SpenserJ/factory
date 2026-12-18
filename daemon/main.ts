@@ -38,9 +38,8 @@ function notify(data = "changed") {
 
 function finish(run: Run) {
   if (shutdown.signal.aborted) return;
-  if (run.status === "done") triggers.observe(run);
-  tasks.saveRun(run);
-  if (run.activations) triggers.schedule(run);
+  const saved = tasks.saveRun(run, "snapshot", triggers.observe);
+  if (saved.activations) triggers.schedule(saved);
 }
 
 const tasks = createTasks(
