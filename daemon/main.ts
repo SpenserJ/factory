@@ -1,217 +1,266 @@
-import { randomBytes } from "node:crypto"
-import { existsSync, readFileSync, unlinkSync } from "node:fs"
-import { createServer, type ServerResponse } from "node:http"
-import { pathToFileURL } from "node:url"
-import { decision, input, pendingGate, reactionEvent, resolveRequest, reviewDecision, start, type Run } from "@factory/shared"
-import { checkPulls } from "./workspace.ts"
-import { home, host, loadConfig, origin, port, tokenPath } from "@factory/shared/local"
-import { cancelled, show } from "./run.ts"
-import { createTasks, replace } from "./tasks.ts"
-import { createTriggers } from "./triggers.ts"
+import { randomBytes } from "node:crypto";
+import { existsSync, readFileSync, unlinkSync } from "node:fs";
+import { createServer, type ServerResponse } from "node:http";
+import { pathToFileURL } from "node:url";
+import {
+  decision,
+  input,
+  pendingGate,
+  reactionEvent,
+  resolveRequest,
+  reviewDecision,
+  start,
+  type Run,
+} from "@factory/shared";
+import { checkPulls } from "./workspace.ts";
+import { home, host, loadConfig, origin, port, tokenPath } from "@factory/shared/local";
+import { cancelled, show } from "./run.ts";
+import { createTasks, replace } from "./tasks.ts";
+import { createTriggers } from "./triggers.ts";
 
-const token = randomBytes(32).toString("hex")
-const active = new Map<string, { answer(id: string, body: unknown): boolean, stop(cancel?: boolean): Promise<Run> }>()
-const shutdown = new AbortController()
-const tickets = new Set<string>()
-const session = randomBytes(32).toString("hex")
-const cookie = `factory_${port}=${session}`
-const listeners = new Set<ServerResponse>()
-const alertListeners = new Set<ServerResponse>()
-const ui = process.env.FACTORY_UI
-const web = ui === "dev" ? pathToFileURL(`${home}/dist/`)
-  : new URL(ui === "test" ? "../dist/test/" : "../web/dist/", import.meta.url)
+const token = randomBytes(32).toString("hex");
+const active = new Map<string, { answer(id: string, body: unknown): boolean; stop(cancel?: boolean): Promise<Run> }>();
+const shutdown = new AbortController();
+const tickets = new Set<string>();
+const session = randomBytes(32).toString("hex");
+const cookie = `factory_${port}=${session}`;
+const listeners = new Set<ServerResponse>();
+const alertListeners = new Set<ServerResponse>();
+const ui = process.env.FACTORY_UI;
+const web =
+  ui === "dev"
+    ? pathToFileURL(`${home}/dist/`)
+    : new URL(ui === "test" ? "../dist/test/" : "../web/dist/", import.meta.url);
 
 function notify(data = "changed") {
-  for (const stream of listeners) stream.write(`data: ${data}\n\n`)
+  for (const stream of listeners) stream.write(`data: ${data}\n\n`);
 }
 
 function finish(run: Run) {
-  if (shutdown.signal.aborted) return
-  if (run.status === "done") triggers.observe(run)
-  tasks.saveRun(run)
-  if (run.activations) triggers.schedule(run)
+  if (shutdown.signal.aborted) return;
+  if (run.status === "done") triggers.observe(run);
+  tasks.saveRun(run);
+  if (run.activations) triggers.schedule(run);
 }
 
-const tasks = createTasks(notify, shutdown.signal, finish, (id, session) => {
-  const finished = session.execute().then(run => {
-    finish(run)
-    return run
-  }).finally(() => active.delete(id))
-  void finished.catch(console.error)
-  active.set(id, { answer: session.answer, stop: async cancel => {
-    await session.stop(cancel)
-    return finished
-  } })
-}, (kind, count) => {
-  // Deliver only live transitions, to one permission-enabled page.
-  const stream = alertListeners.values().next().value
-  stream?.write(`event: alert\ndata: ${JSON.stringify({ kind, count })}\n\n`)
-})
+const tasks = createTasks(
+  notify,
+  shutdown.signal,
+  finish,
+  (id, session) => {
+    const finished = session
+      .execute()
+      .then((run) => {
+        finish(run);
+        return run;
+      })
+      .finally(() => active.delete(id));
+    void finished.catch(console.error);
+    active.set(id, {
+      answer: session.answer,
+      stop: async (cancel) => {
+        await session.stop(cancel);
+        return finished;
+      },
+    });
+  },
+  (kind, count) => {
+    // Deliver only live transitions, to one permission-enabled page.
+    const stream = alertListeners.values().next().value;
+    stream?.write(`event: alert\ndata: ${JSON.stringify({ kind, count })}\n\n`);
+  },
+);
 
-const triggers = createTriggers(tasks, shutdown.signal)
+const triggers = createTriggers(tasks, shutdown.signal);
 
 function stop() {
-  for (const session of active.values()) void session.stop().catch(console.error)
-  shutdown.abort()
-  unlinkSync(tokenPath)
-  server.close()
-  server.closeAllConnections()
+  for (const session of active.values()) void session.stop().catch(console.error);
+  shutdown.abort();
+  unlinkSync(tokenPath);
+  server.close();
+  server.closeAllConnections();
 }
 
 const server = createServer(async (req, res) => {
   function send(status: number, value: unknown) {
-    res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" })
-    res.end(JSON.stringify(value))
+    res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+    res.end(JSON.stringify(value));
   }
-  const { headers, method, url } = req
+  const { headers, method, url } = req;
   if (headers.host !== host || (headers.origin !== undefined && headers.origin !== origin))
-    return send(403, "Forbidden")
+    return send(403, "Forbidden");
   if (method === "GET" && url?.startsWith("/login/")) {
-    if (!tickets.delete(url.slice(7))) return send(401, "Invalid or expired link")
+    if (!tickets.delete(url.slice(7))) return send(401, "Invalid or expired link");
     res.writeHead(303, {
-      Location: "/", "Set-Cookie": `${cookie}; HttpOnly; SameSite=Strict; Path=/`,
-      "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
-    })
-    return res.end()
+      Location: "/",
+      "Set-Cookie": `${cookie}; HttpOnly; SameSite=Strict; Path=/`,
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer",
+    });
+    return res.end();
   }
-  const cli = headers.authorization === `Bearer ${token}`
-  if (!cli && !headers.cookie?.split(/;\s*/).includes(cookie)) return send(401, "Unauthorized")
+  const cli = headers.authorization === `Bearer ${token}`;
+  if (!cli && !headers.cookie?.split(/;\s*/).includes(cookie)) return send(401, "Unauthorized");
   try {
     if (cli && method === "POST" && url === "/open") {
-      const ticket = randomBytes(32).toString("hex")
-      tickets.add(ticket)
-      setTimeout(() => tickets.delete(ticket), 60000).unref()
-      return send(200, `${origin}/login/${ticket}`)
+      const ticket = randomBytes(32).toString("hex");
+      tickets.add(ticket);
+      setTimeout(() => tickets.delete(ticket), 60000).unref();
+      return send(200, `${origin}/login/${ticket}`);
     }
     if (cli && method === "POST" && url === "/stop") {
-      res.once("finish", stop)
-      return send(200, "Stopped")
+      res.once("finish", stop);
+      return send(200, "Stopped");
     }
     if (method === "GET" && (url === "/events" || url === "/events?alerts=1")) {
-      res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store" })
-      listeners.add(res)
-      if (url === "/events?alerts=1") alertListeners.add(res)
+      res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store" });
+      listeners.add(res);
+      if (url === "/events?alerts=1") alertListeners.add(res);
       res.on("close", () => {
-        listeners.delete(res)
-        alertListeners.delete(res)
-      })
-      res.write("data: connected\n\n")
-      return
+        listeners.delete(res);
+        alertListeners.delete(res);
+      });
+      res.write("data: connected\n\n");
+      return;
     }
     if (method === "GET" && (url === "/" || /^\/assets\/[\w-]+\.(js|css)$/.test(url!))) {
-      const asset = new URL(url === "/" ? "index.html" : url!.slice(1), web)
-      if (!existsSync(asset)) return send(404, "Build the interface with pnpm build")
-      const mime = url === "/" ? "text/html" : url!.endsWith(".css") ? "text/css" : "text/javascript"
-      res.writeHead(200, { "Content-Type": mime, "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'" })
-      return res.end(readFileSync(asset))
+      const asset = new URL(url === "/" ? "index.html" : url!.slice(1), web);
+      if (!existsSync(asset)) return send(404, "Build the interface with pnpm build");
+      const mime = url === "/" ? "text/html" : url!.endsWith(".css") ? "text/css" : "text/javascript";
+      res.writeHead(200, {
+        "Content-Type": mime,
+        "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'",
+      });
+      return res.end(readFileSync(asset));
     }
-    if (method === "GET" && url === "/paused") return send(200, tasks.paused())
-    if (method === "GET" && url === "/tasks") return send(200, tasks.list())
-    if (cli && method === "GET" && url === "/triggers") return send(200, triggers.list())
+    if (method === "GET" && url === "/paused") return send(200, tasks.paused());
+    if (method === "GET" && url === "/tasks") return send(200, tasks.list());
+    if (cli && method === "GET" && url === "/triggers") return send(200, triggers.list());
     if (method === "GET" && url?.startsWith("/runs/")) {
-      const run = tasks.run(url.slice(6))
-      if (run) return send(200, { ...show(run), history: tasks.history(run.id) })
+      const run = tasks.run(url.slice(6));
+      if (run) return send(200, { ...show(run), history: tasks.history(run.id) });
     }
-    const archive = url?.match(/^\/archive\/([^/]+)\/([^/]+)\/(confirm|delete|keep|cancel)(?:\/([^/]+))?$/)
+    const archive = url?.match(/^\/archive\/([^/]+)\/([^/]+)\/(confirm|delete|keep|cancel)(?:\/([^/]+))?$/);
     if (method === "POST" && archive) {
-      const [, id, expectedRunId, action, refusal] = archive
-      const run = tasks.run(id!)
-      if (!run) return send(404, "Run not found")
-      if (expectedRunId !== (run.runId ?? run.id)) return send(409, "Run changed. Refresh and try again.")
-      const conflict = await tasks.archive(run, action!, refusal)
-      return conflict ? send(409, conflict) : send(200, tasks.run(run.id))
+      const [, id, expectedRunId, action, refusal] = archive;
+      const run = tasks.run(id!);
+      if (!run) return send(404, "Run not found");
+      if (expectedRunId !== (run.runId ?? run.id)) return send(409, "Run changed. Refresh and try again.");
+      const conflict = await tasks.archive(run, action!, refusal);
+      return conflict ? send(409, conflict) : send(200, tasks.run(run.id));
     }
-    const recovery = url?.match(/^\/(cancel|stop-step|retry|clear)\/([^/]+)(?:\/(\d+))?$/)
+    const recovery = url?.match(/^\/(cancel|stop-step|retry|clear)\/([^/]+)(?:\/(\d+))?$/);
     if (method === "POST" && recovery) {
-      const [, command, id, expected] = recovery
-      const run = tasks.run(id!)
-      if (!run) return send(404, "Run not found")
+      const [, command, id, expected] = recovery;
+      const run = tasks.run(id!);
+      if (!run) return send(404, "Run not found");
       if (expected !== undefined && Number(expected) !== (run.generation ?? run.attempts?.length ?? 0))
-        return send(409, "Step attempt changed. Refresh and try again.")
-      if (tasks.isStarting(run)) return send(409, "Run in progress")
-      if (tasks.request(run.id)) return send(409, "Task already queued")
+        return send(409, "Step attempt changed. Refresh and try again.");
+      if (tasks.isStarting(run)) return send(409, "Run in progress");
+      if (tasks.request(run.id)) return send(409, "Task already queued");
       if (command === "cancel" && (pendingGate(run.batch) || ["blocked", "gate", "wait"].includes(run.status))) {
-        const result = cancelled(run)
-        tasks.saveRun(result)
-        return send(200, result)
+        const result = cancelled(run);
+        tasks.saveRun(result);
+        return send(200, result);
       }
       if (command === "stop-step" || command === "cancel") {
-        const session = active.get(run.id)
-        if (!session) return send(409, "Step is not running")
-        return send(200, await session.stop(command === "cancel"))
+        const session = active.get(run.id);
+        if (!session) return send(409, "Step is not running");
+        return send(200, await session.stop(command === "cancel"));
       }
-      const clear = command === "clear"
-      if (pendingGate(run.batch)) return send(409, "Resolve the posting Gate first")
+      const clear = command === "clear";
+      if (pendingGate(run.batch)) return send(409, "Resolve the posting Gate first");
       if (run.status !== (clear ? "blocked" : "failed"))
-        return send(409, clear ? "Clear requires a blocked Step" : "Retry requires a failed Step")
-      return send(201, await tasks.kickoff(run))
+        return send(409, clear ? "Clear requires a blocked Step" : "Retry requires a failed Step");
+      return send(201, await tasks.kickoff(run));
     }
-    if (method === "POST" && url && (url.startsWith("/gate/") || url.startsWith("/findings/") || url.startsWith("/answer/") || url.startsWith("/start/") ||
-        (cli && (url === "/paused" || url === "/queue" || url.startsWith("/reactions/"))))) {
-      req.setEncoding("utf8")
-      let body = ""
+    if (
+      method === "POST" &&
+      url &&
+      (url.startsWith("/gate/") ||
+        url.startsWith("/findings/") ||
+        url.startsWith("/answer/") ||
+        url.startsWith("/start/") ||
+        (cli && (url === "/paused" || url === "/queue" || url.startsWith("/reactions/"))))
+    ) {
+      req.setEncoding("utf8");
+      let body = "";
       for await (const chunk of req) {
-        body += chunk
-        if (body.length > 65536) return send(413, "Request too large")
+        body += chunk;
+        if (body.length > 65536) return send(413, "Request too large");
       }
       if (url.startsWith("/reactions/")) {
-        const run = tasks.run(url.slice(11))
+        const run = tasks.run(url.slice(11));
         if (!run || !tasks.receive(run, reactionEvent.parse(JSON.parse(body))))
-          return send(409, "No matching merge Wait")
-        return send(202, "Accepted")
+          return send(409, "No matching merge Wait");
+        return send(202, "Accepted");
       }
       if (url.startsWith("/findings/")) {
-        const run = tasks.run(url.slice(10))
-        const choice = reviewDecision.parse(JSON.parse(body))
-        if (!run || run.status !== "gate" || !run.findings?.length ||
-            run.generation !== choice.generation || tasks.isStarting(run) || active.has(run.id))
-          return send(409, "Findings Gate no longer pending")
-        return send(201, await tasks.select(run, choice.items))
+        const run = tasks.run(url.slice(10));
+        const choice = reviewDecision.parse(JSON.parse(body));
+        if (
+          !run ||
+          run.status !== "gate" ||
+          !run.findings?.length ||
+          run.generation !== choice.generation ||
+          tasks.isStarting(run) ||
+          active.has(run.id)
+        )
+          return send(409, "Findings Gate no longer pending");
+        return send(201, await tasks.select(run, choice.items));
       }
       if (url.startsWith("/gate/")) {
-        const run = tasks.run(url.slice(6))
-        const choice = decision.parse(JSON.parse(body))
-        if (!run || !pendingGate(run.batch) ||
-            run.generation !== choice.generation || tasks.isStarting(run) || active.has(run.id))
-          return send(409, "Gate no longer pending")
-        return send(201, await tasks.kickoff(run, run.workspace, choice))
+        const run = tasks.run(url.slice(6));
+        const choice = decision.parse(JSON.parse(body));
+        if (
+          !run ||
+          !pendingGate(run.batch) ||
+          run.generation !== choice.generation ||
+          tasks.isStarting(run) ||
+          active.has(run.id)
+        )
+          return send(409, "Gate no longer pending");
+        return send(201, await tasks.kickoff(run, run.workspace, choice));
       }
       if (url.startsWith("/answer/")) {
-        const [, , run, question] = url.split("/")
+        const [, , run, question] = url.split("/");
         if (!run || !question || !active.get(run)?.answer(question, JSON.parse(body)))
-          return send(409, "Question no longer pending")
-        return send(200, "Answered")
+          return send(409, "Question no longer pending");
+        return send(200, "Answered");
       }
       if (url.startsWith("/start/")) {
-        const record = tasks.request(url.slice(7))
-        if (!record) return send(404, "Paused request not found")
-        if (tasks.isStarting(record)) return send(409, "Run in progress")
-        return send(201, await tasks.kickoff(record, start.parse(JSON.parse(body)).workspace))
+        const record = tasks.request(url.slice(7));
+        if (!record) return send(404, "Paused request not found");
+        if (tasks.isStarting(record)) return send(409, "Run in progress");
+        return send(201, await tasks.kickoff(record, start.parse(JSON.parse(body)).workspace));
       }
-      const { pipeline, args, workspace } = input.parse(JSON.parse(body))
-      const { params, key, reviewTarget, pulls, wayfinder } = resolveRequest(loadConfig(), pipeline, args)
-      if (url === "/paused") await checkPulls(pulls, shutdown.signal)
-      const result = tasks.queue({ pipeline, params, key, workspace, reviewTarget, wayfinder, pulls: [...pulls] }, url === "/paused")
-      if (typeof result === "string") return send(409, result)
-      return send(201, result instanceof Promise ? await result : result)
+      const { pipeline, args, workspace } = input.parse(JSON.parse(body));
+      const { params, key, reviewTarget, pulls, wayfinder } = resolveRequest(loadConfig(), pipeline, args);
+      if (url === "/paused") await checkPulls(pulls, shutdown.signal);
+      const result = tasks.queue(
+        { pipeline, params, key, workspace, reviewTarget, wayfinder, pulls: [...pulls] },
+        url === "/paused",
+      );
+      if (typeof result === "string") return send(409, result);
+      return send(201, result instanceof Promise ? await result : result);
     }
     if (method === "DELETE" && url?.startsWith("/paused/")) {
-      const result = tasks.remove(url.slice(8))
-      if (result === "starting") return send(409, "Run in progress")
-      if (result === "removed") return send(200, "Removed")
+      const result = tasks.remove(url.slice(8));
+      if (result === "starting") return send(409, "Run in progress");
+      if (result === "removed") return send(200, "Removed");
     }
-    send(404, "Not found")
+    send(404, "Not found");
   } catch (error) {
-    send(400, error instanceof Error ? error.message : "Invalid request")
+    send(400, error instanceof Error ? error.message : "Invalid request");
   }
-})
+});
 
 server.listen(port, "127.0.0.1", () => {
-  tasks.restore()
-  if (process.connected) process.disconnect()
-  for (const run of tasks.allRuns()) if (run.activations) triggers.schedule(run)
-  replace(tokenPath, token)
-  process.once("SIGINT", stop)
-  process.once("SIGTERM", stop)
-  console.log(`Listening on ${origin}`)
-})
+  tasks.restore();
+  if (process.connected) process.disconnect();
+  for (const run of tasks.allRuns()) if (run.activations) triggers.schedule(run);
+  replace(tokenPath, token);
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+  console.log(`Listening on ${origin}`);
+});

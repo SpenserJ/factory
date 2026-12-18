@@ -1,173 +1,222 @@
-import { execFile } from "node:child_process"
-import { randomUUID } from "node:crypto"
-import { existsSync, realpathSync } from "node:fs"
-import { homedir } from "node:os"
-import { dirname, join, resolve } from "node:path"
-import { promisify } from "node:util"
-import type { Kickoff, RequestRecord, Run } from "@factory/shared"
-import { loadConfig } from "@factory/shared/local"
-import { z } from "zod"
+import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { existsSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { promisify } from "node:util";
+import type { Kickoff, RequestRecord, Run } from "@factory/shared";
+import { loadConfig } from "@factory/shared/local";
+import { z } from "zod";
 
-const execute = promisify(execFile)
+const execute = promisify(execFile);
 
 async function pull(repo: string, number: string, signal: AbortSignal) {
-  const { stdout } = await execute("gh", ["api", "--hostname", "github.com", `repos/${repo}/pulls/${number}`],
-    { signal, timeout: 60000 })
-  return JSON.parse(stdout)
+  const { stdout } = await execute("gh", ["api", "--hostname", "github.com", `repos/${repo}/pulls/${number}`], {
+    signal,
+    timeout: 60000,
+  });
+  return JSON.parse(stdout);
 }
 
 export async function verifyTaskPr(task: Kickoff, url: unknown, signal: AbortSignal, base?: string) {
-  if (typeof url !== "string") throw Error("Expected a PR URL")
-  const match = /^https:\/\/github\.com\/([\w-]+\/[\w.-]+)\/pull\/([1-9]\d*)\/?$/.exec(url)
-  const repo = task.primaryRepo
+  if (typeof url !== "string") throw Error("Expected a PR URL");
+  const match = /^https:\/\/github\.com\/([\w-]+\/[\w.-]+)\/pull\/([1-9]\d*)\/?$/.exec(url);
+  const repo = task.primaryRepo;
   if (!repo || !match || match[1]!.toLowerCase() !== repo || task.reviewTarget || task.wayfinder)
-    throw Error("Expected a GitHub pull request URL for the Task's primary repository")
-  const pr = await pull(repo, match[2]!, signal)
-  if (pr?.state !== "open" || pr.base?.repo?.full_name?.toLowerCase() !== repo ||
-      pr.head?.repo?.full_name?.toLowerCase() !== repo || pr.head.ref !== `factory/${task.id}` ||
-      (base && pr.base.ref !== base))
-    throw Error(`Expected an open ${repo} PR from factory/${task.id}${base ? ` to ${base}` : ""}`)
-  return url
+    throw Error("Expected a GitHub pull request URL for the Task's primary repository");
+  const pr = await pull(repo, match[2]!, signal);
+  if (
+    pr?.state !== "open" ||
+    pr.base?.repo?.full_name?.toLowerCase() !== repo ||
+    pr.head?.repo?.full_name?.toLowerCase() !== repo ||
+    pr.head.ref !== `factory/${task.id}` ||
+    (base && pr.base.ref !== base)
+  )
+    throw Error(`Expected an open ${repo} PR from factory/${task.id}${base ? ` to ${base}` : ""}`);
+  return url;
 }
 
-const side = z.object({ repo: z.object({ full_name: z.string().toLowerCase() }) })
-export const pullIdentity = z.object({ number: z.int().positive(), base: side, head: side })
+const side = z.object({ repo: z.object({ full_name: z.string().toLowerCase() }) });
+export const pullIdentity = z.object({ number: z.int().positive(), base: side, head: side });
 
 export class PullVerificationError extends Error {}
 
 export function sameRepository(pr: z.infer<typeof pullIdentity>, repo: string) {
-  return pr.base.repo.full_name === repo && pr.head.repo.full_name === repo
+  return pr.base.repo.full_name === repo && pr.head.repo.full_name === repo;
 }
 
 export async function checkPulls(pulls: Iterable<string>, signal: AbortSignal) {
   for (const pr of pulls) {
-    const [repo, number] = pr.split("#")
-    const result = pullIdentity.safeParse(await pull(repo!, number!, signal).catch(error => {
-      throw new PullVerificationError(`Cannot verify ${pr}: ${error.message}`, { cause: error })
-    }))
-    const reason = !result.success ? "missing or invalid number, base or head" :
-      String(result.data.number) !== number ? "wrong PR number" :
-      !sameRepository(result.data, repo!) ? "base or head repository mismatch" : undefined
-    if (reason) throw new PullVerificationError(`Refusing fork or unverifiable PR: ${pr} (${reason})`)
+    const [repo, number] = pr.split("#");
+    const result = pullIdentity.safeParse(
+      await pull(repo!, number!, signal).catch((error) => {
+        throw new PullVerificationError(`Cannot verify ${pr}: ${error.message}`, { cause: error });
+      }),
+    );
+    const reason = !result.success
+      ? "missing or invalid number, base or head"
+      : String(result.data.number) !== number
+        ? "wrong PR number"
+        : !sameRepository(result.data, repo!)
+          ? "base or head repository mismatch"
+          : undefined;
+    if (reason) throw new PullVerificationError(`Refusing fork or unverifiable PR: ${pr} (${reason})`);
   }
 }
 
 export async function reviewHead(cwd: string, pr: string, signal: AbortSignal) {
-  const [repo, number] = pr.split("#")
-  const git = async (...args: string[]) => (await execute("git", args, { cwd, signal })).stdout.trim()
+  const [repo, number] = pr.split("#");
+  const git = async (...args: string[]) => (await execute("git", args, { cwd, signal })).stdout.trim();
   if (await git("status", "--porcelain", "--", ".", ":(exclude).factory"))
-    throw Error(`Review checkout has local changes: ${cwd}`)
-  const before = await git("rev-parse", "HEAD")
-  const protocol = await execute("gh", ["config", "get", "git_protocol", "--host", "github.com"], { signal })
-    .then(({ stdout }) => stdout.trim(), error => {
-      if (error.code === "ENOENT") return "https"
-      throw error
-    })
-  const remote = protocol === "ssh" ? `git@github.com:${repo}.git` : `https://github.com/${repo}.git`
+    throw Error(`Review checkout has local changes: ${cwd}`);
+  const before = await git("rev-parse", "HEAD");
+  const protocol = await execute("gh", ["config", "get", "git_protocol", "--host", "github.com"], { signal }).then(
+    ({ stdout }) => stdout.trim(),
+    (error) => {
+      if (error.code === "ENOENT") return "https";
+      throw error;
+    },
+  );
+  const remote = protocol === "ssh" ? `git@github.com:${repo}.git` : `https://github.com/${repo}.git`;
   // Pin each fetch independently, including retries after a failed kickoff or a force-push.
-  const ref = `refs/factory/reviews/${randomUUID()}`
-  await git("fetch", "--no-tags", "--no-write-fetch-head", "--refmap=", remote, `refs/pull/${number}/head:${ref}`)
-  const head = await git("rev-parse", "--verify", `${ref}^{commit}`)
+  const ref = `refs/factory/reviews/${randomUUID()}`;
+  await git("fetch", "--no-tags", "--no-write-fetch-head", "--refmap=", remote, `refs/pull/${number}/head:${ref}`);
+  const head = await git("rev-parse", "--verify", `${ref}^{commit}`);
   if (head !== before) {
     if (await git("ls-tree", "--name-only", head, "--", ".factory"))
-      throw Error("Review head would occupy the factory output directory")
-    if (await git("rev-parse", "--abbrev-ref", "HEAD") === "HEAD" &&
-        !await git("for-each-ref", "--contains", before, "--count=1", "--format=%(refname)"))
-      throw Error(`Save detached work on a branch before updating ${cwd}`)
-    await git("checkout", "--detach", "--no-overwrite-ignore", head)
+      throw Error("Review head would occupy the factory output directory");
+    if (
+      (await git("rev-parse", "--abbrev-ref", "HEAD")) === "HEAD" &&
+      !(await git("for-each-ref", "--contains", before, "--count=1", "--format=%(refname)"))
+    )
+      throw Error(`Save detached work on a branch before updating ${cwd}`);
+    await git("checkout", "--detach", "--no-overwrite-ignore", head);
   }
-  return head
+  return head;
 }
 
 export async function reviewComments(pr: string, signal: AbortSignal) {
-  const [repo, number] = pr.split("#")
-  const comments: Record<string, unknown[]> = {}
+  const [repo, number] = pr.split("#");
+  const comments: Record<string, unknown[]> = {};
   for (const path of [`issues/${number}/comments`, `pulls/${number}/reviews`, `pulls/${number}/comments`]) {
-    const { stdout } = await execute("gh", ["api", "--paginate", "--slurp", `repos/${repo}/${path}`],
-      { signal, maxBuffer: 16 * 1024 * 1024 })
-    comments[path] = JSON.parse(stdout).flat()
+    const { stdout } = await execute(
+      "gh",
+      ["api", "--paginate", "--slurp", `repos/${repo}/${path}`, "--hostname", "github.com"],
+      { signal, timeout: 60000, maxBuffer: 16 * 1024 * 1024 },
+    );
+    const pages = JSON.parse(stdout);
+    if (!Array.isArray(pages) || !pages.length || !pages.every(Array.isArray))
+      throw Error(`Invalid GitHub response for ${path}`);
+    comments[path] = pages.flat();
   }
-  return JSON.stringify(comments)
+  return comments;
 }
 
-type Entry = { name: string, role: string, ref: string, pr?: { url: string } }
-type Workspace = { name: string, root: string, entries: Entry[] }
+type Entry = { name: string; role: string; ref: string; pr?: { url: string } };
+type Workspace = { name: string; root: string; entries: Entry[] };
 
 function workspaceRoot(root = "~/src/factory-workspaces") {
-  return resolve(root.replace(/^~(?=\/|$)/, () => homedir()))
+  return resolve(root.replace(/^~(?=\/|$)/, () => homedir()));
 }
 
 export async function removeWorkspace(run: Run, force: boolean, signal: AbortSignal) {
-  const dir = realpathSync(workspaceRoot(loadConfig().workspacesRoot))
-  const name = `factory-${run.id}`
-  if (run.workspaceOwnership !== "factory" || run.workspace !== join(dir, name) ||
-      realpathSync(run.workspace) !== run.workspace)
-    throw Error("Not the expected factory Workspace under the current Workspaces folder")
-  const env = { ...process.env, WORKFLOWS_WORKSPACES_ROOT: dir }
-  const args = ["remove", run.workspace, "--yes", "--json"]
-  if (force) args.push("--force")
-  return execute("workspaces", args, { env, signal }).then(() => undefined, error => {
-    if (error.code !== 1 || !error.stdout) throw error
-    const refusal = JSON.parse(error.stdout).error
-    if (!refusal?.message) throw error
-    const canForce = ["dirty-worktree", "unpushed-commits", "undeclared-content", "unconfirmed-content"].includes(refusal.reason)
-    return { message: String(refusal.message), canForce, ...canForce && { reason: String(refusal.reason) } }
-  })
+  const dir = realpathSync(workspaceRoot(loadConfig().workspacesRoot));
+  const name = `factory-${run.id}`;
+  if (
+    run.workspaceOwnership !== "factory" ||
+    run.workspace !== join(dir, name) ||
+    realpathSync(run.workspace) !== run.workspace
+  )
+    throw Error("Not the expected factory Workspace under the current Workspaces folder");
+  const env = { ...process.env, WORKFLOWS_WORKSPACES_ROOT: dir };
+  const args = ["remove", run.workspace, "--yes", "--json"];
+  if (force) args.push("--force");
+  return execute("workspaces", args, { env, signal }).then(
+    () => undefined,
+    (error) => {
+      if (error.code !== 1 || !error.stdout) throw error;
+      const refusal = JSON.parse(error.stdout).error;
+      if (!refusal?.message) throw error;
+      const canForce = ["dirty-worktree", "unpushed-commits", "undeclared-content", "unconfirmed-content"].includes(
+        refusal.reason,
+      );
+      return { message: String(refusal.message), canForce, ...(canForce && { reason: String(refusal.reason) }) };
+    },
+  );
 }
 
-export async function createWorkspace(record: RequestRecord, repos: string[], root: string | undefined,
-  signal: AbortSignal, created: (workspace: string) => void, contextOnly = false) {
-  const [primary, ...context] = repos
-  if (!primary) throw Error("Workspace creation requires a primary repository")
-  const saved = record.workspaceOwnership === "factory" ? record.workspace : undefined
-  const dir = saved ? dirname(saved) : workspaceRoot(root)
-  const name = `factory-${record.id}`
-  if (!saved && existsSync(join(dir, name))) throw Error(`Workspace already exists: ${name}`)
-  const env = { ...process.env, WORKFLOWS_WORKSPACES_ROOT: dir }
-  const branch = `factory/${record.id}`
-  const prs = context.filter(repo => repo.startsWith("https://"))
-  const includes = context.filter(repo => !repo.startsWith("https://"))
+export async function createWorkspace(
+  record: RequestRecord,
+  repos: string[],
+  root: string | undefined,
+  signal: AbortSignal,
+  created: (workspace: string) => void,
+  contextOnly = false,
+) {
+  const [primary, ...context] = repos;
+  if (!primary) throw Error("Workspace creation requires a primary repository");
+  const saved = record.workspaceOwnership === "factory" ? record.workspace : undefined;
+  const dir = saved ? dirname(saved) : workspaceRoot(root);
+  const name = `factory-${record.id}`;
+  if (!saved && existsSync(join(dir, name))) throw Error(`Workspace already exists: ${name}`);
+  const env = { ...process.env, WORKFLOWS_WORKSPACES_ROOT: dir };
+  const branch = `factory/${record.id}`;
+  const prs = context.filter((repo) => repo.startsWith("https://"));
+  const includes = context.filter((repo) => !repo.startsWith("https://"));
 
   // Probe flags without mutating: never replay a failed mutation to try an older CLI.
-  const json = await execute("workspaces", ["create", "--json", "--help"], { env, signal })
-    .then(() => true, error => {
-      if (error.code === 1) return false
-      throw error
-    })
+  const json = await execute("workspaces", ["create", "--json", "--help"], { env, signal }).then(
+    () => true,
+    (error) => {
+      if (error.code === 1) return false;
+      throw error;
+    },
+  );
   async function mutate(args: string[], cwd?: string) {
-    const { stdout } = await execute("workspaces", json ? [...args, "--json"] : args, { cwd, env, signal })
-      .catch(error => {
-        if (!json || !error.stdout) throw error
-        throw Error(JSON.parse(error.stdout).error.message)
-      })
-    const workspace = join(realpathSync(dir), name)
-    if (realpathSync(workspace) !== workspace) throw Error(`Unexpected Workspace path: ${workspace}`)
-    if (!cwd && !saved) created(workspace)
-    let item: Workspace | undefined
+    const { stdout } = await execute("workspaces", json ? [...args, "--json"] : args, { cwd, env, signal }).catch(
+      (error) => {
+        if (!json || !error.stdout) throw error;
+        throw Error(JSON.parse(error.stdout).error.message);
+      },
+    );
+    const workspace = join(realpathSync(dir), name);
+    if (realpathSync(workspace) !== workspace) throw Error(`Unexpected Workspace path: ${workspace}`);
+    if (!cwd && !saved) created(workspace);
+    let item: Workspace | undefined;
     if (json) {
-      const result = JSON.parse(stdout)
-      if (cwd && !result.changed) throw Error(`Workspace did not include PR: ${args[1]}`)
-      item = result.workspace
+      const result = JSON.parse(stdout);
+      if (cwd && !result.changed) throw Error(`Workspace did not include PR: ${args[1]}`);
+      item = result.workspace;
     } else {
-      const list = await execute("workspaces", ["list", "--json"], { env, signal })
-      const listing: Workspace[] = JSON.parse(list.stdout)
-      item = listing.find(w => w.name === name)
+      const list = await execute("workspaces", ["list", "--json"], { env, signal });
+      const listing: Workspace[] = JSON.parse(list.stdout);
+      item = listing.find((w) => w.name === name);
     }
     if (item?.name !== name || realpathSync(item.root) !== workspace)
-      throw Error(`Workspace not found in ${dir}: ${name}`)
-    return { workspace, entries: item.entries }
+      throw Error(`Workspace not found in ${dir}: ${name}`);
+    return { workspace, entries: item.entries };
   }
-  const initial = await mutate(["create", name, "--project", primary, ...contextOnly ? [] : ["--branch", branch],
-    ...includes.flatMap(repo => ["--include", repo])])
-  const { workspace } = initial
-  const [first] = initial.entries
-  const repo = primary.toLowerCase()
-  if (!first || ![repo, repo.split("/")[1]].includes(first.name.toLowerCase()) ||
-      (contextOnly ? first.role !== "context" : !["feature", "checkout"].includes(first.role) || first.ref !== branch))
-    throw Error(`Missing ${contextOnly ? "read-only" : "writable"} primary: ${primary}`)
-  let entries = initial.entries
-  for (const pr of prs) entries = (await mutate(["add-pr", pr], workspace)).entries
+  const initial = await mutate([
+    "create",
+    name,
+    "--project",
+    primary,
+    ...(contextOnly ? [] : ["--branch", branch]),
+    ...includes.flatMap((repo) => ["--include", repo]),
+  ]);
+  const { workspace } = initial;
+  const [first] = initial.entries;
+  const repo = primary.toLowerCase();
+  if (
+    !first ||
+    ![repo, repo.split("/")[1]].includes(first.name.toLowerCase()) ||
+    (contextOnly ? first.role !== "context" : !["feature", "checkout"].includes(first.role) || first.ref !== branch)
+  )
+    throw Error(`Missing ${contextOnly ? "read-only" : "writable"} primary: ${primary}`);
+  let entries = initial.entries;
+  for (const pr of prs) entries = (await mutate(["add-pr", pr], workspace)).entries;
   for (const pr of prs)
-    if (!entries.some(entry => entry.pr?.url.toLowerCase() === pr)) throw Error(`Workspace did not include PR: ${pr}`)
-  return { workspace, repoName: first.name }
+    if (!entries.some((entry) => entry.pr?.url.toLowerCase() === pr))
+      throw Error(`Workspace did not include PR: ${pr}`);
+  return { workspace, repoName: first.name };
 }

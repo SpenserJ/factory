@@ -11,9 +11,12 @@
     "build": "vite build web",
     "build:test": "vite build web --mode test --outDir ../dist/test",
     "check": "tsc --noEmit",
+    "lint": "biome check",
+    "lint:fix": "pnpm lint --write",
     "test": "pnpm build:test && NODE_COMPILE_CACHE=\"$PWD/node_modules/.cache/node\" FACTORY_UI=test node --test ${TEST_CONCURRENCY:+--test-concurrency=$TEST_CONCURRENCY} test/*.test.ts test/demos/*.test.ts"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.11",
     "@types/node": "^24",
     "playwright": "^1.56",
     "typescript": "^5.9",

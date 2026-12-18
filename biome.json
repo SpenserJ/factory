@@ -1,0 +1,18 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true, "defaultBranch": "origin/HEAD" },
+  "files": {
+    "includes": ["**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}", "!**/generated", "!**/*.generated.*"]
+  },
+  "formatter": { "indentStyle": "space", "lineWidth": 120 },
+  "assist": { "enabled": false },
+  "linter": {
+    "rules": {
+      "correctness": {
+        "noUnusedImports": "error",
+        "noUnusedVariables": "error",
+        "noUnusedFunctionParameters": "error"
+      }
+    }
+  }
+}

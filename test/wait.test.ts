@@ -1,150 +1,320 @@
-import assert from "node:assert/strict"
-import { execFileSync } from "node:child_process"
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
-import test, { type TestContext } from "node:test"
-import { setTimeout as sleep } from "node:timers/promises"
-import type { Run } from "../shared/index.ts"
-import { dev, fixture } from "./fixture.ts"
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import type { Run } from "../shared/index.ts";
+import { dev, fixture } from "./fixture.ts";
 
-const wait = { kind: "wait", condition: "issue-unblocked" }
-const epoch = 1800000000000
+const wait = { kind: "wait", condition: "issue-unblocked" };
+const epoch = 1800000000000;
 
 function setup(t: TestContext) {
-  const { read, home, adopt, configure, cli, env, request } = fixture(t)
-  const { workspace } = adopt()
-  const path = (name: string) => join(home, name)
+  const { read, home, adopt, configure, cli, env, request } = fixture(t);
+  const { workspace } = adopt();
+  const path = (name: string) => join(home, name);
   function time(seconds: number) {
-    writeFileSync(path("new"), String(epoch + seconds * 1000))
-    renameSync(path("new"), path("now"))
+    writeFileSync(path("new"), String(epoch + seconds * 1000));
+    renameSync(path("new"), path("now"));
   }
-  time(0)
-  Object.assign(env, { NODE_OPTIONS: `--import=${new URL("clock.mjs", import.meta.url)}` })
-  writeFileSync(path("acli"), `#!/bin/sh
+  time(0);
+  Object.assign(env, { NODE_OPTIONS: `--import=${new URL("clock.mjs", import.meta.url)}` });
+  writeFileSync(
+    path("acli"),
+    `#!/bin/sh
 cd "$FACTORY_HOME"
 echo "$*" >> calls
 cat jira
 test ! -f fail
-`, { mode: 0o700 })
-  writeFileSync(path("gh"), `#!/bin/sh
+`,
+    { mode: 0o700 },
+  );
+  writeFileSync(
+    path("gh"),
+    `#!/bin/sh
 if test "$1" = config; then echo https; exit; fi
 if test "$4" = repos/example/app/pulls/42; then echo '{"number":42,"base":{"repo":{"full_name":"example/app"}},"head":{"repo":{"full_name":"example/app"}}}'; exit; fi
 if test "$4" = repos/example/app/pulls/12; then tail -1 "$FACTORY_HOME/response"; exit; fi
 cd "$FACTORY_HOME"
+if test "$2" = --paginate; then
+  test "$3" = --slurp || exit 1
+  case "$4" in
+    */issues/12/comments) file=general ;;
+    */pulls/12/reviews) file=reviews ;;
+    */pulls/12/comments) file=inline ;;
+    *) exit 1 ;;
+  esac
+  if test -f "$file"; then cat "$file"; else echo '[[]]'; fi
+  exit
+fi
 echo "$*" | tr '\\n' ' ' >> calls
 echo >> calls
 while test -f hold; do sleep 0.02; done
 cat response
 test ! -f fail
-`, { mode: 0o700 })
+`,
+    { mode: 0o700 },
+  );
   function reply(...states: string[]) {
-    const blockedBy = { totalCount: states.length, pageInfo: { hasNextPage: false },
-      nodes: states.map((state, i) => ({ state, id: String(i), number: i + 1, repository: { nameWithOwner: "example/lib" } })) }
-    writeFileSync(path("response"), "HTTP/2.0 200 OK\r\n\r\n" +
-      JSON.stringify({ data: { repository: { issue: { blockedBy } } } }))
+    const blockedBy = {
+      totalCount: states.length,
+      pageInfo: { hasNextPage: false },
+      nodes: states.map((state, i) => ({
+        state,
+        id: String(i),
+        number: i + 1,
+        repository: { nameWithOwner: "example/lib" },
+      })),
+    };
+    writeFileSync(
+      path("response"),
+      "HTTP/2.0 200 OK\r\n\r\n" + JSON.stringify({ data: { repository: { issue: { blockedBy } } } }),
+    );
   }
-  const calls = () => existsSync(path("calls")) ? readFileSync(path("calls"), "utf8").trim().split("\n") : []
+  const calls = () => (existsSync(path("calls")) ? readFileSync(path("calls"), "utf8").trim().split("\n") : []);
   const queue = async (...args: string[]): Promise<Run> =>
-    JSON.parse((await cli("queue", "dev", ...args, "--workspace", workspace)).stdout)
+    JSON.parse((await cli("queue", "dev", ...args, "--workspace", workspace)).stdout);
   async function until(id: string, ready: (run: Run) => boolean) {
     for (let i = 0; i < 30; i++) {
-      const run: Run = await read("show", id)
-      if (ready(run)) return run
-      await sleep(30)
+      const run: Run = await read("show", id);
+      if (ready(run)) return run;
+      await sleep(30);
     }
-    throw Error(`Run did not settle: ${(await cli("show", id)).stdout}`)
+    throw Error(`Run did not settle: ${(await cli("show", id)).stdout}`);
   }
-  configure({ dev: { ...dev, items: [wait, ...dev.items] } })
-  writeFileSync(join(workspace, "finish"), "")
-  return { workspace, cli, configure, path, time, calls, queue, reply, until, request }
+  configure({ dev: { ...dev, items: [wait, ...dev.items] } });
+  writeFileSync(join(workspace, "finish"), "");
+  return { workspace, cli, configure, path, time, calls, queue, reply, until, request };
 }
 
 function mergeWait(t: TestContext) {
-  const context = setup(t)
-  const { configure, path, request } = context
-  const pr = "https://github.com/example/app/pull/12"
-  const wait = { kind: "wait", condition: "merged", pr, reactions: [
-    { event: "review-feedback", debounce: 5, step: { kind: "step", name: "respond", prompt: "/respond {{.issue}}" } },
-    { event: "ci-failed", step: { kind: "step", name: "repair", prompt: "/implement" } },
-  ] }
-  configure({ dev: { ...dev, items: [...dev.items, wait] } })
-  const repo = { full_name: "example/app" }
+  const context = setup(t);
+  const { configure, path, request } = context;
+  const pr = "https://github.com/example/app/pull/12";
+  const wait = {
+    kind: "wait",
+    condition: "merged",
+    pr,
+    reactions: [
+      { event: "review-feedback", debounce: 5, step: { kind: "step", name: "respond", prompt: "/respond {{.issue}}" } },
+      { event: "ci-failed", step: { kind: "step", name: "repair", prompt: "/implement" } },
+    ],
+  };
+  configure({ dev: { ...dev, items: [...dev.items, wait] } });
+  const repo = { full_name: "example/app" };
   function state(status: string) {
-    writeFileSync(path("response"), "HTTP/2.0 200 OK\n\n" + JSON.stringify({
-      state: status === "merged" ? "closed" : status, merged: status === "merged", number: 12,
-      head: { repo }, base: { repo },
-    }))
+    writeFileSync(
+      path("response"),
+      "HTTP/2.0 200 OK\n\n" +
+        JSON.stringify({
+          state: status === "merged" ? "closed" : status,
+          merged: status === "merged",
+          number: 12,
+          head: { repo },
+          base: { repo },
+        }),
+    );
   }
-  state("open")
+  state("open");
   const emit = (task: string, id: string, event = "review-feedback") =>
-    request("POST", `/reactions/${task}`, { id, event })
-  return { ...context, wait, state, emit }
+    request("POST", `/reactions/${task}`, { id, event });
+  return { ...context, wait, state, emit };
 }
 
-test("merge Wait debounces across restart, serializes arrivals and keeps numbered Handoffs", async t => {
-  const { cli, workspace, queue, until, time, emit, state, configure } = mergeWait(t)
-  const { id } = await queue("app#1")
-  const before = await until(id, r => r.poll?.result === "open")
-  assert.equal(before.hold?.pr, "example/app#12")
-  await emit(id, "one")
-  time(3)
-  await emit(id, "two")
-  await cli("stop")
-  configure({ dev })
-  time(6)
-  const resumed = await until(id, r => r.status === "wait")
-  assert.deepEqual(resumed.hold?.pending, [{ event: "review-feedback", ids: ["one", "two"], due: epoch + 8000 }])
-  await emit(id, "one")
-  renameSync(join(workspace, "finish"), join(workspace, "pause"))
-  time(8)
-  const active = await until(id, r => r.status === "running" && r.step === "respond.1")
-  assert.deepEqual(active.hold?.active?.ids, ["one", "two"])
-  await Promise.all([emit(id, "three"), emit(id, "four"), emit(id, "build", "ci-failed")])
-  time(14)
-  const busy = await until(id, r => r.hold?.pending?.length === 2)
-  assert.equal(busy.steps.length, 2)
-  writeFileSync(join(workspace, "finish"), "")
-  const after = await until(id, r => r.status === "wait" && r.steps.length === 4 && !!r.poll)
-  assert.equal(after.steps[0]!.sessionId, before.sessionId)
-  assert.deepEqual(after.steps.map(s => s.name).sort(), ["implement", "repair.1", "respond.1", "respond.2"])
-  for (const step of after.steps) assert.ok(existsSync(join(workspace, step.folder, step.name, "HANDOFF.md")))
-  await cli("stop")
-  await until(id, r => r.status === "wait")
-  await emit(id, "three")
-  assert.deepEqual((await until(id, r => !!r.hold)).hold?.pending, [])
-  await emit(id, "late")
-  state("merged")
-  time(19)
-  assert.equal((await until(id, r => r.status === "done")).steps.length, 4)
-  await assert.rejects(emit(id, "too-late"), /No matching/)
-})
+test("GitHub feedback survives restart, a posting Gate, a second round and external merge", async (t) => {
+  const { cli, workspace, path, queue, until, time, state, configure, wait, request } = mergeWait(t);
+  wait.reactions[0]!.step.prompt = "/factory-pr-respond";
+  configure({ dev: { ...dev, items: [...dev.items, wait] } });
+  const put = (name: string, data: unknown) => writeFileSync(path(name), JSON.stringify(data));
+  put("general", [[{ id: 1, user: { type: "Bot" }, body: "Preview" }]]);
+  put("reviews", [
+    [
+      { id: 2, state: "PENDING" },
+      { id: 3, state: "COMMENTED", submitted_at: "2026-12-18", body: "Summary" },
+      { id: 9, state: "COMMENTED", submitted_at: "2026-12-18", body: "" },
+    ],
+  ]);
+  const root = { id: 1, pull_request_review_id: 3, body: "Fix this" };
+  const reply = { id: 4, in_reply_to_id: 1, body: "More context" };
+  put("inline", [[root], [reply, { id: 8, pull_request_review_id: 2 }]]);
+  const { id } = await queue("app#1");
+  const first = await until(id, (r) => !!r.hold?.pending?.length);
+  const ids = ["comment:1", "review:3", "inline:1", "inline:4"];
+  assert.deepEqual(first.hold?.pending?.[0]?.ids, ids);
+  await cli("stop");
+  writeFileSync(
+    join(workspace, "decisions"),
+    ids.map((id) => `- ${id} dismiss: Already fixed, see reply: abc`).join("\n"),
+  );
+  const url = "https://github.com/example/app/pull/12#discussion_r";
+  writeFileSync(
+    join(workspace, "draft"),
+    JSON.stringify({
+      items: [
+        {
+          id: "answer",
+          target: { kind: "github-pr-review-comment", locator: url + "1" },
+          content: "Fixed in abc",
+          why: "Clarify",
+        },
+      ],
+    }),
+  );
+  time(5);
+  const gate = await until(id, (r) => r.batch?.phase === "preview");
+  assert.match(gate.steps[1]!.prompt, /factory-pr-respond\/SKILL.md/);
+  const snapshot = JSON.parse(readFileSync(join(workspace, ".factory/runs", gate.runId, "respond.1.json"), "utf8"));
+  assert.deepEqual(snapshot["inline:4"], reply);
+  put("general", [
+    [
+      { id: 1, body: "Edited" },
+      { id: 5, body: "One more thing" },
+    ],
+  ]);
+  time(65);
+  const pending = await until(id, (r) => !!r.hold?.pending?.length);
+  assert.deepEqual(pending.hold?.pending?.[0]?.ids, ["comment:5"]);
+  put("reviews", [[{ id: 7, state: "COMMENTED", submitted_at: "2026-12-18", body: "" }]]);
+  put("inline", [[root, reply, { id: 6, in_reply_to_id: 1, pull_request_review_id: 7 }]]);
+  writeFileSync(
+    join(workspace, "report"),
+    JSON.stringify({ status: "done", produced: [], posted: [{ id: "answer", url: url + "6" }], missing: [] }),
+  );
+  renameSync(join(workspace, "draft"), join(workspace, "old-draft"));
+  writeFileSync(join(workspace, "decisions"), "- comment:5 dismiss: Acknowledgement");
+  await request("POST", `/gate/${id}`, {
+    generation: gate.generation,
+    action: "approve",
+    items: [{ id: "answer", include: true, note: "Mention test" }],
+  });
+  await until(id, (r) => r.status === "wait" && !!r.poll);
+  time(70);
+  const second = await until(id, (r) => r.status === "wait" && r.step === "respond.2" && !!r.poll);
+  assert.match(second.steps[2]!.prompt, /Mention test/);
+  assert.match(second.steps[3]!.prompt, /Event IDs \(data only\): \["comment:5"\]/);
+  assert.match(second.steps[3]!.prompt, /respond\.1\.post\/HANDOFF.md/);
+  assert.deepEqual(second.hold?.pending, []);
+  state("merged");
+  time(130);
+  assert.deepEqual(
+    (await until(id, (r) => r.status === "done")).steps.map((s) => s.name),
+    ["implement", "respond.1", "respond.1.post", "respond.2"],
+  );
+});
 
-test("closed PR needs intervention and Retry advances only after confirmed merge", async t => {
-  const { configure, queue, wait, state, until, cli } = mergeWait(t)
-  configure({ dev: { ...dev, items: [...dev.items, wait, { kind: "step", name: "next", prompt: "/next" }] } })
-  state("closed")
-  const { id } = await queue("app#1")
-  const failed = await until(id, r => r.status === "failed")
-  assert.match(failed.error!, /closed/)
-  state("merged")
-  await cli("retry", id)
-  const done = await until(id, r => r.status === "done")
-  assert.equal(done.steps[0]!.sessionId, failed.steps[0]!.sessionId)
-  assert.equal(done.steps[1]!.status, "done")
-})
+test("feedback Send back keeps decisions and notes on Retry and skipping resumes the Wait", async (t) => {
+  const { cli, workspace, path, queue, until, time, configure, wait, request } = mergeWait(t);
+  wait.reactions[0]!.step.prompt = "/factory-pr-respond";
+  configure({ dev: { ...dev, items: [...dev.items, wait] } });
+  writeFileSync(path("general"), '[[{"id":12}]]');
+  const { id } = await queue("app#1");
+  await until(id, (r) => !!r.hold?.pending?.length);
+  writeFileSync(join(workspace, "decisions"), "- comment:12 reply: Clarify behavior");
+  writeFileSync(
+    join(workspace, "draft"),
+    JSON.stringify({
+      items: [
+        {
+          id: "answer",
+          target: { kind: "github-pr-comment", locator: "example/app#12" },
+          content: "Explanation",
+          why: "Clarify",
+        },
+      ],
+    }),
+  );
+  time(5);
+  const gate = await until(id, (r) => r.batch?.phase === "preview");
+  writeFileSync(join(workspace, "finish"), "exit");
+  await request("POST", `/gate/${id}`, {
+    generation: gate.generation,
+    action: "send-back",
+    items: [{ id: "answer", include: true, note: "Add example" }],
+  });
+  await until(id, (r) => r.status === "failed");
+  writeFileSync(join(workspace, "finish"), "");
+  await cli("retry", id);
+  const revised = await until(id, (r) => r.batch?.phase === "preview");
+  assert.deepEqual(revised.hold?.active?.ids, ["comment:12"]);
+  assert.match(revised.steps[1]!.prompt, /Add example/);
+  assert.match(revised.steps[1]!.prompt, /Clarify behavior/);
+  await request("POST", `/gate/${id}`, {
+    generation: revised.generation,
+    action: "approve",
+    items: [{ id: "answer", include: false }],
+  });
+  const resumed = await until(id, (r) => r.status === "wait" && !!r.poll);
+  assert.deepEqual(resumed.hold?.pending, []);
+  assert.equal(resumed.steps.at(-1)!.sessionId, undefined);
+});
 
-test("the verified Task PR is watched by default and a missing PR never passes", async t => {
-  const { cli, configure, workspace, path, queue, until, time, state } = mergeWait(t)
-  const wait = { kind: "wait", condition: "merged" }
-  configure({ dev: { ...dev, items: [...dev.items, wait] } })
-  const missing = await queue("app#1")
-  assert.match((await until(missing.id, r => r.status === "failed")).error!, /No recorded Task PR/)
-  configure({ dev: { ...dev, items: [{ kind: "step", name: "pr", prompt: "/pr Open the PR." }, wait] } })
-  renameSync(join(workspace, "finish"), join(workspace, "pause"))
-  const { id } = await queue("app#2")
-  const url = "https://github.com/example/app/pull/12"
-  writeFileSync(join(workspace, "report"), JSON.stringify({ status: "done", produced: [url], prUrl: url }))
-  writeFileSync(path("gh"), `#!/bin/sh
+test("merge Wait debounces across restart, serializes arrivals and keeps numbered Handoffs", async (t) => {
+  const { cli, workspace, queue, until, time, emit, state, configure } = mergeWait(t);
+  const { id } = await queue("app#1");
+  const before = await until(id, (r) => r.poll?.result === "open");
+  assert.equal(before.hold?.pr, "example/app#12");
+  await emit(id, "one");
+  time(3);
+  await emit(id, "two");
+  await cli("stop");
+  configure({ dev });
+  time(6);
+  const resumed = await until(id, (r) => r.status === "wait");
+  assert.deepEqual(resumed.hold?.pending, [{ event: "review-feedback", ids: ["one", "two"], due: epoch + 8000 }]);
+  await emit(id, "one");
+  renameSync(join(workspace, "finish"), join(workspace, "pause"));
+  time(8);
+  const active = await until(id, (r) => r.status === "running" && r.step === "respond.1");
+  assert.deepEqual(active.hold?.active?.ids, ["one", "two"]);
+  await Promise.all([emit(id, "three"), emit(id, "four"), emit(id, "build", "ci-failed")]);
+  time(14);
+  const busy = await until(id, (r) => r.hold?.pending?.length === 2);
+  assert.equal(busy.steps.length, 2);
+  writeFileSync(join(workspace, "finish"), "");
+  const after = await until(id, (r) => r.status === "wait" && r.steps.length === 4 && !!r.poll);
+  assert.equal(after.steps[0]!.sessionId, before.sessionId);
+  assert.deepEqual(after.steps.map((s) => s.name).sort(), ["implement", "repair.1", "respond.1", "respond.2"]);
+  for (const step of after.steps) assert.ok(existsSync(join(workspace, step.folder, step.name, "HANDOFF.md")));
+  await cli("stop");
+  await until(id, (r) => r.status === "wait");
+  await emit(id, "three");
+  assert.deepEqual((await until(id, (r) => !!r.hold)).hold?.pending, []);
+  await emit(id, "late");
+  state("merged");
+  time(19);
+  assert.equal((await until(id, (r) => r.status === "done")).steps.length, 4);
+  await assert.rejects(emit(id, "too-late"), /No matching/);
+});
+
+test("closed PR needs intervention and Retry advances only after confirmed merge", async (t) => {
+  const { configure, queue, wait, state, until, cli } = mergeWait(t);
+  configure({ dev: { ...dev, items: [...dev.items, wait, { kind: "step", name: "next", prompt: "/next" }] } });
+  state("closed");
+  const { id } = await queue("app#1");
+  const failed = await until(id, (r) => r.status === "failed");
+  assert.match(failed.error!, /closed/);
+  state("merged");
+  await cli("retry", id);
+  const done = await until(id, (r) => r.status === "done");
+  assert.equal(done.steps[0]!.sessionId, failed.steps[0]!.sessionId);
+  assert.equal(done.steps[1]!.status, "done");
+});
+
+test("the verified Task PR is watched by default and a missing PR never passes", async (t) => {
+  const { cli, configure, workspace, path, queue, until, time, state } = mergeWait(t);
+  const wait = { kind: "wait", condition: "merged" };
+  configure({ dev: { ...dev, items: [...dev.items, wait] } });
+  const missing = await queue("app#1");
+  assert.match((await until(missing.id, (r) => r.status === "failed")).error!, /No recorded Task PR/);
+  configure({ dev: { ...dev, items: [{ kind: "step", name: "pr", prompt: "/pr Open the PR." }, wait] } });
+  renameSync(join(workspace, "finish"), join(workspace, "pause"));
+  const { id } = await queue("app#2");
+  const url = "https://github.com/example/app/pull/12";
+  writeFileSync(join(workspace, "report"), JSON.stringify({ status: "done", produced: [url], prUrl: url }));
+  writeFileSync(
+    path("gh"),
+    `#!/bin/sh
 if test "$4" = repos/example/app/pulls/12; then
   echo '{"state":"open","head":{"repo":{"full_name":"example/app"},"ref":"factory/${id}"},"base":{"repo":{"full_name":"example/app"}}}'
   exit
@@ -152,283 +322,344 @@ fi
 test "$5" = repos/example/app/pulls/12 || exit 1
 cat "$FACTORY_HOME/response"
 test ! -f "$FACTORY_HOME/fail"
-`)
-  writeFileSync(join(workspace, "finish"), "")
-  assert.equal((await until(id, r => r.poll?.result === "open")).hold?.pr, "example/app#12")
-  writeFileSync(path("response"), "HTTP/2.0 404 Not Found\n\n{}")
-  writeFileSync(path("fail"), "")
-  time(60)
-  assert.match((await until(id, r => r.status === "failed")).error!, /missing/)
-  renameSync(path("fail"), path("ok"))
-  state("merged")
-  await cli("retry", id)
-  assert.equal((await until(id, r => r.status === "done")).steps.length, 1)
-})
+`,
+  );
+  writeFileSync(join(workspace, "finish"), "");
+  assert.equal((await until(id, (r) => r.poll?.result === "open")).hold?.pr, "example/app#12");
+  writeFileSync(path("response"), "HTTP/2.0 404 Not Found\n\n{}");
+  writeFileSync(path("fail"), "");
+  time(60);
+  assert.match((await until(id, (r) => r.status === "failed")).error!, /missing/);
+  renameSync(path("fail"), path("ok"));
+  state("merged");
+  await cli("retry", id);
+  assert.equal((await until(id, (r) => r.status === "done")).steps.length, 1);
+});
 
-test("Retry after an interrupted reaction preserves queued work and rechecks the PR", async t => {
-  const { workspace, queue, cli, until, emit, state } = mergeWait(t)
-  const { id } = await queue("app#1")
-  await until(id, r => r.poll?.result === "open")
-  renameSync(join(workspace, "finish"), join(workspace, "pause"))
-  await emit(id, "check", "ci-failed")
-  await until(id, r => r.step === "repair.1" && !!r.sessionId)
-  await emit(id, "next", "ci-failed")
-  await cli("stop")
-  const interrupted = await until(id, r => r.status === "failed")
-  assert.deepEqual(interrupted.hold?.pending?.[0]?.ids, ["next"])
-  state("merged")
-  await cli("retry", id)
-  const done = await until(id, r => r.status === "done")
-  assert.equal(done.steps.length, 2)
-  assert.equal(done.steps[1]!.status, "cancelled")
-})
+test("Retry after an interrupted reaction preserves queued work and rechecks the PR", async (t) => {
+  const { workspace, queue, cli, until, emit, state } = mergeWait(t);
+  const { id } = await queue("app#1");
+  await until(id, (r) => r.poll?.result === "open");
+  renameSync(join(workspace, "finish"), join(workspace, "pause"));
+  await emit(id, "check", "ci-failed");
+  await until(id, (r) => r.step === "repair.1" && !!r.sessionId);
+  await emit(id, "next", "ci-failed");
+  await cli("stop");
+  const interrupted = await until(id, (r) => r.status === "failed");
+  assert.deepEqual(interrupted.hold?.pending?.[0]?.ids, ["next"]);
+  state("merged");
+  await cli("retry", id);
+  const done = await until(id, (r) => r.status === "done");
+  assert.equal(done.steps.length, 2);
+  assert.equal(done.steps[1]!.status, "cancelled");
+});
 
-test("a merge before Gate approval prevents posting", async t => {
-  const { workspace, queue, until, emit, state, request } = mergeWait(t)
-  const { id } = await queue("app#1")
-  await until(id, r => r.poll?.result === "open")
-  writeFileSync(join(workspace, "draft"), JSON.stringify({ items: [
-    { id: "reply", target: { kind: "github-pr-comment", locator: "example/app#12" }, content: "Fixed", why: "Feedback" },
-  ] }))
-  await emit(id, "check", "ci-failed")
-  const gate = await until(id, r => r.batch?.phase === "preview")
-  state("merged")
-  await request("POST", `/gate/${id}`, { generation: gate.generation, action: "approve", items: [{ id: "reply", include: true }] })
-  const done = await until(id, r => r.status === "done")
-  assert.deepEqual(done.steps.map(s => s.name), ["implement", "repair.1"])
-  assert.equal(done.batch, undefined)
-})
+test("a merge before Gate approval prevents posting", async (t) => {
+  const { workspace, queue, until, emit, state, request } = mergeWait(t);
+  const { id } = await queue("app#1");
+  await until(id, (r) => r.poll?.result === "open");
+  writeFileSync(
+    join(workspace, "draft"),
+    JSON.stringify({
+      items: [
+        {
+          id: "reply",
+          target: { kind: "github-pr-comment", locator: "example/app#12" },
+          content: "Fixed",
+          why: "Feedback",
+        },
+      ],
+    }),
+  );
+  await emit(id, "check", "ci-failed");
+  const gate = await until(id, (r) => r.batch?.phase === "preview");
+  state("merged");
+  await request("POST", `/gate/${id}`, {
+    generation: gate.generation,
+    action: "approve",
+    items: [{ id: "reply", include: true }],
+  });
+  const done = await until(id, (r) => r.status === "done");
+  assert.deepEqual(
+    done.steps.map((s) => s.name),
+    ["implement", "repair.1"],
+  );
+  assert.equal(done.batch, undefined);
+});
 
-test("a merge while a reaction Session starts suppresses its prompt", async t => {
-  const { workspace, queue, until, emit, state, configure, wait } = mergeWait(t)
-  configure({ dev: { ...dev, items: [...dev.items, wait, { kind: "step", name: "next", prompt: "/next" }] } })
-  const { id } = await queue("app#1")
-  await until(id, r => r.poll?.result === "open")
-  writeFileSync(join(workspace, "hold-next"), "")
-  await emit(id, "check", "ci-failed")
-  await until(id, () => existsSync(join(workspace, "starting-next")))
-  state("merged")
-  renameSync(join(workspace, "hold-next"), join(workspace, "release"))
-  const done = await until(id, r => r.status === "done")
-  assert.equal(done.steps[1]!.status, "cancelled")
-  assert.ok(!existsSync(join(workspace, done.steps[1]!.folder, "repair.1", "HANDOFF.md.received")))
-  assert.equal(done.steps[2]!.status, "done")
-  assert.doesNotMatch(done.steps[2]!.prompt, /repair\.1|Previous attempt failed/)
-})
+test("a merge while a reaction Session starts suppresses its prompt", async (t) => {
+  const { workspace, queue, until, emit, state, configure, wait } = mergeWait(t);
+  configure({ dev: { ...dev, items: [...dev.items, wait, { kind: "step", name: "next", prompt: "/next" }] } });
+  const { id } = await queue("app#1");
+  await until(id, (r) => r.poll?.result === "open");
+  writeFileSync(join(workspace, "hold-next"), "");
+  await emit(id, "check", "ci-failed");
+  await until(id, () => existsSync(join(workspace, "starting-next")));
+  state("merged");
+  renameSync(join(workspace, "hold-next"), join(workspace, "release"));
+  const done = await until(id, (r) => r.status === "done");
+  assert.equal(done.steps[1]!.status, "cancelled");
+  assert.ok(!existsSync(join(workspace, done.steps[1]!.folder, "repair.1", "HANDOFF.md.received")));
+  assert.equal(done.steps[2]!.status, "done");
+  assert.doesNotMatch(done.steps[2]!.prompt, /repair\.1|Previous attempt failed/);
+});
 
-test("approved reaction posts return to the same Wait and preserve feedback received at the Gate", async t => {
-  const { workspace, queue, until, emit, request, time } = mergeWait(t)
-  const { id } = await queue("app#1")
-  await until(id, r => r.poll?.result === "open")
-  writeFileSync(join(workspace, "draft"), JSON.stringify({ items: [
-    { id: "reply", target: { kind: "github-pr-comment", locator: "example/app#12" }, content: "Fixed", why: "Feedback" },
-  ] }))
-  await emit(id, "check", "ci-failed")
-  const gate = await until(id, r => r.batch?.phase === "preview")
-  await emit(id, "follow-up")
-  writeFileSync(join(workspace, "report"), JSON.stringify({ status: "done", produced: [],
-    posted: [{ id: "reply", url: "https://github.com/example/app/pull/12#issuecomment-1" }], missing: [] }))
-  await request("POST", `/gate/${id}`, { generation: gate.generation, action: "approve", items: [{ id: "reply", include: true }] })
-  const resumed = await until(id, r => r.status === "wait" && r.step === "repair.1.post")
-  assert.equal(resumed.hold?.active, undefined)
-  assert.deepEqual(resumed.hold?.pending?.[0]?.ids, ["follow-up"])
-  time(5)
-  const after = await until(id, r => r.status === "wait" && r.step === "respond.1")
-  assert.match(after.steps.at(-1)!.prompt, /repair\.1\.post\/HANDOFF\.md/)
-})
+test("approved reaction posts return to the same Wait and preserve feedback received at the Gate", async (t) => {
+  const { workspace, queue, until, emit, request, time } = mergeWait(t);
+  const { id } = await queue("app#1");
+  await until(id, (r) => r.poll?.result === "open");
+  writeFileSync(
+    join(workspace, "draft"),
+    JSON.stringify({
+      items: [
+        {
+          id: "reply",
+          target: { kind: "github-pr-comment", locator: "example/app#12" },
+          content: "Fixed",
+          why: "Feedback",
+        },
+      ],
+    }),
+  );
+  await emit(id, "check", "ci-failed");
+  const gate = await until(id, (r) => r.batch?.phase === "preview");
+  await emit(id, "follow-up");
+  writeFileSync(
+    join(workspace, "report"),
+    JSON.stringify({
+      status: "done",
+      produced: [],
+      posted: [{ id: "reply", url: "https://github.com/example/app/pull/12#issuecomment-1" }],
+      missing: [],
+    }),
+  );
+  await request("POST", `/gate/${id}`, {
+    generation: gate.generation,
+    action: "approve",
+    items: [{ id: "reply", include: true }],
+  });
+  const resumed = await until(id, (r) => r.status === "wait" && r.step === "repair.1.post");
+  assert.equal(resumed.hold?.active, undefined);
+  assert.deepEqual(resumed.hold?.pending?.[0]?.ids, ["follow-up"]);
+  time(5);
+  const after = await until(id, (r) => r.status === "wait" && r.step === "respond.1");
+  assert.match(after.steps.at(-1)!.prompt, /repair\.1\.post\/HANDOFF\.md/);
+});
 
-test("only confirmed native closure starts the waiting Run, never a paused request", async t => {
-  const { workspace, cli, calls, time, queue, reply, until, path } = setup(t)
-  const paused = JSON.parse((await cli("queue", "--paused", "dev", "app#2")).stdout)
-  reply("CLOSED", "OPEN")
-  const { id } = await queue("app#1")
-  const blocked = await until(id, run => run.poll?.result === "blocked")
-  assert.equal(blocked.poll?.nextCheck, epoch + 60000)
-  assert.deepEqual(blocked.poll?.blockers, ["example/lib#2"])
-  assert.match(calls()[0]!, /blockedBy.*owner=example.*repo=app.*number=1/)
-  reply("UNKNOWN")
-  time(60)
-  assert.equal((await until(id, run => run.poll?.result === "unknown")).poll?.blockers, undefined)
-  writeFileSync(path("fail"), "")
-  writeFileSync(path("response"), "HTTP/2.0 429 Too Many Requests\r\nRetry-After: 300\r\n\r\n{}")
-  time(120)
-  const error = await until(id, run => run.poll?.result === "error")
-  assert.equal(error.poll?.nextCheck, epoch + 420000)
-  writeFileSync(path("response"), "HTTP/2.0 503 Unavailable\r\n\r\n{}")
-  time(420)
-  const retry = await until(id, run => run.poll?.failures === 2)
-  assert.equal(retry.poll?.nextCheck, epoch + 660000)
-  await cli("stop")
-  renameSync(path("fail"), path("ok"))
-  reply("CLOSED", "CLOSED")
-  time(659)
-  assert.equal((await until(id, run => run.status === "wait")).sessionId, "")
-  assert.equal(calls().length, 4)
-  assert.ok(!existsSync(join(workspace, ".factory/runs", id, "steps/implement")))
-  time(660)
-  await until(id, run => run.status === "done")
-  time(900)
-  const list = JSON.parse((await cli("list")).stdout)
-  assert.equal(list.length, 2)
-  assert.equal(list[1].id, paused.id)
-  assert.equal(list[1].status, undefined)
-  assert.equal(calls().length, 5)
-})
+test("only confirmed native closure starts the waiting Run, never a paused request", async (t) => {
+  const { workspace, cli, calls, time, queue, reply, until, path } = setup(t);
+  const paused = JSON.parse((await cli("queue", "--paused", "dev", "app#2")).stdout);
+  reply("CLOSED", "OPEN");
+  const { id } = await queue("app#1");
+  const blocked = await until(id, (run) => run.poll?.result === "blocked");
+  assert.equal(blocked.poll?.nextCheck, epoch + 60000);
+  assert.deepEqual(blocked.poll?.blockers, ["example/lib#2"]);
+  assert.match(calls()[0]!, /blockedBy.*owner=example.*repo=app.*number=1/);
+  reply("UNKNOWN");
+  time(60);
+  assert.equal((await until(id, (run) => run.poll?.result === "unknown")).poll?.blockers, undefined);
+  writeFileSync(path("fail"), "");
+  writeFileSync(path("response"), "HTTP/2.0 429 Too Many Requests\r\nRetry-After: 300\r\n\r\n{}");
+  time(120);
+  const error = await until(id, (run) => run.poll?.result === "error");
+  assert.equal(error.poll?.nextCheck, epoch + 420000);
+  writeFileSync(path("response"), "HTTP/2.0 503 Unavailable\r\n\r\n{}");
+  time(420);
+  const retry = await until(id, (run) => run.poll?.failures === 2);
+  assert.equal(retry.poll?.nextCheck, epoch + 660000);
+  await cli("stop");
+  renameSync(path("fail"), path("ok"));
+  reply("CLOSED", "CLOSED");
+  time(659);
+  assert.equal((await until(id, (run) => run.status === "wait")).sessionId, "");
+  assert.equal(calls().length, 4);
+  assert.ok(!existsSync(join(workspace, ".factory/runs", id, "steps/implement")));
+  time(660);
+  await until(id, (run) => run.status === "done");
+  time(900);
+  const list = JSON.parse((await cli("list")).stdout);
+  assert.equal(list.length, 2);
+  assert.equal(list[1].id, paused.id);
+  assert.equal(list[1].status, undefined);
+  assert.equal(calls().length, 5);
+});
 
-test("restart preserves the Review target, Step cursor, override and following barriers", async t => {
-  const { workspace, cli, configure, calls, time, queue, reply, until } = setup(t)
-  const cwd = join(workspace, "example/app")
-  execFileSync("git", ["config", `url.${cwd}.insteadOf`, "https://github.com/example/app.git"], { cwd })
-  execFileSync("git", ["update-ref", "refs/pull/42/head", "HEAD"], { cwd })
-  configure({ dev: { ...dev, params: { issue: dev.params.issue, change: { type: "pr" } }, key: ["change"],
-    items: [...dev.items, { ...wait, intervalSeconds: 7 },
-    { kind: "step", name: "review", prompt: "/review" }, wait, { kind: "gate", name: "trust" },
-    { kind: "step", name: "post", prompt: "/post" }] } })
-  reply("OPEN")
-  const { id } = await queue("app#1", "https://github.com/example/app/pull/42")
-  const before = await until(id, run => run.poll?.result === "blocked")
-  assert.equal(before.poll?.nextCheck, epoch + 7000)
-  await cli("stop")
-  configure({ dev })
-  reply()
-  time(7)
-  const after = await until(id, run => run.status === "gate")
-  assert.equal(after.reviewTarget, "example/app#42")
-  assert.equal(after.runId, before.runId)
-  assert.equal(after.steps![0]!.sessionId, before.sessionId)
-  assert.deepEqual(after.steps!.map(s => s.status), ["done", "done", "pending"])
-  assert.equal(after.steps![1]!.attempts.length, 0)
-  assert.equal(calls().length, 3)
-})
+test("restart preserves the Review target, Step cursor, override and following barriers", async (t) => {
+  const { workspace, cli, configure, calls, time, queue, reply, until } = setup(t);
+  const cwd = join(workspace, "example/app");
+  execFileSync("git", ["config", `url.${cwd}.insteadOf`, "https://github.com/example/app.git"], { cwd });
+  execFileSync("git", ["update-ref", "refs/pull/42/head", "HEAD"], { cwd });
+  configure({
+    dev: {
+      ...dev,
+      params: { issue: dev.params.issue, change: { type: "pr" } },
+      key: ["change"],
+      items: [
+        ...dev.items,
+        { ...wait, intervalSeconds: 7 },
+        { kind: "step", name: "review", prompt: "/review" },
+        wait,
+        { kind: "gate", name: "trust" },
+        { kind: "step", name: "post", prompt: "/post" },
+      ],
+    },
+  });
+  reply("OPEN");
+  const { id } = await queue("app#1", "https://github.com/example/app/pull/42");
+  const before = await until(id, (run) => run.poll?.result === "blocked");
+  assert.equal(before.poll?.nextCheck, epoch + 7000);
+  await cli("stop");
+  configure({ dev });
+  reply();
+  time(7);
+  const after = await until(id, (run) => run.status === "gate");
+  assert.equal(after.reviewTarget, "example/app#42");
+  assert.equal(after.runId, before.runId);
+  assert.equal(after.steps![0]!.sessionId, before.sessionId);
+  assert.deepEqual(
+    after.steps!.map((s) => s.status),
+    ["done", "done", "pending"],
+  );
+  assert.equal(after.steps![1]!.attempts.length, 0);
+  assert.equal(calls().length, 3);
+});
 
-test("in-flight checks do not overlap or advance a cancelled Run", async t => {
-  const { cli, path, time, calls, queue, reply, until } = setup(t)
-  writeFileSync(path("hold"), "")
-  reply()
-  const { id } = await queue("app#1")
-  await until(id, () => calls().length === 1)
-  time(600)
-  await cli("cancel", id)
-  renameSync(path("hold"), path("release"))
-  assert.equal((await until(id, run => run.status === "cancelled")).sessionId, "")
-  assert.equal(calls().length, 1)
-})
+test("in-flight checks do not overlap or advance a cancelled Run", async (t) => {
+  const { cli, path, time, calls, queue, reply, until } = setup(t);
+  writeFileSync(path("hold"), "");
+  reply();
+  const { id } = await queue("app#1");
+  await until(id, () => calls().length === 1);
+  time(600);
+  await cli("cancel", id);
+  renameSync(path("hold"), path("release"));
+  assert.equal((await until(id, (run) => run.status === "cancelled")).sessionId, "");
+  assert.equal(calls().length, 1);
+});
 
-test("partial reads cannot clear a terminal Wait and rate resets survive restart", async t => {
-  const { configure, cli, path, time, queue, reply, until, calls } = setup(t)
-  configure({ dev: { ...dev, items: [...dev.items, wait] } })
-  const blockedBy = { totalCount: 1, pageInfo: { hasNextPage: false }, nodes: [] }
-  writeFileSync(path("response"), "HTTP/2.0 200 OK\n\n" +
-    JSON.stringify({ data: { repository: { issue: { blockedBy } } } }))
-  const { id } = await queue("app#1")
-  const before = await until(id, run => run.poll?.result === "unknown")
-  writeFileSync(path("response"), `HTTP/2.0 403 Forbidden\nX-RateLimit-Remaining: 0\nX-RateLimit-Reset: ${epoch / 1000 + 600}\n\n{}`)
-  time(60)
-  const limited = await until(id, run => run.poll?.result === "error")
-  assert.equal(limited.poll?.nextCheck, epoch + 600000)
-  await cli("stop")
-  reply()
-  time(601)
-  const done = await until(id, run => run.status === "done")
-  assert.equal(done.sessionId, before.sessionId)
-  assert.equal(done.handoff, before.steps![0]!.handoff)
-  assert.equal(calls().length, 3)
-})
+test("partial reads cannot clear a terminal Wait and rate resets survive restart", async (t) => {
+  const { configure, cli, path, time, queue, reply, until, calls } = setup(t);
+  configure({ dev: { ...dev, items: [...dev.items, wait] } });
+  const blockedBy = { totalCount: 1, pageInfo: { hasNextPage: false }, nodes: [] };
+  writeFileSync(
+    path("response"),
+    "HTTP/2.0 200 OK\n\n" + JSON.stringify({ data: { repository: { issue: { blockedBy } } } }),
+  );
+  const { id } = await queue("app#1");
+  const before = await until(id, (run) => run.poll?.result === "unknown");
+  writeFileSync(
+    path("response"),
+    `HTTP/2.0 403 Forbidden\nX-RateLimit-Remaining: 0\nX-RateLimit-Reset: ${epoch / 1000 + 600}\n\n{}`,
+  );
+  time(60);
+  const limited = await until(id, (run) => run.poll?.result === "error");
+  assert.equal(limited.poll?.nextCheck, epoch + 600000);
+  await cli("stop");
+  reply();
+  time(601);
+  const done = await until(id, (run) => run.status === "done");
+  assert.equal(done.sessionId, before.sessionId);
+  assert.equal(done.handoff, before.steps![0]!.handoff);
+  assert.equal(calls().length, 3);
+});
 
-test("validate the interval and poll the selected required Jira work-item", async t => {
-  const { configure, queue, calls, until, path } = setup(t)
+test("validate the interval and poll the selected required Jira work-item", async (t) => {
+  const { configure, queue, calls, until, path } = setup(t);
   for (const intervalSeconds of [0, -1, 1.5]) {
-    configure({ dev: { ...dev, items: [{ ...wait, intervalSeconds }, ...dev.items] } })
-    await assert.rejects(queue("app#1"), /intervalSeconds/)
+    configure({ dev: { ...dev, items: [{ ...wait, intervalSeconds }, ...dev.items] } });
+    await assert.rejects(queue("app#1"), /intervalSeconds/);
   }
-  const params = { ...dev.params, target: { type: "work-item" } }
-  configure({ dev: { ...dev, params, items: [wait, ...dev.items] } })
-  await assert.rejects(queue("app#1", "", "ABC-1"), /required work-item/)
-  configure({ dev: { ...dev, params, items: [{ ...wait, issue: "target" }, ...dev.items] } })
-  writeFileSync(path("jira"), JSON.stringify({ key: "ABC-1", fields: { issuelinks: [] } }))
-  const { id } = await queue("app#1", "", "ABC-1")
-  await until(id, run => run.status === "done")
-  assert.deepEqual(calls(), ["jira workitem view ABC-1 --json --fields issuelinks"])
-})
+  const params = { ...dev.params, target: { type: "work-item" } };
+  configure({ dev: { ...dev, params, items: [wait, ...dev.items] } });
+  await assert.rejects(queue("app#1", "", "ABC-1"), /required work-item/);
+  configure({ dev: { ...dev, params, items: [{ ...wait, issue: "target" }, ...dev.items] } });
+  writeFileSync(path("jira"), JSON.stringify({ key: "ABC-1", fields: { issuelinks: [] } }));
+  const { id } = await queue("app#1", "", "ABC-1");
+  await until(id, (run) => run.status === "done");
+  assert.deepEqual(calls(), ["jira workitem view ABC-1 --json --fields issuelinks"]);
+});
 
-test("Jira resumes only after every blocker is Done and leaves paused requests alone", async t => {
-  const { cli, queue, calls, until, path, time, workspace } = setup(t)
-  const paused = JSON.parse((await cli("queue", "--paused", "dev", "ABC-2")).stdout)
-  const type = { inward: "is blocked by", outward: "blocks" }
-  const blocker = (key?: string, issue = "ABC-3") => ({ type, inwardIssue: { key: issue, fields: { status: { name: "Closed", statusCategory: { key } } } } })
+test("Jira resumes only after every blocker is Done and leaves paused requests alone", async (t) => {
+  const { cli, queue, calls, until, path, time, workspace } = setup(t);
+  const paused = JSON.parse((await cli("queue", "--paused", "dev", "ABC-2")).stdout);
+  const type = { inward: "is blocked by", outward: "blocks" };
+  const blocker = (key?: string, issue = "ABC-3") => ({
+    type,
+    inwardIssue: { key: issue, fields: { status: { name: "Closed", statusCategory: { key } } } },
+  });
   function reply(issuelinks?: object[]) {
-    writeFileSync(path("jira"), JSON.stringify({ key: "ABC-1", fields: { issuelinks } }))
+    writeFileSync(path("jira"), JSON.stringify({ key: "ABC-1", fields: { issuelinks } }));
   }
-  reply([blocker("done", "ABC-4"), blocker("indeterminate"), blocker("new", "ABC-5")])
-  const { id, runId } = await queue("ABC-1")
-  const held = await until(id, run => run.poll?.result === "blocked")
-  assert.equal(held.hold?.issue, "ABC-1")
-  assert.deepEqual(held.poll?.blockers, ["ABC-3", "ABC-5"])
-  assert.equal(held.sessionId, "")
-  reply([blocker()])
-  time(60)
-  await until(id, run => run.poll?.result === "unknown")
-  reply()
-  time(120)
-  await until(id, run => run.poll?.result === "unknown" && run.poll.nextCheck === epoch + 180000)
-  writeFileSync(path("fail"), "")
-  reply([])
-  time(180)
-  await until(id, run => run.poll?.result === "error")
-  await cli("stop")
-  renameSync(path("fail"), path("ok"))
-  reply([blocker("done"), { type, outwardIssue: {} }, { type: { inward: "relates to" }, inwardIssue: {} }])
-  time(299)
-  assert.equal((await until(id, run => run.status === "wait")).sessionId, "")
-  assert.ok(!existsSync(join(workspace, ".factory/runs", runId, "steps/implement")))
-  assert.equal(calls().length, 4)
-  time(300)
-  const done = await until(id, run => run.status === "done")
-  assert.equal(done.runId, runId)
-  assert.match(done.steps![0]!.handoff!, /No changes needed/)
-  const list = JSON.parse((await cli("list")).stdout)
-  assert.equal(list.length, 2)
-  assert.equal(list[1].id, paused.id)
-  assert.equal(list[1].status, undefined)
-  assert.equal(calls().length, 5)
-})
+  reply([blocker("done", "ABC-4"), blocker("indeterminate"), blocker("new", "ABC-5")]);
+  const { id, runId } = await queue("ABC-1");
+  const held = await until(id, (run) => run.poll?.result === "blocked");
+  assert.equal(held.hold?.issue, "ABC-1");
+  assert.deepEqual(held.poll?.blockers, ["ABC-3", "ABC-5"]);
+  assert.equal(held.sessionId, "");
+  reply([blocker()]);
+  time(60);
+  await until(id, (run) => run.poll?.result === "unknown");
+  reply();
+  time(120);
+  await until(id, (run) => run.poll?.result === "unknown" && run.poll.nextCheck === epoch + 180000);
+  writeFileSync(path("fail"), "");
+  reply([]);
+  time(180);
+  await until(id, (run) => run.poll?.result === "error");
+  await cli("stop");
+  renameSync(path("fail"), path("ok"));
+  reply([blocker("done"), { type, outwardIssue: {} }, { type: { inward: "relates to" }, inwardIssue: {} }]);
+  time(299);
+  assert.equal((await until(id, (run) => run.status === "wait")).sessionId, "");
+  assert.ok(!existsSync(join(workspace, ".factory/runs", runId, "steps/implement")));
+  assert.equal(calls().length, 4);
+  time(300);
+  const done = await until(id, (run) => run.status === "done");
+  assert.equal(done.runId, runId);
+  assert.match(done.steps![0]!.handoff!, /No changes needed/);
+  const list = JSON.parse((await cli("list")).stdout);
+  assert.equal(list.length, 2);
+  assert.equal(list[1].id, paused.id);
+  assert.equal(list[1].status, undefined);
+  assert.equal(calls().length, 5);
+});
 
-test("a changed Wait PR blocks resume after restart until fresh verification succeeds", async t => {
-  const { cli, configure, path, time, queue, reply, until } = setup(t)
-  const merged = { kind: "wait", condition: "merged", pr: "https://github.com/example/app/pull/42" }
-  configure({ dev: { ...dev, items: [wait, ...dev.items, merged] } })
-  reply("OPEN")
-  const { id } = await queue("app#1")
-  await until(id, r => r.poll?.result === "blocked")
-  await cli("stop")
-  configure({ dev })
-  const gh = readFileSync(path("gh"), "utf8")
-  writeFileSync(path("gh"), gh.replace('"number":42', '"number":43'))
-  reply()
-  time(60)
-  const held = await until(id, r => r.poll?.result === "error")
-  assert.match(held.poll!.error!, /example\/app#42.*wrong PR number/)
-  assert.equal(held.sessionId, "")
-  assert.equal(held.poll?.nextCheck, epoch + 180000)
-  writeFileSync(path("gh"), gh)
-  time(180)
-  await until(id, r => r.steps[0]?.status === "done")
-})
+test("a changed Wait PR blocks resume after restart until fresh verification succeeds", async (t) => {
+  const { cli, configure, path, time, queue, reply, until } = setup(t);
+  const merged = { kind: "wait", condition: "merged", pr: "https://github.com/example/app/pull/42" };
+  configure({ dev: { ...dev, items: [wait, ...dev.items, merged] } });
+  reply("OPEN");
+  const { id } = await queue("app#1");
+  await until(id, (r) => r.poll?.result === "blocked");
+  await cli("stop");
+  configure({ dev });
+  const gh = readFileSync(path("gh"), "utf8");
+  writeFileSync(path("gh"), gh.replace('"number":42', '"number":43'));
+  reply();
+  time(60);
+  const held = await until(id, (r) => r.poll?.result === "error");
+  assert.match(held.poll!.error!, /example\/app#42.*wrong PR number/);
+  assert.equal(held.sessionId, "");
+  assert.equal(held.poll?.nextCheck, epoch + 180000);
+  writeFileSync(path("gh"), gh);
+  time(180);
+  await until(id, (r) => r.steps[0]?.status === "done");
+});
 
-test("a failed resume backs off and retries until the Run can start", async t => {
-  const { workspace, time, queue, reply, until } = setup(t)
-  reply("OPEN")
-  const { id } = await queue("app#1")
-  await until(id, run => run.poll?.result === "blocked")
-  renameSync(workspace, `${workspace}.moved`)
-  reply()
-  time(60)
-  const first = await until(id, run => run.poll?.result === "error")
-  assert.match(first.poll!.error!, /Cannot resume/)
-  assert.equal(first.poll?.nextCheck, epoch + 180000)
-  time(180)
-  assert.equal((await until(id, run => run.poll?.failures === 2)).poll?.nextCheck, epoch + 420000)
-  renameSync(`${workspace}.moved`, workspace)
-  time(420)
-  await until(id, run => run.status === "done")
-})
+test("a failed resume backs off and retries until the Run can start", async (t) => {
+  const { workspace, time, queue, reply, until } = setup(t);
+  reply("OPEN");
+  const { id } = await queue("app#1");
+  await until(id, (run) => run.poll?.result === "blocked");
+  renameSync(workspace, `${workspace}.moved`);
+  reply();
+  time(60);
+  const first = await until(id, (run) => run.poll?.result === "error");
+  assert.match(first.poll!.error!, /Cannot resume/);
+  assert.equal(first.poll?.nextCheck, epoch + 180000);
+  time(180);
+  assert.equal((await until(id, (run) => run.poll?.failures === 2)).poll?.nextCheck, epoch + 420000);
+  renameSync(`${workspace}.moved`, workspace);
+  time(420);
+  await until(id, (run) => run.status === "done");
+});

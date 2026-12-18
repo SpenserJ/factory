@@ -1,393 +1,569 @@
-import { randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs"
-import { isAbsolute, join } from "node:path"
-import { draft, needs, paused, pendingGate, restoreRun, serializeRun, type Batch, type Decision,
-  type RequestRecord, type Run, type Selections } from "@factory/shared"
-import { home, runDir } from "@factory/shared/local"
-import { failed, prepare } from "./run.ts"
-import { removeWorkspace } from "./workspace.ts"
-import { blockers } from "./blockers.ts"
-import { childTickets, mapRef } from "./wayfinder.ts"
-import { backoff, schedule } from "./scheduler.ts"
-import { dispatch, enqueue, mergeState, watchedPr } from "./merge.ts"
-import { MissingPullInputsError } from "./run-inputs.ts"
+import { randomUUID } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { isAbsolute, join } from "node:path";
+import {
+  draft,
+  needs,
+  paused,
+  pendingGate,
+  restoreRun,
+  serializeRun,
+  type Batch,
+  type Decision,
+  type RequestRecord,
+  type Run,
+  type Selections,
+} from "@factory/shared";
+import { home, runDir } from "@factory/shared/local";
+import { failed, prepare } from "./run.ts";
+import { removeWorkspace } from "./workspace.ts";
+import { blockers } from "./blockers.ts";
+import { childTickets, mapRef } from "./wayfinder.ts";
+import { backoff, schedule } from "./scheduler.ts";
+import { dispatch, enqueue, mergeState, watchedPr } from "./merge.ts";
+import { MissingPullInputsError } from "./run-inputs.ts";
+import { collectFeedback, discussion } from "./feedback.ts";
 
-const file = join(home, "paused.json")
+const file = join(home, "paused.json");
 
 function contains(root: string, path?: string) {
-  return path === root || path?.startsWith(`${root}/`)
+  return path === root || path?.startsWith(`${root}/`);
 }
 
 export function replace(path: string, body: string) {
-  const tmp = `${path}.${randomUUID()}`
-  writeFileSync(tmp, body, { mode: 0o600, flag: "wx" })
-  renameSync(tmp, path)
+  const tmp = `${path}.${randomUUID()}`;
+  writeFileSync(tmp, body, { mode: 0o600, flag: "wx" });
+  renameSync(tmp, path);
 }
 
-export function createTasks(notify: (data?: string) => void, signal: AbortSignal, finish: (run: Run) => void,
+export function createTasks(
+  notify: (data?: string) => void,
+  signal: AbortSignal,
+  finish: (run: Run) => void,
   activate: (id: string, session: Awaited<ReturnType<typeof prepare>>) => void,
-  alert: (kind: string, count: number) => void) {
-  let records: RequestRecord[]
-  const runs = new Map<string, Run>()
-  const history = new Map<string, Run[]>()
-  const starting = new Map<RequestRecord, string | undefined>()
-  const isStarting = (record: RequestRecord) => [...starting.keys()].some(r => r.id === record.id)
-  const archiving = new Set<string>()
-  const checks = new Map<string, AbortController>()
+  alert: (kind: string, count: number) => void,
+) {
+  let records: RequestRecord[];
+  const runs = new Map<string, Run>();
+  const history = new Map<string, Run[]>();
+  const starting = new Map<RequestRecord, string | undefined>();
+  const isStarting = (record: RequestRecord) => [...starting.keys()].some((r) => r.id === record.id);
+  const archiving = new Set<string>();
+  const checks = new Map<string, AbortController>();
 
   function watchingGate(run: Run) {
-    return run.hold?.active && pendingGate(run.batch)
+    return run.hold?.active && pendingGate(run.batch);
   }
 
   function intervene(run: Run, reason: string) {
-    const error = run.hold?.pr ? `${run.hold.pr}: PR ${reason}. Resolve and Retry.` :
-      "No recorded Task PR. Requeue with a PR Step or explicit PR."
-    const next: Run = { ...run, status: "failed", error, poll: undefined, batch: undefined,
-      hold: { ...run.hold!, intervention: run.status } }
-    saveRun(next)
-    return next
+    const error = run.hold?.pr
+      ? `${run.hold.pr}: PR ${reason}. Resolve and Retry.`
+      : "No recorded Task PR. Requeue with a PR Step or explicit PR.";
+    const next: Run = {
+      ...run,
+      status: "failed",
+      error,
+      poll: undefined,
+      batch: undefined,
+      hold: { ...run.hold!, intervention: run.status },
+    };
+    saveRun(next);
+    return next;
   }
 
   async function advance(run: Run) {
-    const after = run.hold!.after
-    const [hold, ...remainingHolds] = run.remainingHolds
-    const steps = run.hold?.active ? run.steps.map(s =>
-      s.name === run.step && s.status !== "done" ? { ...s, status: "cancelled" as const } : s) : run.steps
-    const advanced = { ...run, hold, remainingHolds, steps, poll: undefined, error: undefined,
-      batch: run.hold?.active ? undefined : run.batch }
-    const next = steps[after]
-    if (hold?.after === after) saveRun({ ...advanced, status: hold.kind }, "advance")
-    else if (!next) finish({ ...advanced, status: "done", handoff: steps.findLast(s => s.status === "done")?.handoff })
-    else return kickoff({ ...advanced, status: "wait", step: next.name })
-    return runs.get(run.id)!
+    const after = run.hold!.after;
+    const [hold, ...remainingHolds] = run.remainingHolds;
+    const steps = run.hold?.active
+      ? run.steps.map((s) => (s.name === run.step && s.status !== "done" ? { ...s, status: "cancelled" as const } : s))
+      : run.steps;
+    const advanced = {
+      ...run,
+      hold,
+      remainingHolds,
+      steps,
+      poll: undefined,
+      error: undefined,
+      batch: run.hold?.active ? undefined : run.batch,
+    };
+    const next = steps[after];
+    if (hold?.after === after) saveRun({ ...advanced, status: hold.kind }, "advance");
+    else if (!next)
+      finish({ ...advanced, status: "done", handoff: steps.findLast((s) => s.status === "done")?.handoff });
+    else return kickoff({ ...advanced, status: "wait", step: next.name });
+    return runs.get(run.id)!;
   }
 
   function watch(run: Run) {
-    checks.get(run.id)?.abort()
-    checks.delete(run.id)
-    const { hold: current, remainingHolds: later, steps } = run
-    const issue = current?.issue
-    const map = current?.label === "map-clear"
-    const merge = current?.kind === "wait" && current.label === "merged"
-    if ((run.status !== "wait" && !watchingGate(run)) || !current ||
-        (!merge && ((!map && current.label !== "issue-unblocked") || !issue)) ||
-        !later || !steps?.length || records.some(r => r.id === run.id && r.number > run.number)) return
-    const controller = new AbortController()
-    checks.set(run.id, controller)
-    const polling = AbortSignal.any([signal, controller.signal])
-    const previous = run.poll?.result === "open" && !current.active && current.pending?.length ?
-      { ...run.poll, nextCheck: Math.min(run.poll.nextCheck, ...current.pending.map(p => p.due)) } : run.poll
-    void schedule(polling, previous, current.intervalSeconds, async () =>
-      merge ? mergeState(current.pr, polling) : blockers(issue!, polling, map)).then(async poll => {
-      if (polling.aborted || runs.get(run.id) !== run) return
-      if (poll.result === "closed" || poll.result === "missing" || poll.result === "unverifiable") {
-        intervene(run, poll.result)
-        return
-      }
-      const reaction = poll.result === "open" && !current.active ? dispatch(run, current) : undefined
-      if (poll.result !== "clear" && !reaction) {
-        saveRun({ ...run, poll: Array.isArray(poll.result)
-          ? { ...poll, result: "blocked", blockers: poll.result }
-          : { ...poll, result: poll.result } })
-        return
-      }
-      try {
-        if (reaction) await kickoff(reaction)
-        else await advance(run)
-      } catch (error) {
-        if (polling.aborted) return
-        if (error instanceof MissingPullInputsError) {
-          const next: Run = { ...run, status: "failed", error: error.message, poll: undefined, batch: undefined,
-            hold: { ...run.hold!, intervention: run.status } }
-          saveRun(next)
-          return
-        }
-        const failures = (run.poll?.failures ?? 0) + 1
-        saveRun({ ...runs.get(run.id)!, poll: { result: "error", error: `Cannot resume: ${error}`, failures,
-          nextCheck: backoff(current.intervalSeconds, failures) } })
-      }
-    }).catch(error => {
-      if (!polling.aborted) console.error(error)
+    checks.get(run.id)?.abort();
+    checks.delete(run.id);
+    const { hold: current, remainingHolds: later, steps } = run;
+    const issue = current?.issue;
+    const map = current?.label === "map-clear";
+    const merge = current?.kind === "wait" && current.label === "merged";
+    if (
+      (run.status !== "wait" && !watchingGate(run)) ||
+      !current ||
+      (!merge && ((!map && current.label !== "issue-unblocked") || !issue)) ||
+      !later ||
+      !steps?.length ||
+      records.some((r) => r.id === run.id && r.number > run.number)
+    )
+      return;
+    const controller = new AbortController();
+    checks.set(run.id, controller);
+    const polling = AbortSignal.any([signal, controller.signal]);
+    const previous =
+      run.poll?.result === "open" && !current.active && current.pending?.length
+        ? { ...run.poll, nextCheck: Math.min(run.poll.nextCheck, ...current.pending.map((p) => p.due)) }
+        : run.poll;
+    let events: Awaited<ReturnType<typeof discussion>> | undefined;
+    void schedule(polling, previous, current.intervalSeconds, async () => {
+      if (!merge) return blockers(issue!, polling, map);
+      const state = await mergeState(current.pr, polling);
+      if (state === "open" && current.reactions?.some((r) => r.event === "review-feedback"))
+        events = await discussion(current.pr!, polling);
+      return state;
     })
+      .then(async (poll) => {
+        if (polling.aborted || runs.get(run.id) !== run) return;
+        if (poll.result === "closed" || poll.result === "missing" || poll.result === "unverifiable") {
+          intervene(run, poll.result);
+          return;
+        }
+        const hold = events ? collectFeedback(run, events) : current;
+        const reaction = poll.result === "open" && !hold.active ? dispatch(run, hold) : undefined;
+        if (poll.result !== "clear" && !reaction) {
+          saveRun(
+            {
+              ...run,
+              hold,
+              poll: Array.isArray(poll.result)
+                ? { ...poll, result: "blocked", blockers: poll.result }
+                : { ...poll, result: poll.result },
+            },
+            "event",
+          );
+          return;
+        }
+        try {
+          if (reaction) {
+            const active = reaction.hold.active;
+            if (active.event === "review-feedback" && events)
+              replace(join(run.workspace, `.factory/runs/${run.runId}/${active.name}.json`), JSON.stringify(events));
+            await kickoff(reaction);
+          } else await advance(run);
+        } catch (error) {
+          if (polling.aborted) return;
+          if (error instanceof MissingPullInputsError) {
+            const next: Run = {
+              ...run,
+              status: "failed",
+              error: error.message,
+              poll: undefined,
+              batch: undefined,
+              hold: { ...run.hold!, intervention: run.status },
+            };
+            saveRun(next);
+            return;
+          }
+          const failures = (run.poll?.failures ?? 0) + 1;
+          saveRun({
+            ...runs.get(run.id)!,
+            poll: {
+              result: "error",
+              error: `Cannot resume: ${error}`,
+              failures,
+              nextCheck: backoff(current.intervalSeconds, failures),
+            },
+          });
+        }
+      })
+      .catch((error) => {
+        if (!polling.aborted) console.error(error);
+      });
   }
 
   function save(next: typeof records) {
-    replace(file, JSON.stringify(next))
-    records = next
-    notify()
+    replace(file, JSON.stringify(next));
+    records = next;
+    notify();
   }
 
   function remember(run: Run) {
-    const last = runs.get(run.id)
+    const last = runs.get(run.id);
     if (last && last.number !== run.number) {
-      const older = history.get(run.id) ?? []
-      older.push(last.number < run.number ? last : run)
-      history.set(run.id, older.sort((a, b) => b.number - a.number))
-      if (last.number > run.number) return
+      const older = history.get(run.id) ?? [];
+      older.push(last.number < run.number ? last : run);
+      history.set(
+        run.id,
+        older.sort((a, b) => b.number - a.number),
+      );
+      if (last.number > run.number) return;
     }
-    runs.set(run.id, run)
+    runs.set(run.id, run);
   }
 
   function stamp(run: Run, now: number, previous?: Run) {
-    run.updatedAt = now
-    run.waitingSince = Object.fromEntries(needs(run).map(({ id }) => [id, previous?.waitingSince?.[id] ?? now]))
+    run.updatedAt = now;
+    run.waitingSince = Object.fromEntries(needs(run).map(({ id }) => [id, previous?.waitingSince?.[id] ?? now]));
   }
 
   function persist(run: Run) {
-    replace(join(runDir, `${run.runId}.json`), serializeRun(run))
+    replace(join(runDir, `${run.runId}.json`), serializeRun(run));
   }
 
   function queueChildren(run: Run) {
-    if (!run.wayfinder || run.batch?.phase !== "complete") return
-    const map = run.params.map ?? mapRef(run.batch)
-    if (!map) return
-    const reserved = [...records, ...starting.keys(), ...runs.values()]
-    const children = childTickets(run.batch).filter(ticket => !reserved.some(r =>
-      r.pipeline === "ticket" && r.key.map === map && r.key.ticket === ticket))
+    if (!run.wayfinder || run.batch?.phase !== "complete") return;
+    const map = run.params.map ?? mapRef(run.batch);
+    if (!map) return;
+    const reserved = [...records, ...starting.keys(), ...runs.values()];
+    const children = childTickets(run.batch).filter(
+      (ticket) => !reserved.some((r) => r.pipeline === "ticket" && r.key.map === map && r.key.ticket === ticket),
+    );
     // Reserve the whole batch before recording completion. Reconciliation after a crash finds the same keys.
-    if (children.length) save([...records, ...children.map(ticket => ({
-      id: randomUUID(), number: 1, pipeline: "ticket", wayfinder: "ticket" as const,
-      params: { map, ticket }, key: { map, ticket },
-    }))])
+    if (children.length)
+      save([
+        ...records,
+        ...children.map((ticket) => ({
+          id: randomUUID(),
+          number: 1,
+          pipeline: "ticket",
+          wayfinder: "ticket" as const,
+          params: { map, ticket },
+          key: { map, ticket },
+        })),
+      ]);
   }
 
   function saveRun(run: Run, source: "snapshot" | "event" | "advance" = "snapshot") {
-    const previous = runs.get(run.id)
+    const previous = runs.get(run.id);
     // Session snapshots predate events accepted while the reaction was running.
-    if (source === "snapshot" && previous?.runId === run.runId && previous.hold?.active && run.hold &&
-        (run.hold.active || run.status === "wait" && run.step === previous.step)) {
-      run.hold = { ...run.hold, seen: previous.hold.seen, pending: previous.hold.pending }
+    if (
+      source === "snapshot" &&
+      previous?.runId === run.runId &&
+      previous.hold?.active &&
+      run.hold &&
+      (run.hold.active || (run.status === "wait" && run.step === previous.step))
+    ) {
+      run.hold = { ...run.hold, seen: previous.hold.seen, pending: previous.hold.pending };
     }
     if (run.status === "wait" && run.hold?.label === "merged" && !run.hold.pr)
-      run.hold = { ...run.hold, pr: watchedPr(run) }
-    if (previous?.batch?.phase !== "complete") queueChildren(run)
-    stamp(run, Date.now(), previous)
-    persist(run)
-    remember(run)
-    if (!(source === "event" && isStarting(run)) && (run.status === "wait" || watchingGate(run) || checks.has(run.id))) watch(run)
-    notify()
+      run.hold = { ...run.hold, pr: watchedPr(run) };
+    if (previous?.batch?.phase !== "complete") queueChildren(run);
+    stamp(run, Date.now(), previous);
+    persist(run);
+    remember(run);
+    if (!(source === "event" && isStarting(run)) && (run.status === "wait" || watchingGate(run) || checks.has(run.id)))
+      watch(run);
+    notify();
     for (const { id, kind, count } of needs(run)) {
       // The human already knows about blockers and Steps they stopped.
-      const quiet = kind === "Blocked" || (kind === "Failure" && run.stopped)
-      if (!quiet && previous?.waitingSince?.[id] === undefined) alert(kind, count)
+      const quiet = kind === "Blocked" || (kind === "Failure" && run.stopped);
+      if (!quiet && previous?.waitingSince?.[id] === undefined) alert(kind, count);
     }
   }
 
   function receive(run: Run, event: Parameters<typeof enqueue>[1]) {
-    const hold = run.hold
-    if (!hold || hold.label !== "merged" || (run.status !== "wait" && !hold.active) ||
-        run.status === "cancelled" || hold.intervention || records.some(r => r.id === run.id)) return false
-    const next = enqueue(hold, event)
-    if (next !== hold) saveRun({ ...run, hold: next }, "event")
-    return true
+    const hold = run.hold;
+    if (
+      !hold ||
+      hold.label !== "merged" ||
+      (run.status !== "wait" && !hold.active) ||
+      run.status === "cancelled" ||
+      hold.intervention ||
+      records.some((r) => r.id === run.id)
+    )
+      return false;
+    const next = enqueue(hold, event);
+    if (next !== hold) saveRun({ ...run, hold: next }, "event");
+    return true;
   }
 
-  async function kickoff(record: RequestRecord | Run, path: string | null | undefined = record.workspace, decision?: Decision): Promise<Run> {
+  async function kickoff(
+    record: RequestRecord | Run,
+    path: string | null | undefined = record.workspace,
+    decision?: Decision,
+  ): Promise<Run> {
     try {
-      const last = runs.get(record.id)
-      if (last && path && path !== last.workspace) throw Error("Cannot replace a Task's Workspace")
-      const target = last?.workspace ?? path
-      const workspace = target && isAbsolute(target) ? realpathSync(target) : undefined
-      if (workspace && [...archiving].some(root => contains(root, workspace)))
-        throw Error("Workspace is being archived")
-      starting.set(record, workspace)
+      const last = runs.get(record.id);
+      if (last && path && path !== last.workspace) throw Error("Cannot replace a Task's Workspace");
+      const target = last?.workspace ?? path;
+      const workspace = target && isAbsolute(target) ? realpathSync(target) : undefined;
+      if (workspace && [...archiving].some((root) => contains(root, workspace)))
+        throw Error("Workspace is being archived");
+      starting.set(record, workspace);
       if ("status" in record && record.hold?.intervention) {
-        const step = record.steps.find(s => s.name === record.step)!
-        const next: Run = { ...record, status: record.hold.intervention,
-          generation: (record.generation ?? 0) + 1, error: undefined, batch: step.batch,
-          hold: { ...record.hold, intervention: undefined } }
-        saveRun(next)
-        return next
+        const step = record.steps.find((s) => s.name === record.step)!;
+        const next: Run = {
+          ...record,
+          status: record.hold.intervention,
+          generation: (record.generation ?? 0) + 1,
+          error: undefined,
+          batch: step.batch,
+          hold: { ...record.hold, intervention: undefined },
+        };
+        saveRun(next);
+        return next;
       }
       if ("status" in record && record.hold?.active && record.status !== "wait") {
-        checks.get(record.id)?.abort()
-        const state = await mergeState(record.hold.pr, signal)
+        checks.get(record.id)?.abort();
+        const state = await mergeState(record.hold.pr, signal);
         if (state !== "open") {
-          const latest = runs.get(record.id)!
-          if (state === "clear") return await advance(latest)
-          if (pendingGate(record.batch)) return intervene(latest, state)
-          throw Error(`Cannot resume reaction: PR ${state}`)
+          const latest = runs.get(record.id)!;
+          if (state === "clear") return await advance(latest);
+          if (pendingGate(record.batch)) return intervene(latest, state);
+          throw Error(`Cannot resume reaction: PR ${state}`);
         }
       }
-      const owned = !last && record.workspaceOwnership === "factory" && path === record.workspace
-      const finished = last?.status === "done" ? last : history.get(record.id)?.find(r => r.status === "done")
-      const session = await prepare(record, last?.workspace ?? (owned ? undefined : path ?? undefined), signal,
-        (step, attempt, offset, text) => notify(JSON.stringify({ id: record.id, step, attempt, offset, text })), saveRun,
-        workspace => {
-          record.workspace = workspace
-          record.workspaceOwnership = "factory"
-          save(records.includes(record) ? records : [...records, record])
-        }, last, finished, decision)
+      const owned = !last && record.workspaceOwnership === "factory" && path === record.workspace;
+      const finished = last?.status === "done" ? last : history.get(record.id)?.find((r) => r.status === "done");
+      const session = await prepare(
+        record,
+        last?.workspace ?? (owned ? undefined : (path ?? undefined)),
+        signal,
+        (step, attempt, offset, text) => notify(JSON.stringify({ id: record.id, step, attempt, offset, text })),
+        saveRun,
+        (workspace) => {
+          record.workspace = workspace;
+          record.workspaceOwnership = "factory";
+          save(records.includes(record) ? records : [...records, record]);
+        },
+        last,
+        finished,
+        decision,
+      );
       if (last?.status === "wait" && runs.get(record.id) !== last) {
-        session.close()
-        const latest = runs.get(record.id)!
-        watch(latest)
-        return latest
+        session.close();
+        const latest = runs.get(record.id)!;
+        watch(latest);
+        return latest;
       }
       try {
-        saveRun(session.run)
+        saveRun(session.run);
       } catch (error) {
-        session.close()
-        throw error
+        session.close();
+        throw error;
       }
       // A durable Run supersedes its paused request even if the daemon exits between writes.
       if (records.includes(record)) {
-        records = records.filter(r => r.id !== record.id)
-        try { replace(file, JSON.stringify(records)) } catch (error) { console.error(error) }
+        records = records.filter((r) => r.id !== record.id);
+        try {
+          replace(file, JSON.stringify(records));
+        } catch (error) {
+          console.error(error);
+        }
       }
-      if (session.run.status === "running") activate(record.id, session)
-      return session.run
+      if (session.run.status === "running") activate(record.id, session);
+      return session.run;
     } catch (error) {
       if (records.includes(record)) {
-        const message = error instanceof Error ? error.message : String(error)
-        save(records.map(r => r === record ? { ...record, error: message } : r))
+        const message = error instanceof Error ? error.message : String(error);
+        save(records.map((r) => (r === record ? { ...record, error: message } : r)));
       }
-      throw error
+      throw error;
     } finally {
-      starting.delete(record)
-      const latest = runs.get(record.id)
-      if (latest && watchingGate(latest) && checks.get(record.id)?.signal.aborted) watch(latest)
+      starting.delete(record);
+      const latest = runs.get(record.id);
+      if (latest && watchingGate(latest) && checks.get(record.id)?.signal.aborted) watch(latest);
     }
   }
 
   async function select(run: Run, selections: Selections) {
-    const findings = run.findings
-    if (!findings || !run.reviewTarget || selections.length !== findings.length ||
-        selections.some((s, i) => s.id !== findings[i]?.id)) throw Error("Expected one decision per Finding")
-    const index = run.steps.findIndex(step => step.name === run.step)
-    const source = run.steps[index]!
-    const dir = join(run.workspace, source.folder, source.name)
-    replace(join(dir, "DECISIONS.json"), JSON.stringify(selections))
-    if (selections.some(s => s.action === "ask")) return kickoff({ ...run, selections })
+    const findings = run.findings;
+    if (
+      !findings ||
+      !run.reviewTarget ||
+      selections.length !== findings.length ||
+      selections.some((s, i) => s.id !== findings[i]?.id)
+    )
+      throw Error("Expected one decision per Finding");
+    const index = run.steps.findIndex((step) => step.name === run.step);
+    const source = run.steps[index]!;
+    const dir = join(run.workspace, source.folder, source.name);
+    replace(join(dir, "DECISIONS.json"), JSON.stringify(selections));
+    if (selections.some((s) => s.action === "ask")) return kickoff({ ...run, selections });
 
-    const items = findings.filter((_, i) => selections[i]!.action === "keep").map(f => ({
-      id: f.id, sourceFinding: f.id, content: f.draftComment, why: f.body, location: f.location,
-      ...("surface" in f.location ? {} : { commit: run.startingSha }),
-      target: { kind: "surface" in f.location ? "github-pr-comment" : "github-pr-review-comment",
-        locator: run.reviewTarget },
-    }))
-    let batch: Batch | undefined
+    const items = findings
+      .filter((_, i) => selections[i]!.action === "keep")
+      .map((f) => ({
+        id: f.id,
+        sourceFinding: f.id,
+        content: f.draftComment,
+        why: f.body,
+        location: f.location,
+        ...("surface" in f.location ? {} : { commit: run.startingSha }),
+        target: {
+          kind: "surface" in f.location ? "github-pr-comment" : "github-pr-review-comment",
+          locator: run.reviewTarget,
+        },
+      }));
+    let batch: Batch | undefined;
     if (items.length) {
-      const proposed = draft.parse({ items })
-      replace(join(dir, "DRAFT.json"), JSON.stringify(proposed))
-      batch = { ...proposed, phase: "preview", posted: [] }
+      const proposed = draft.parse({ items });
+      replace(join(dir, "DRAFT.json"), JSON.stringify(proposed));
+      batch = { ...proposed, phase: "preview", posted: [] };
     }
-    const steps = run.steps.map(step => step === source ? { ...step, selections, batch } : step)
-    const next = { ...run, steps, selections, batch, findings: undefined, generation: (run.generation ?? 0) + 1 }
-    if (batch) next.status = "waiting"
-    else if (run.hold?.after === index + 1) next.status = run.hold.kind
-    else if (steps[index + 1]) return kickoff({ ...next, step: steps[index + 1]!.name })
-    else next.status = "done"
-    finish(next)
-    return next
+    const steps = run.steps.map((step) => (step === source ? { ...step, selections, batch } : step));
+    const next = { ...run, steps, selections, batch, findings: undefined, generation: (run.generation ?? 0) + 1 };
+    if (batch) next.status = "waiting";
+    else if (run.hold?.after === index + 1) next.status = run.hold.kind;
+    else if (steps[index + 1]) return kickoff({ ...next, step: steps[index + 1]!.name });
+    else next.status = "done";
+    finish(next);
+    return next;
   }
 
   async function archive(run: Run, action: string, refusal?: string) {
-    if (run.status !== "done" || run.archived || archiving.has(run.workspace) ||
-        isStarting(run) || records.some(r => r.id === run.id) ||
-        (action === "confirm" ? !!run.archiveRefusal : !refusal || refusal !== run.archiveRefusal?.id) ||
-        (action === "delete" && !run.archiveRefusal?.canForce))
-      return "Archive unavailable. Refresh and try again."
-    archiving.add(run.workspace)
+    if (
+      run.status !== "done" ||
+      run.archived ||
+      archiving.has(run.workspace) ||
+      isStarting(run) ||
+      records.some((r) => r.id === run.id) ||
+      (action === "confirm" ? !!run.archiveRefusal : !refusal || refusal !== run.archiveRefusal?.id) ||
+      (action === "delete" && !run.archiveRefusal?.canForce)
+    )
+      return "Archive unavailable. Refresh and try again.";
+    archiving.add(run.workspace);
     try {
       if (action === "cancel") {
-        saveRun({ ...run, archiveRefusal: undefined })
-        return
+        saveRun({ ...run, archiveRefusal: undefined });
+        return;
       }
       if (run.workspaceOwnership === "factory" && action !== "keep") {
-        let failure
+        let failure: Awaited<ReturnType<typeof removeWorkspace>>;
         try {
-          if ([...starting.values()].some(path => contains(run.workspace, path)) ||
-              [...records, ...runs.values()].some(other => other.id !== run.id && !("archived" in other && other.archived) &&
-                contains(run.workspace, other.workspace)))
-            throw Error("Another Task uses this Workspace")
-          failure = await removeWorkspace(run, action === "delete", signal)
+          if (
+            [...starting.values()].some((path) => contains(run.workspace, path)) ||
+            [...records, ...runs.values()].some(
+              (other) =>
+                other.id !== run.id &&
+                !("archived" in other && other.archived) &&
+                contains(run.workspace, other.workspace),
+            )
+          )
+            throw Error("Another Task uses this Workspace");
+          failure = await removeWorkspace(run, action === "delete", signal);
         } catch (error) {
-          failure = { message: error instanceof Error ? error.message : String(error), canForce: false }
+          failure = { message: error instanceof Error ? error.message : String(error), canForce: false };
         }
         if (failure) {
-          saveRun({ ...run, archiveRefusal: { id: randomUUID(), ...failure } })
-          return
+          saveRun({ ...run, archiveRefusal: { id: randomUUID(), ...failure } });
+          return;
         }
       }
-      saveRun({ ...run, archived: true, archiveRefusal: undefined })
+      saveRun({ ...run, archived: true, archiveRefusal: undefined });
     } finally {
-      archiving.delete(run.workspace)
+      archiving.delete(run.workspace);
     }
   }
 
-  function queue({ pipeline, params, key, workspace, reviewTarget, wayfinder, pulls }: Omit<RequestRecord, "id" | "number">,
-    pause: boolean, activationId?: string) {
-    const matches = (r: RequestRecord) => r.pipeline === pipeline && JSON.stringify(r.key) === JSON.stringify(key)
-    if ([...starting.keys()].some(matches)) return "Run in progress"
-    const pending = records.find(matches)
-    if (pending) return `Already paused: ${pending.id}`
-    const existing = [...runs.values()].find(run => !run.archived && matches(run))
-    if (activationId && existing) return "Task already exists"
-    if (existing && archiving.has(existing.workspace)) return "Workspace is being archived"
-    if (existing && (pendingGate(existing.batch) || !["done", "failed", "cancelled"].includes(existing.status))) return "Run in progress"
-    if (existing && workspace && workspace !== existing.workspace) return "Cannot replace a Task's Workspace"
-    const record = { id: existing?.id ?? activationId ?? randomUUID(), number: (existing?.number ?? 0) + 1,
-      pipeline, params, key, reviewTarget, wayfinder, pulls, workspace: existing?.workspace ?? workspace, workspaceOwnership: existing?.workspaceOwnership }
-    if (!pause) return kickoff(record)
-    save([...records, record])
-    return record
+  function queue(
+    { pipeline, params, key, workspace, reviewTarget, wayfinder, pulls }: Omit<RequestRecord, "id" | "number">,
+    pause: boolean,
+    activationId?: string,
+  ) {
+    const matches = (r: RequestRecord) => r.pipeline === pipeline && JSON.stringify(r.key) === JSON.stringify(key);
+    if ([...starting.keys()].some(matches)) return "Run in progress";
+    const pending = records.find(matches);
+    if (pending) return `Already paused: ${pending.id}`;
+    const existing = [...runs.values()].find((run) => !run.archived && matches(run));
+    if (activationId && existing) return "Task already exists";
+    if (existing && archiving.has(existing.workspace)) return "Workspace is being archived";
+    if (existing && (pendingGate(existing.batch) || !["done", "failed", "cancelled"].includes(existing.status)))
+      return "Run in progress";
+    if (existing && workspace && workspace !== existing.workspace) return "Cannot replace a Task's Workspace";
+    const record = {
+      id: existing?.id ?? activationId ?? randomUUID(),
+      number: (existing?.number ?? 0) + 1,
+      pipeline,
+      params,
+      key,
+      reviewTarget,
+      wayfinder,
+      pulls,
+      workspace: existing?.workspace ?? workspace,
+      workspaceOwnership: existing?.workspaceOwnership,
+    };
+    if (!pause) return kickoff(record);
+    save([...records, record]);
+    return record;
   }
 
   function remove(id: string) {
-    if ([...starting.keys()].some(r => r.id === id)) return "starting"
-    const next = records.filter(r => r.id !== id)
+    if ([...starting.keys()].some((r) => r.id === id)) return "starting";
+    const next = records.filter((r) => r.id !== id);
     if (next.length !== records.length) {
-      save(next)
-      return "removed"
+      save(next);
+      return "removed";
     }
   }
 
   function restore() {
-    mkdirSync(runDir, { recursive: true, mode: 0o700 })
+    mkdirSync(runDir, { recursive: true, mode: 0o700 });
     for (const name of readdirSync(runDir)) {
-      if (!name.endsWith(".json")) continue
-      const path = join(runDir, name)
-      const run = restoreRun(readFileSync(path, "utf8"))
+      if (!name.endsWith(".json")) continue;
+      const path = join(runDir, name);
+      const run = restoreRun(readFileSync(path, "utf8"));
       if (!run) {
-        const warning = `Skipping invalid or incompatible Run: ${path}`
-        if (process.send && process.connected) process.send(warning)
-        else console.warn(warning)
-        continue
+        const warning = `Skipping invalid or incompatible Run: ${path}`;
+        if (process.send && process.connected) process.send(warning);
+        else console.warn(warning);
+        continue;
       }
-      if (!run.updatedAt) stamp(run, Math.floor(statSync(path).mtimeMs))
+      if (!run.updatedAt) stamp(run, Math.floor(statSync(path).mtimeMs));
       if (run.status === "running" || (run.status === "waiting" && run.batch?.phase !== "preview"))
-        saveRun(failed(run, "Daemon restarted during Step"))
-      else remember(run)
+        saveRun(failed(run, "Daemon restarted during Step"));
+      else remember(run);
     }
-    records = existsSync(file) ? paused.parse(JSON.parse(readFileSync(file, "utf8")))
-      .filter(r => r.number > (runs.get(r.id)?.number ?? 0)) : []
-    for (const run of runs.values()) watch(run)
+    records = existsSync(file)
+      ? paused.parse(JSON.parse(readFileSync(file, "utf8"))).filter((r) => r.number > (runs.get(r.id)?.number ?? 0))
+      : [];
+    for (const run of runs.values()) watch(run);
   }
 
   function allRuns() {
-    return [...runs.values(), ...[...history.values()].flat()]
+    return [...runs.values(), ...[...history.values()].flat()];
   }
 
   return {
     allRuns,
     saveActivations(run: Run) {
-      const latest = runs.get(run.id)
-      persist(latest?.number === run.number ? latest : run)
+      const latest = runs.get(run.id);
+      persist(latest?.number === run.number ? latest : run);
     },
     reservations: () => [...starting.keys(), ...records, ...allRuns()],
-    restore, queue, remove, kickoff, select, archive, saveRun, isStarting, receive,
+    restore,
+    queue,
+    remove,
+    kickoff,
+    select,
+    archive,
+    saveRun,
+    isStarting,
+    receive,
     paused: () => records,
     list: () => [
-      ...[...runs.values()].filter(run => !run.archived && !records.some(r => r.id === run.id))
-        .map(run => ({ ...run, history: history.get(run.id) ?? [] })),
-      ...records.map(record => {
-        const last = runs.get(record.id)
-        return last ? { ...record, history: [last, ...history.get(record.id) ?? []] } : record
+      ...[...runs.values()]
+        .filter((run) => !run.archived && !records.some((r) => r.id === run.id))
+        .map((run) => ({ ...run, history: history.get(run.id) ?? [] })),
+      ...records.map((record) => {
+        const last = runs.get(record.id);
+        return last ? { ...record, history: [last, ...(history.get(record.id) ?? [])] } : record;
       }),
     ],
     history: (id: string) => history.get(id) ?? [],
     run: (id: string) => runs.get(id),
-    request: (id: string) => records.find(r => r.id === id),
-  }
+    request: (id: string) => records.find((r) => r.id === id),
+  };
 }

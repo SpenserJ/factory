@@ -1,81 +1,119 @@
-import { z } from "zod"
-import { question } from "./questions.ts"
-import { batch, pendingGate } from "./posts.ts"
-import { reaction, reactionEvent, trigger } from "./pipelines.ts"
-import { findings, selections } from "./findings.ts"
+import { z } from "zod";
+import { question } from "./questions.ts";
+import { batch, pendingGate } from "./posts.ts";
+import { reaction, reactionEvent, trigger } from "./pipelines.ts";
+import { findings, selections } from "./findings.ts";
 
-const workspace = z.string().trim().min(1).optional()
-export const start = z.strictObject({ workspace: workspace.nullable() })
-export const input = z.strictObject({ workspace, pipeline: z.string(), args: z.array(z.string()) })
+const workspace = z.string().trim().min(1).optional();
+export const start = z.strictObject({ workspace: workspace.nullable() });
+export const input = z.strictObject({ workspace, pipeline: z.string(), args: z.array(z.string()) });
 const request = z.strictObject({
   wayfinder: z.enum(["chart", "ticket"]).optional(),
   number: z.int().positive().default(1),
   workspace,
   workspaceOwnership: z.enum(["factory", "adopted"]).optional(),
   error: z.string().optional(),
-  id: z.uuid(), pipeline: z.string(), params: z.record(z.string(), z.string()),
+  id: z.uuid(),
+  pipeline: z.string(),
+  params: z.record(z.string(), z.string()),
   key: z.record(z.string(), z.string()),
   reviewTarget: z.string().optional(),
   pulls: z.array(z.string().regex(/^[\w-]+\/[\w.-]+#[1-9]\d*$/)).optional(),
-})
+});
 const activation = z.strictObject({
-  id: z.uuid(), trigger: z.string(), sourceRun: z.uuid(), rule: trigger,
-  selection: z.int().positive().optional(), task: z.uuid().optional(), error: z.string().optional(),
+  id: z.uuid(),
+  trigger: z.string(),
+  sourceRun: z.uuid(),
+  rule: trigger,
+  selection: z.int().positive().optional(),
+  task: z.uuid().optional(),
+  error: z.string().optional(),
   result: z.enum(["pending", "empty", "skipped", "accepted", "failed"]),
-})
-export type Activation = z.infer<typeof activation>
-const status = z.enum(["running", "waiting", "done", "blocked", "failed", "cancelled", "gate", "wait"])
+});
+export type Activation = z.infer<typeof activation>;
+const status = z.enum(["running", "waiting", "done", "blocked", "failed", "cancelled", "gate", "wait"]);
 const attempt = z.strictObject({
-  sessionId: z.string(), error: z.string().optional(), folder: z.string().optional(),
-  status, log: z.string(),
+  sessionId: z.string(),
+  error: z.string().optional(),
+  folder: z.string().optional(),
+  status,
+  log: z.string(),
   handoff: z.string().optional(),
   batch: batch.optional(),
-  findings: findings.optional(), selections: selections.optional(),
-})
+  findings: findings.optional(),
+  selections: selections.optional(),
+});
 const runStep = attempt.extend({
   review: z.boolean().optional(),
   reviewRole: z.enum(["review", "address"]).optional(),
   findingIds: z.array(z.string()).optional(),
-  gate: z.string().optional(), feedback: z.string().optional(),
-  name: z.string(), prompt: z.string(), originalPrompt: z.string(), model: z.string().optional(),
-  skipHandoffs: z.array(z.string()).optional(), contract: z.string().optional(), folder: z.string(),
-  sessionId: z.string().optional(), status: status.or(z.literal("pending")), attempts: z.array(attempt),
-})
-export type RunStep = z.infer<typeof runStep>
+  gate: z.string().optional(),
+  feedback: z.string().optional(),
+  name: z.string(),
+  prompt: z.string(),
+  originalPrompt: z.string(),
+  model: z.string().optional(),
+  skipHandoffs: z.array(z.string()).optional(),
+  contract: z.string().optional(),
+  folder: z.string(),
+  sessionId: z.string().optional(),
+  status: status.or(z.literal("pending")),
+  attempts: z.array(attempt),
+});
+export type RunStep = z.infer<typeof runStep>;
 const hold = z.strictObject({
-  kind: z.enum(["gate", "wait"]), label: z.string(), after: z.int(),
-  pr: z.string().optional(), reactions: z.array(reaction).optional(),
-  pending: z.array(z.strictObject({ event: reactionEvent.shape.event, ids: z.array(z.string()), due: z.number() })).optional(),
+  kind: z.enum(["gate", "wait"]),
+  label: z.string(),
+  after: z.int(),
+  pr: z.string().optional(),
+  reactions: z.array(reaction).optional(),
+  pending: z
+    .array(z.strictObject({ event: reactionEvent.shape.event, ids: z.array(z.string()), due: z.number() }))
+    .optional(),
   active: z.strictObject({ event: reactionEvent.shape.event, ids: z.array(z.string()), name: z.string() }).optional(),
   seen: z.array(reactionEvent).optional(),
   intervention: status.optional(),
-  issue: z.string().optional(), intervalSeconds: z.int().positive().optional(),
-})
+  issue: z.string().optional(),
+  intervalSeconds: z.int().positive().optional(),
+});
 const kickoff = request.omit({ error: true }).extend({
   runId: z.uuid(),
-  workspace: z.string(), startingSha: z.string(), brief: z.string(),
+  workspace: z.string(),
+  startingSha: z.string(),
+  brief: z.string(),
   primaryRepo: z.string().optional(),
   priorInputs: z.array(z.string()),
-})
+});
 const position = z.strictObject({
-  hold: hold.optional(), remainingHolds: z.array(hold),
-})
+  hold: hold.optional(),
+  remainingHolds: z.array(hold),
+});
 const progress = attempt.extend(position.shape).extend({
   prUrl: z.url().optional(),
   activations: z.array(activation).optional(),
   triggerError: z.string().optional(),
-  poll: z.strictObject({
-    result: z.enum(["blocked", "unknown", "error", "open"]), error: z.string().optional(),
-    blockers: z.array(z.string()).optional(),
-    failures: z.int(), nextCheck: z.number(),
-  }).optional(),
+  poll: z
+    .strictObject({
+      result: z.enum(["blocked", "unknown", "error", "open"]),
+      error: z.string().optional(),
+      blockers: z.array(z.string()).optional(),
+      failures: z.int(),
+      nextCheck: z.number(),
+    })
+    .optional(),
   archived: z.boolean().optional(),
-  archiveRefusal: z.strictObject({
-    id: z.uuid(), message: z.string(), canForce: z.boolean(), reason: z.string().optional(),
-  }).optional(),
+  archiveRefusal: z
+    .strictObject({
+      id: z.uuid(),
+      message: z.string(),
+      canForce: z.boolean(),
+      reason: z.string().optional(),
+    })
+    .optional(),
   step: z.string(),
   contract: z.string().optional(),
-  steps: z.array(runStep).min(1), generation: z.int().optional(),
+  steps: z.array(runStep).min(1),
+  generation: z.int().optional(),
   prompt: z.string(),
   attempts: z.array(attempt).optional(),
   questions: z.array(question).optional(),
@@ -83,54 +121,68 @@ const progress = attempt.extend(position.shape).extend({
   stopped: z.boolean().optional(),
   updatedAt: z.int().optional(),
   waitingSince: z.record(z.string(), z.int()).optional(),
-})
-export const paused = z.array(request)
-export type RequestRecord = z.infer<typeof request>
-export type Kickoff = z.infer<typeof kickoff>
-const savedRun = z.strictObject({ kickoff, progress })
-type SavedRun = z.infer<typeof savedRun>
+});
+export const paused = z.array(request);
+export type RequestRecord = z.infer<typeof request>;
+export type Kickoff = z.infer<typeof kickoff>;
+const savedRun = z.strictObject({ kickoff, progress });
+type SavedRun = z.infer<typeof savedRun>;
 
 export function runView({ kickoff: { brief, ...facts }, progress: { prompt, ...state } }: SavedRun) {
-  return { ...facts, ...state, inputs: { brief, prompt } }
+  return { ...facts, ...state, inputs: { brief, prompt } };
 }
-export type Run = ReturnType<typeof runView>
+export type Run = ReturnType<typeof runView>;
 
 // Project the flat browser and CLI view by schema, without a second list of fields to keep in sync.
-const facts = kickoff.strip()
-const state = progress.strip()
-const cursor = position.strip()
+const facts = kickoff.strip();
+const state = progress.strip();
+const cursor = position.strip();
 
 function kickoffFor(run: Run) {
-  return facts.parse({ ...run, brief: run.inputs.brief })
+  return facts.parse({ ...run, brief: run.inputs.brief });
 }
 
 export function recoverInputs(run: Run) {
-  return { kickoff: kickoffFor(run), progress: cursor.parse(run) }
+  return { kickoff: kickoffFor(run), progress: cursor.parse(run) };
 }
 
 export function serializeRun(run: Run) {
-  return JSON.stringify({ kickoff: kickoffFor(run), progress: state.parse({ ...run, prompt: run.inputs.prompt }) })
+  return JSON.stringify({ kickoff: kickoffFor(run), progress: state.parse({ ...run, prompt: run.inputs.prompt }) });
 }
 
 export function restoreRun(text: string) {
-  let value: unknown
+  let value: unknown;
   try {
-    value = JSON.parse(text)
+    value = JSON.parse(text);
   } catch {
-    return
+    return;
   }
-  const result = savedRun.safeParse(value)
-  if (result.success) return runView(result.data)
+  const result = savedRun.safeParse(value);
+  if (result.success) return runView(result.data);
 }
 
 export function needs(run: Run) {
-  if (run.questions?.length) return run.questions.map(question => ({
-    id: question.id, kind: "Question" as const, count: question.items.length || 1,
-  }))
-  const gate = pendingGate(run.batch)
-  const kind = gate || run.status === "gate" ? "Gate" :
-    run.status === "failed" ? "Failure" : run.status === "blocked" ? "Blocked" : undefined
-  if (!kind) return []
-  return [{ id: `${run.number}:${run.generation ?? 0}:${kind}:${gate?.phase ?? ""}`,
-    kind, count: gate?.items.length || run.findings?.length || 1 }] as const
+  if (run.questions?.length)
+    return run.questions.map((question) => ({
+      id: question.id,
+      kind: "Question" as const,
+      count: question.items.length || 1,
+    }));
+  const gate = pendingGate(run.batch);
+  const kind =
+    gate || run.status === "gate"
+      ? "Gate"
+      : run.status === "failed"
+        ? "Failure"
+        : run.status === "blocked"
+          ? "Blocked"
+          : undefined;
+  if (!kind) return [];
+  return [
+    {
+      id: `${run.number}:${run.generation ?? 0}:${kind}:${gate?.phase ?? ""}`,
+      kind,
+      count: gate?.items.length || run.findings?.length || 1,
+    },
+  ] as const;
 }

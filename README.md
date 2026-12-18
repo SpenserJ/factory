@@ -28,7 +28,9 @@ Daemon state stays in `~/.factory`. For an isolated setup, `FACTORY_HOME` overri
         { "kind": "step", "name": "address-review", "prompt": "/address-review" },
         { "kind": "step", "name": "pr", "prompt": "/pr" },
         { "kind": "gate", "name": "publish" },
-        { "kind": "wait", "condition": "merged" }
+        { "kind": "wait", "condition": "merged", "reactions": [
+          { "event": "review-feedback", "debounce": 300, "step": { "kind": "step", "name": "respond", "prompt": "/factory-pr-respond" } }
+        ] }
       ]
     }
   }
@@ -262,12 +264,16 @@ Place a `merged` Wait after publishing to watch the Task's recorded PR, or set `
   "reactions": [{
     "event": "review-feedback",
     "debounce": 300,
-    "step": { "kind": "step", "name": "respond", "prompt": "Evaluate the supplied feedback and draft any replies." }
+    "step": { "kind": "step", "name": "respond", "prompt": "/factory-pr-respond" }
   }]
 }
 ```
 
-Trusted producers submit `POST /reactions/<task-id>` with the daemon bearer token and JSON such as `{"event":"review-feedback","id":"comment:123"}`. The daemon does not detect feedback or CI failures itself. Use a stable ID per event kind within the current Wait. Duplicates do not extend the debounce. Each new ID restarts that kind's delay in seconds. Ready groups run one at a time, with separate numbered Handoffs (`respond.1`, `respond.2`). Arrivals during a reaction queue for a later Step. `factory show` and `factory list` expose `hold.pr`, `poll`, `hold.pending` and `hold.active`; the dashboard shows the same state.
+Any `review-feedback` reaction enables paginated GitHub polling, including for custom Steps. The first scan includes existing feedback from all authors, including bots. General comments (`comment:123`), inline comments and thread replies (`inline:123`) and submitted reviews (`review:123`) use GitHub REST IDs. Bodyless comment-only reviews are skipped because their inline comments are already collected. Edits do not retrigger a reaction. Confirmed posting receipts identify the factory's own replies. Each reaction gets a discussion snapshot for context; only the listed IDs require decisions.
+
+The bundled `/factory-pr-respond` checks related threads and earlier decisions, fixes confident in-scope issues on the Task branch and asks Questions about uncertain choices. It records a reason for every ID, including dismissals. No Draft means no Gate. Otherwise one posting Gate covers all replies, with edits, Send back and skipping as above. Manual `/pr-respond` is unchanged.
+
+Trusted producers can still submit `POST /reactions/<task-id>` with the daemon bearer token and JSON such as `{"event":"review-feedback","id":"comment:123"}`. Use the same IDs as polling to avoid duplicates. CI failures still require a producer. Duplicates do not extend the debounce. Each new ID restarts that kind's delay in seconds. Ready groups run one at a time, with separate numbered Handoffs (`respond.1`, `respond.2`). Arrivals during a reaction queue for a later Step. `factory show` and `factory list` expose `hold.pr`, `poll`, `hold.pending` and `hold.active`; the dashboard shows the same state.
 
 Reactions return to the Wait after completion, including any posting Gate. Merge discards pending work. The daemon checks before dispatch, Retry and posting, and instructs trusted Sessions to verify the PR is still open before each push or post. A check cannot undo an external write already in flight.
 
@@ -290,13 +296,20 @@ Use `{{.name}}` for params and Pipeline `vars`, and `{{template "name" .}}` for 
 
 ## Pull request checks
 
-To reproduce both checks on Linux, start at the repository root with Node 24. Corepack uses the pnpm version pinned in `package.json`.
+To reproduce the checks on Linux, start at the repository root with Node 24. Corepack uses the pnpm version pinned in `package.json`.
 
 ```sh
 corepack enable
 pnpm install --frozen-lockfile
 pnpm check                                  # TypeScript
+pnpm lint                                   # Lint and format
 CHROME_CHANNEL=chrome TEST_CONCURRENCY=2 pnpm test  # Tests
 ```
+
+**Lint and format** runs Biome on JavaScript and TypeScript files (including JSX, TSX and module variants). `pnpm lint` checks the whole repository. `pnpm lint:fix` formats files and applies safe fixes. Resolve remaining diagnostics manually and rerun the check.
+
+CI checks whole files changed since the PR merge base. To reproduce it locally, fetch the target branch and run `pnpm lint --changed --since=origin/main --no-errors-on-unmatched`, replacing `origin/main` with the target branch. Git-ignored files, `generated/` and `*.generated.*` are excluded.
+
+To opt into pre-commit checks, run `git config --local core.hooksPath .githooks` if you don't already use a custom hooks directory. This applies to all worktrees of this clone. The hook checks committed changes against `origin/HEAD` (`--changed`) and then staged files (`--staged`). To opt out, run `git config --local --unset core.hooksPath`.
 
 The checks run independently. **Tests** uses Google Chrome preinstalled on GitHub's Ubuntu runner and runs up to two test files at once. Without Chrome, run `pnpm exec playwright install --with-deps chromium` and omit `CHROME_CHANNEL`. Locally, omit `TEST_CONCURRENCY` to use Node's default parallelism. `pnpm test` builds the UI in test mode and runs the full suite, including CLI, API, browser and demo tests.
