@@ -164,7 +164,7 @@ export function Gate({
       {!reconcile && (
         <p>
           {count} of {items.length} selected.{" "}
-          {count ? "Only selected posts will be published." : "Continue without posting."}
+          {split !== "send-back" && (count ? "Only selected posts will be published." : "Continue without posting.")}
         </p>
       )}
       {items.map((item, i) => {
@@ -282,7 +282,7 @@ export function Gate({
           )}
         </>
       )}
-      {!onError && action.error && <p role="alert">{action.error.message}</p>}
+      {action.error && <p role="alert">{action.error.message}</p>}
     </div>
   );
 }

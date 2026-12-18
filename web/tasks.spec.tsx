@@ -133,9 +133,17 @@ test("keeps a rejected Merge visible when a new check withdraws the Gate", async
   await user.click(screen.getByRole("button", { name: "Merge" }));
   await screen.findByRole("heading", { name: "Waiting · 2" });
   expect(screen.queryByRole("button", { name: "Merge" })).toBeNull();
-  expect(screen.getByRole("alert").textContent).toContain("example/lib#17: Merge readiness changed");
+  expect(screen.getByRole("alert").textContent).toContain("dev · lib#2: Merge readiness changed");
   await user.click(screen.getByRole("button", { name: "Dismiss" }));
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test.each(["Merge", "Approve (1)"])("shows a rejection beside the pending %s action", async (name) => {
+  const { merge, post } = gates();
+  const { user } = await queue([name === "Merge" ? merge : post], () => Response.json("Rejected", { status: 400 }));
+  const card = within(screen.getByRole("article"));
+  await user.click(card.getByRole("button", { name }));
+  expect((await card.findByRole("alert")).textContent).toBe("Rejected");
 });
 
 test.each([true, false])(

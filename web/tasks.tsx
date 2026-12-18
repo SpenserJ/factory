@@ -95,10 +95,10 @@ function gist(text?: string) {
     ?.slice(0, 140);
 }
 
-function MergeGate({ run, report }: { run: Run; report: (message: string) => void }) {
+function MergeGate({ run, onError }: { run: Run; onError: (error: Error) => void }) {
   const action = useMutation({
     mutationFn: () => request(`/merge/${run.id}/${run.runId}/${run.generation}`, "POST"),
-    onError: (error) => report(`${run.hold?.pr}: ${error.message}`),
+    onError,
     onSettled: refresh,
   });
   return (
@@ -110,6 +110,7 @@ function MergeGate({ run, report }: { run: Run; report: (message: string) => voi
       <button type="button" disabled={action.isPending} onClick={() => action.mutate()}>
         Merge
       </button>
+      {action.error && <p role="alert">{action.error.message}</p>}
     </div>
   );
 }
@@ -129,6 +130,7 @@ function Card({
 }) {
   const { task, run, kind, since } = item;
   const identity = `${task.pipeline} · ${Object.values(task.key).join(" / ")}`;
+  const reportGateError = (error: Error) => report(`${identity}: ${error.message}`);
   const [context, setContext] = useState(false);
   const [opened, setOpened] = useState(single);
   const pipeline = useRef<HTMLDetailsElement>(null);
@@ -294,7 +296,7 @@ function Card({
             </>
           )}
           {run && item.question && <QuestionCard run={run.id} question={item.question} />}
-          {run && item.merge && <MergeGate key={generation} run={run} report={report} />}
+          {run && item.merge && <MergeGate key={generation} run={run} onError={reportGateError} />}
           {run?.status === "gate" && !!run.findings?.length && (
             <>
               {run.selections && <pre>{run.handoff}</pre>}
@@ -323,7 +325,7 @@ function Card({
               generation={generation}
               batch={gate}
               name={current?.gate}
-              onError={(error) => report(`${identity}: ${error.message}`)}
+              onError={reportGateError}
             />
           )}
         </section>

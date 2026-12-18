@@ -91,7 +91,7 @@ Act inline or click a row or **Open Task** to see that request with its Pipeline
 
 Running, Waiting (including paused Tasks) and Done stay visible across tabs. Expand a Pipeline to see its Steps, inputs, output and Handoffs. Done includes cancelled Runs and initially shows the latest three.
 
-In the queue or Task, review each proposed post and its destination before approving the selection. Deselect all and choose **Skip posting** to continue without publishing. At Merge, compare the implementation issue and produced PR with the squash target, checks and open threads. A Wait alone never offers **Merge**. If a Gate rejects your decision, the error stays visible until dismissed, even if the Gate disappears.
+In the queue or Task, review each proposed post and its destination before approving the selection. Deselect all and choose **Skip posting** to continue without publishing. At Merge, compare the implementation issue and produced PR with the merge target, checks and open threads. A Wait alone never offers **Merge**. If a Gate rejects your decision, the error stays visible until dismissed, even if the Gate disappears.
 
 Choose **Enable alerts** to allow browser notifications. Keep a connected page open. One tab receives each new Question, Gate or actionable failure with only its type and count. Click the notification to focus All. Blockers, Steps you stop, pauses, Waits, silence flags and completions stay quiet. Opening or reconnecting never replays alerts, including failures discovered before login on daemon restart. The queue remains authoritative when alerts are unavailable.
 
