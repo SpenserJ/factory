@@ -6,7 +6,7 @@ import { fixture } from "../fixture.ts"
 import { record } from "./record.ts"
 
 async function draft(t: TestContext, name: string) {
-  const { cli, adopt } = fixture(t)
+  const { read, cli, adopt } = fixture(t)
   const { workspace } = adopt()
   const items = ["one", "two"].map(id => ({
     id, target: { kind: "jira-comment", locator: "APP-12" }, content: `Post ${id}`, why: `Reason ${id}`,
@@ -25,7 +25,7 @@ async function draft(t: TestContext, name: string) {
   await click(page.getByLabel("Include").first())
   await click(page.getByLabel("Include").last())
   await page.getByRole("button", { name: "Skip posting" }).waitFor()
-  return { page, click, shot, url, show: async () => JSON.parse((await cli("show", id)).stdout) }
+  return { page, click, shot, url, show: () => read("show", id) }
 }
 
 test("an implicit Gate previews a batch and sends only selected posts and edits", async t => {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import test, { type TestContext } from "node:test"
-import { chromium } from "playwright"
+import { browserContext } from "./browser.ts"
 import { findings, type Run } from "../shared/index.ts"
 import { fixture } from "./fixture.ts"
 
@@ -16,7 +16,7 @@ const second = { ...first, id: "F2", rank: 2, title: "Naming", location: { surfa
   draftComment: "Rename this.", recommendation: { action: "drop", reason: "Style only" } }
 
 function setup(t: TestContext, prompt = "/oas-review", following: object[] = []) {
-  const { home, configure, cli, suite } = fixture(t)
+  const { read, home, configure, cli, suite } = fixture(t)
   const { root } = suite()
   configure({ review: {
     params: { pr: { type: "pr" } }, repos: ["example/app", "{{.pr}}"], brief: "Review {{.pr}}",
@@ -29,13 +29,11 @@ function setup(t: TestContext, prompt = "/oas-review", following: object[] = [])
     put("findings", items)
     put("resume", true)
     put("finish", "")
-    const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL })
-    t.after(() => browser.close())
-    const page = await browser.newPage()
+    const page = await (await browserContext(t)).newPage()
     page.setDefaultTimeout(7000)
     const open = async () => page.goto((await cli("open", "--print")).stdout.trim())
     await open()
-    const show = async (): Promise<Run> => JSON.parse((await cli("show", id)).stdout)
+    const show = (): Promise<Run> => read("show", id)
     return { page, open, show, put, workspace }
   }
   return { home, root, cli, start, queue }

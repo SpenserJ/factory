@@ -12,7 +12,7 @@ const finding = {
 }
 
 async function setup(t: TestContext) {
-  const { adopt, configure, cli } = fixture(t)
+  const { read, adopt, configure, cli } = fixture(t)
   const { workspace, sha } = adopt()
   const put = (file: string, value = "") => writeFileSync(join(workspace, file), value)
   const reviewers = ["my-code-review", "code-review"].map(name => ({ kind: "step", name, prompt: `/${name}` }))
@@ -23,7 +23,7 @@ async function setup(t: TestContext) {
   const { id } = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout)
   async function until(ready: (r: Run) => boolean) {
     for (let i = 0; i < 30; i++) {
-      const run: Run = JSON.parse((await cli("show", id)).stdout)
+      const run: Run = await read("show", id)
       if (ready(run)) return run
       await wait(40)
     }

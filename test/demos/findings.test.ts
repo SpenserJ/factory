@@ -15,7 +15,7 @@ const finding = {
 }
 
 async function start(t: TestContext, name: string) {
-  const { cli, configure, suite } = fixture(t)
+  const { read, cli, configure, suite } = fixture(t)
   suite()
   configure({ review: {
     params: { pr: { type: "pr" } }, repos: ["example/app", "{{.pr}}"], brief: "Review {{.pr}}",
@@ -35,7 +35,7 @@ async function start(t: TestContext, name: string) {
   await page.getByText("Review Findings").waitFor()
   return {
     page, click, shot, workspace,
-    show: async () => JSON.parse((await cli("show", id)).stdout),
+    show: () => read("show", id),
     put,
   }
 }

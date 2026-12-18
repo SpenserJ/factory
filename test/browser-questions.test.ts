@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import test from "node:test"
-import { chromium } from "playwright"
+import { browserContext } from "./browser.ts"
 import { dev, fixture } from "./fixture.ts"
 
 test("preview one reply for all items and answer the native Question in place", async t => {
@@ -10,9 +10,7 @@ test("preview one reply for all items and answer the native Question in place", 
   const { workspace } = adopt()
   writeFileSync(join(workspace, "finish"), "native")
   const { id } = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout)
-  const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL })
-  t.after(() => browser.close())
-  const page = await browser.newPage()
+  const page = await (await browserContext(t)).newPage()
   page.setDefaultTimeout(5000)
   await page.goto((await cli("open", "--print")).stdout.trim())
   await page.getByText("Plan release").waitFor()
@@ -55,9 +53,7 @@ test("a repaired Questions file continues the Session with one labeled message",
   const { workspace } = adopt()
   writeFileSync(join(workspace, "finish"), "file")
   const { id } = JSON.parse((await cli("queue", "dev", "app#5", "--workspace", workspace)).stdout)
-  const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL })
-  t.after(() => browser.close())
-  const page = await browser.newPage()
+  const page = await (await browserContext(t)).newPage()
   page.setDefaultTimeout(5000)
   await page.goto((await cli("open", "--print")).stdout.trim())
   await page.getByText(/Local only/).waitFor()

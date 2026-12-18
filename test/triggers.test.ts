@@ -23,7 +23,7 @@ const pull = (number: number) => ({
 const opinion = (state: string, login = "me") => ({ state, user: { login } })
 
 function setup(t: TestContext) {
-  const { cli, home, configure, suite, adopt } = fixture(t)
+  const { read, cli, home, configure, suite, adopt } = fixture(t)
   suite()
   const { workspace } = adopt()
   const enable = (rules: object) => configure(pipelines, {}, undefined, rules)
@@ -70,10 +70,10 @@ else console.log(JSON.stringify(current[number] ?? pages.flat().find(p => p.numb
     }
     assert.fail("Timed out waiting for daemon")
   }
-  const activations = (count: number) => until(async (): Promise<Activation[]> => (await get("triggers")).activations,
+  const activations = (count: number) => until(async (): Promise<Activation[]> => (await read("triggers")).activations,
     list => list.length === count && list.every(a => a.result !== "pending"))
   const start = (issue = "app#1", note = "ready") => get("queue", "dev", issue, note, "--workspace", workspace)
-  const done = (id: string) => until(() => get("show", id), run => run.status === "done")
+  const done = (id: string) => until(() => read("show", id), run => run.status === "done")
   return { get, cli, home, enable, finish, respond, activations, start, done, until, configure }
 }
 

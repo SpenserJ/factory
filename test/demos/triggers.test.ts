@@ -13,7 +13,7 @@ function response(home: string, ...states: string[]) {
 }
 
 async function nextReview(t: TestContext, name: string, blocked: boolean) {
-  const { home, cli, configure, adopt, suite } = fixture(t)
+  const { read, home, cli, configure, adopt, suite } = fixture(t)
   suite()
   const { workspace } = adopt()
   const hold = { kind: "wait", condition: "issue-unblocked", intervalSeconds: 1 }
@@ -42,7 +42,7 @@ esac
   const { page, click, shot } = await record(t, name)
   await page.goto((await cli("open", "--print")).stdout.trim())
   await page.getByText("implement: running").waitFor()
-  const activations = async () => JSON.parse((await cli("triggers")).stdout).activations
+  const activations = async () => (await read("triggers")).activations
   await shot("running")
   writeFileSync(join(workspace, "finish"), "")
   if (blocked) {

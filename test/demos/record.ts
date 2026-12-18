@@ -2,7 +2,8 @@ import { renameSync } from "node:fs"
 import { join } from "node:path"
 import type { TestContext } from "node:test"
 import { setTimeout as wait } from "node:timers/promises"
-import { chromium, type Locator } from "playwright"
+import type { Locator } from "playwright"
+import { browserContext } from "../browser.ts"
 import { fixture } from "../fixture.ts"
 
 function presentation() {
@@ -51,19 +52,10 @@ function presentation() {
 
 export async function record(t: TestContext, name: string) {
   const output = process.env.FACTORY_DEMO_DIR
-  const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL })
   const size = { width: 1280, height: 800 }
-  const recording = browser.newPage({ viewport: size, recordVideo: output ? { dir: output, size } : undefined })
-  t.after(async () => {
-    try {
-      const page = await recording
-      await page.close()
-      if (output) renameSync(await page.video()!.path(), join(output, `${name}.webm`))
-    } finally {
-      await browser.close()
-    }
-  })
-  const page = await recording
+  const context = await browserContext(t, { viewport: size, recordVideo: output ? { dir: output, size } : undefined })
+  const page = await context.newPage()
+  if (output) t.after(async () => renameSync(await page.video()!.path(), join(output, `${name}.webm`)))
   page.setDefaultTimeout(15000)
   if (output) await page.addInitScript(presentation)
   async function click(target: Locator, position?: { x: number, y: number }) {
@@ -82,11 +74,11 @@ export async function record(t: TestContext, name: string) {
 }
 
 export async function pausedTask(t: TestContext, name: string) {
-  const { cli, adopt } = fixture(t)
+  const { read, cli, adopt } = fixture(t)
   const { workspace } = adopt()
   const { id } = JSON.parse((await cli("queue", "--paused", "dev", "app#42", "--workspace", workspace)).stdout)
   const { page, click, shot } = await record(t, name)
   await page.goto((await cli("open", "--print")).stdout.trim())
   await page.getByText("example/app#42").waitFor()
-  return { page, click, shot, workspace, show: async () => JSON.parse((await cli("show", id)).stdout) }
+  return { page, click, shot, workspace, show: () => read("show", id) }
 }

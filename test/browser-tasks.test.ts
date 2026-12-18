@@ -2,18 +2,16 @@ import assert from "node:assert/strict"
 import { existsSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import test from "node:test"
-import { chromium } from "playwright"
+import { browserContext } from "./browser.ts"
 import { fixture } from "./fixture.ts"
 
 for (const scenario of ["clean", "adopted", "redirected", "keep", "delete", "content"]) {
   test(`archive a done Task: ${scenario}`, async t => {
-    const { cli, home, suite, adopt } = fixture(t)
+    const { read, cli, home, suite, adopt } = fixture(t)
     suite()
     const args = scenario === "adopted" ? ["--workspace", adopt().workspace] : []
     const { id, workspace } = JSON.parse((await cli("queue", "dev", "app#1", ...args)).stdout)
-    const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL })
-    t.after(() => browser.close())
-    const page = await browser.newPage()
+    const page = await (await browserContext(t)).newPage()
     page.setDefaultTimeout(5000)
     await page.goto((await cli("open", "--print")).stdout.trim())
     const button = (name: string) => page.getByRole("button", { name, exact: true })
@@ -56,7 +54,7 @@ for (const scenario of ["clean", "adopted", "redirected", "keep", "delete", "con
       await reason.waitFor()
       assert.equal(await page.getByText(/have not been checked/).count(), 0)
       assert.doesNotMatch(readFileSync(removal, "utf8"), /--force/)
-      const stale = JSON.parse((await cli("show", id)).stdout).archiveRefusal.id
+      const stale = (await read("show", id)).archiveRefusal.id
       await page.reload()
       await reason.waitFor()
       await button("Cancel").click()
@@ -71,8 +69,8 @@ for (const scenario of ["clean", "adopted", "redirected", "keep", "delete", "con
     assert.equal(existsSync(workspace), !["clean", "delete", "content"].includes(scenario))
     assert.equal(existsSync(removal), dirty || ["clean", "content"].includes(scenario))
     await cli("stop")
-    assert.deepEqual(JSON.parse((await cli("list")).stdout), [])
-    assert.equal(JSON.parse((await cli("show", id)).stdout).archived, true)
+    assert.deepEqual(await read("list"), [])
+    assert.equal((await read("show", id)).archived, true)
     const fresh = JSON.parse((await cli("queue", "--paused", "dev", "app#1")).stdout)
     assert.notEqual(fresh.id, id)
     assert.equal(fresh.number, 1)
@@ -85,9 +83,7 @@ test("browser Start reports setup errors, then streams the Step through its Hand
   writeFileSync(join(home, "fail-create"), "")
   const { workspace } = adopt()
   await cli("queue", "--paused", "dev", "app#3", "--workspace", workspace)
-  const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL })
-  t.after(() => browser.close())
-  const page = await browser.newPage()
+  const page = await (await browserContext(t)).newPage()
   page.setDefaultTimeout(5000)
   await page.goto((await cli("open", "--print")).stdout.trim())
   const path = page.getByLabel("Workspace path")
@@ -114,9 +110,7 @@ test("one-time open shows live queue and removal releases the key", async t => {
   const url = (await cli("open", "--print")).stdout.trim()
   const { origin } = new URL(url)
   assert.equal((await fetch(`${origin}/paused`)).status, 401)
-  const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL })
-  t.after(() => browser.close())
-  const page = await browser.newPage()
+  const page = await (await browserContext(t)).newPage()
   page.setDefaultTimeout(5000)
   await page.goto(url)
   await page.getByText("No paused Tasks").waitFor()

@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import test from "node:test"
-import { chromium } from "playwright"
+import { browserContext } from "../browser.ts"
 import { dev, fixture } from "../fixture.ts"
 import { record } from "./record.ts"
 
@@ -96,9 +96,7 @@ test("only one connected tab receives each live alert and clicking selects All",
   const { cli, adopt, configure } = fixture(t)
   configure({ dev, planning: dev })
   await cli("queue", "--paused", "planning", "app#1")
-  const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL })
-  t.after(() => browser.close())
-  const context = await browser.newContext()
+  const context = await browserContext(t)
   const alerts: string[] = []
   await context.exposeFunction("recordAlert", (title: string) => alerts.push(title))
   await context.addInitScript(() => {

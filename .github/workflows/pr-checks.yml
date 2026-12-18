@@ -33,6 +33,7 @@ jobs:
           node-version: 24
       - run: corepack enable
       - run: pnpm install --frozen-lockfile
-      - if: matrix.command == 'test'
-        run: pnpm exec playwright install --with-deps chromium
       - run: pnpm ${{ matrix.command }}
+        env:
+          CHROME_CHANNEL: chrome
+          TEST_CONCURRENCY: 4

@@ -6,9 +6,9 @@ import test from "node:test"
 import { setTimeout as wait } from "node:timers/promises"
 import { dev, fixture } from "./fixture.ts"
 
-async function settled(cli: ReturnType<typeof fixture>["cli"], id: string) {
+async function settled(read: ReturnType<typeof fixture>["read"], id: string) {
   for (let i = 0; i < 20; i++) {
-    const run = JSON.parse((await cli("show", id)).stdout)
+    const run = await read("show", id)
     if (run.status !== "running") return run
     await wait(50)
   }
@@ -16,12 +16,12 @@ async function settled(cli: ReturnType<typeof fixture>["cli"], id: string) {
 }
 
 test("re-queue skips failed and cancelled Runs, keeping files, edits and history across restart", async t => {
-  const { cli, adopt } = fixture(t)
+  const { read, cli, adopt } = fixture(t)
   const { workspace } = adopt()
   const finish = join(workspace, "finish")
   writeFileSync(finish, "")
   const { id } = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout)
-  const first = await settled(cli, id)
+  const first = await settled(read, id)
   assert.equal(first.status, "done")
   const dir = `${first.folder}/implement`
   writeFileSync(join(workspace, dir, "FINDINGS.json"), "[]")
@@ -29,7 +29,7 @@ test("re-queue skips failed and cancelled Runs, keeping files, edits and history
   writeFileSync(edit, "keep")
   writeFileSync(finish, "failed")
   await cli("queue", "dev", "app#1")
-  const second = await settled(cli, id)
+  const second = await settled(read, id)
   assert.equal(second.status, "failed")
   assert.notEqual(first.log, second.log)
   writeFileSync(finish, "native")
@@ -37,7 +37,7 @@ test("re-queue skips failed and cancelled Runs, keeping files, edits and history
   await cli("stop")
   await assert.rejects(cli("retry", id), /queued/)
   await cli("start", id)
-  assert.equal((await settled(cli, id)).status, "waiting")
+  assert.equal((await settled(read, id)).status, "waiting")
   const cancelled = JSON.parse((await cli("cancel", id)).stdout)
   assert.equal(cancelled.status, "cancelled")
   assert.equal(cancelled.questions, undefined)
@@ -52,7 +52,7 @@ test("re-queue skips failed and cancelled Runs, keeping files, edits and history
   const prompt = next.steps[0].prompt
   assert.ok(prompt.includes(`${dir}/HANDOFF.md`) && prompt.includes(`${dir}/FINDINGS.json`))
   assert.ok(!prompt.includes(second.folder) && !prompt.includes(cancelled.folder))
-  assert.equal((await settled(cli, id)).status, "done")
+  assert.equal((await settled(read, id)).status, "done")
   assert.equal(readFileSync(edit, "utf8"), "keep")
   assert.equal(readFileSync(join(workspace, dir, "HANDOFF.md"), "utf8"), first.handoff)
   const tasks = JSON.parse((await cli("list")).stdout)
@@ -62,7 +62,7 @@ test("re-queue skips failed and cancelled Runs, keeping files, edits and history
 
 for (const barrier of [{ kind: "gate", name: "post" }, { kind: "wait", condition: "ci-passing" }]) {
   test(`Cancel at a ${barrier.kind} after restart never starts the posting Step`, async t => {
-    const { cli, adopt, configure } = fixture(t)
+    const { read, cli, adopt, configure } = fixture(t)
     const { workspace } = adopt()
     configure({ dev: { ...dev, items: [...(barrier.kind === "gate" ? dev.items : []),
       barrier, { kind: "step", name: "post", prompt: "/post" }] } })
@@ -71,13 +71,13 @@ for (const barrier of [{ kind: "gate", name: "post" }, { kind: "wait", condition
     ] }))
     writeFileSync(join(workspace, "finish"), "")
     const { id } = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout)
-    const run = await settled(cli, id)
+    const run = await settled(read, id)
     if (barrier.kind === "gate") assert.equal(run.batch.phase, "preview")
     else assert.equal(run.status, "wait")
     await cli("stop")
     await assert.rejects(cli("queue", "dev", "app#1"), /in progress/)
     await cli("cancel", id)
-    assert.equal((await settled(cli, id)).status, "cancelled")
+    assert.equal((await settled(read, id)).status, "cancelled")
     assert.ok(!existsSync(join(workspace, ".factory/runs", id, "steps/post")))
   })
 }
@@ -120,13 +120,13 @@ test("an adopted review fetches the keyed PR over SSH and never falls back to a 
 })
 
 test("re-review fetches a rewritten head and current comments but refuses dirty checkouts", async t => {
-  const { cli, suite, configure } = fixture(t)
+  const { read, cli, suite, configure } = fixture(t)
   suite()
   configure({ review: { ...dev, params: { issue: { type: "pr" } }, repos: ["example/app", "{{.issue}}"] } })
   const queue = () => cli("queue", "review", "https://github.com/other/lib/pull/42")
   const { id, workspace, startingSha } = JSON.parse((await queue()).stdout)
   writeFileSync(join(workspace, "finish"), "")
-  assert.equal((await settled(cli, id)).status, "done")
+  assert.equal((await settled(read, id)).status, "done")
   const git = (...args: string[]) => execFileSync("git", args, { cwd: join(workspace, "app"), encoding: "utf8" }).trim()
   const head = git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit-tree", "HEAD^{tree}", "-m", "replacement")
   git("update-ref", "refs/pull/42/head", head)
@@ -145,13 +145,13 @@ test("re-review fetches a rewritten head and current comments but refuses dirty 
 })
 
 test("re-review after a cancelled review still receives current comments", async t => {
-  const { cli, suite, configure } = fixture(t)
+  const { read, cli, suite, configure } = fixture(t)
   suite()
   configure({ review: { ...dev, params: { issue: { type: "pr" } }, repos: ["example/app", "{{.issue}}"] } })
   const queue = () => cli("queue", "review", "https://github.com/other/lib/pull/42")
   const { id, workspace } = JSON.parse((await queue()).stdout)
   writeFileSync(join(workspace, "finish"), "native")
-  assert.equal((await settled(cli, id)).status, "waiting")
+  assert.equal((await settled(read, id)).status, "waiting")
   await cli("cancel", id)
   const next = JSON.parse((await queue()).stdout)
   assert.ok(!next.steps[0].prompt.includes("Read-only inputs"))

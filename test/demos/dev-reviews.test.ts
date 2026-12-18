@@ -7,7 +7,7 @@ import { record } from "./record.ts"
 
 for (const retry of [false, true]) {
   test(retry ? "retry a missing review decision" : "wait for both independent reviews", async t => {
-    const { adopt, configure, cli } = fixture(t)
+    const { read, adopt, configure, cli } = fixture(t)
     const { workspace } = adopt()
     const put = (file: string, value = "") => writeFileSync(join(workspace, file), value)
     const steps = ["my-code-review", "code-review"].map(name => ({ kind: "step", name, prompt: `/${name}` }))
@@ -16,7 +16,7 @@ for (const retry of [false, true]) {
     put("dev-reviews")
     put("finish")
     const { id } = JSON.parse((await cli("queue", "--paused", "dev", "app#42", "--workspace", workspace)).stdout)
-    const show = async () => JSON.parse((await cli("show", id)).stdout)
+    const show = () => read("show", id)
     const { page, click, shot } = await record(t, retry ? "review-retry" : "reviews")
     await page.goto((await cli("open", "--print")).stdout.trim())
     await click(page.getByRole("button", { name: "Start" }))

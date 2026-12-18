@@ -52,11 +52,11 @@ test("starting a paused requeue preserves the skipped Run and its Workspace outp
 })
 
 test("Retry after restart and process loss keeps each attempt and the original inputs", async t => {
-  const { cli, adopt, configure } = fixture(t)
+  const { read, cli, adopt, configure } = fixture(t)
   const { workspace } = adopt()
   const { id } = JSON.parse((await cli("queue", "dev", "app#2", "--workspace", workspace)).stdout)
-  assert.equal(JSON.parse((await cli("show", id)).stdout).workspaceOwnership, "adopted")
-  const show = async () => JSON.parse((await cli("show", id)).stdout)
+  assert.equal((await read("show", id)).workspaceOwnership, "adopted")
+  const show = () => read("show", id)
   for (let i = 0; i < 20 && !(await show()).output; i++) await wait(50)
   await cli("stop")
   const first = await show()
@@ -84,11 +84,11 @@ test("Retry after restart and process loss keeps each attempt and the original i
 })
 
 test("Stop Step interrupts a pending Question without stopping the daemon", async t => {
-  const { cli, adopt } = fixture(t)
+  const { read, cli, adopt } = fixture(t)
   const { workspace } = adopt()
   writeFileSync(join(workspace, "finish"), "idle")
   const { id } = JSON.parse((await cli("queue", "dev", "app#2", "--workspace", workspace)).stdout)
-  const show = async () => JSON.parse((await cli("show", id)).stdout)
+  const show = () => read("show", id)
   for (let i = 0; i < 20 && (await show()).status === "running"; i++) await wait(50)
   assert.equal((await show()).status, "waiting")
   await cli("stop-step", id)
@@ -100,7 +100,7 @@ test("Stop Step interrupts a pending Question without stopping the daemon", asyn
 })
 
 test("Clear resumes the blocked Step and passes its successful attempt to the next Step", async t => {
-  const { cli, adopt, configure } = fixture(t)
+  const { read, cli, adopt, configure } = fixture(t)
   const { workspace } = adopt()
   configure({ dev: { ...dev, items: [...dev.items,
     { kind: "step", name: "review", prompt: "/review", model: "sonnet", skipHandoffs: ["implement"] },
@@ -111,7 +111,7 @@ test("Clear resumes the blocked Step and passes its successful attempt to the ne
   const { id } = JSON.parse((await cli("queue", "dev", "app#8", "--workspace", workspace)).stdout)
   async function settled() {
     for (let i = 0; i < 20; i++) {
-      const run = JSON.parse((await cli("show", id)).stdout)
+      const run = await read("show", id)
       if (run.status !== "running") return run
       await wait(50)
     }

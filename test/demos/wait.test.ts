@@ -12,7 +12,7 @@ for (const scenario of [
 ]) {
   const issue = scenario.jira ? "APP-42" : "example/app#42"
   test(`${scenario.result} blocker status holds the Run without a Session until ${issue} is clear`, async t => {
-    const { home, cli, configure, adopt } = fixture(t)
+    const { read, home, cli, configure, adopt } = fixture(t)
     const { workspace } = adopt()
     configure({ dev: { ...dev, items: [
       { kind: "wait", condition: "issue-unblocked", intervalSeconds: 1 }, ...dev.items,
@@ -31,7 +31,7 @@ for (const scenario of [
     }
     response([scenario.initial])
     const { id } = JSON.parse((await cli("queue", "dev", issue, "--workspace", workspace)).stdout)
-    const show = async () => JSON.parse((await cli("show", id)).stdout)
+    const show = () => read("show", id)
     const { page, shot } = await record(t, scenario.name)
     await page.goto((await cli("open", "--print")).stdout.trim())
     const detail = scenario.result === "unknown" ? "Could not verify all blockers" :

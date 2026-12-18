@@ -2,16 +2,14 @@ import assert from "node:assert/strict"
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import test from "node:test"
-import { chromium } from "playwright"
+import { browserContext } from "./browser.ts"
 import { fixture } from "./fixture.ts"
 
 test("Cancel Run leaves one Task with read-only history after re-queue", async t => {
   const { cli, adopt } = fixture(t)
   const { workspace } = adopt()
   await cli("queue", "dev", "app#1", "--workspace", workspace)
-  const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL })
-  t.after(() => browser.close())
-  const page = await browser.newPage()
+  const page = await (await browserContext(t)).newPage()
   page.setDefaultTimeout(5000)
   await page.goto((await cli("open", "--print")).stdout.trim())
   await page.getByRole("button", { name: "Cancel Run" }).click()
@@ -27,9 +25,7 @@ test("a delayed Stop Step cannot interrupt a fresh retry", async t => {
   const { cli, adopt } = fixture(t)
   const { workspace } = adopt()
   const { id } = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout)
-  const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL })
-  t.after(() => browser.close())
-  const page = await browser.newPage()
+  const page = await (await browserContext(t)).newPage()
   page.setDefaultTimeout(5000)
   await page.goto((await cli("open", "--print")).stdout.trim())
   await page.route("**/stop-step/**", async route => {
@@ -46,9 +42,7 @@ test("Stop Step, Retry and Clear keep earlier attempts separate from fresh outpu
   const { cli, adopt } = fixture(t)
   const { workspace } = adopt()
   await cli("queue", "dev", "app#1", "--workspace", workspace)
-  const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL })
-  t.after(() => browser.close())
-  const page = await browser.newPage()
+  const page = await (await browserContext(t)).newPage()
   page.setDefaultTimeout(5000)
   await page.goto((await cli("open", "--print")).stdout.trim())
   await page.getByText("Working now").waitFor()
