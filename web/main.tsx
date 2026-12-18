@@ -1,19 +1,10 @@
-import { useEffect, useState } from "react"
+import { useEffect } from "react"
 import { createRoot } from "react-dom/client"
-import { QueryClient, QueryClientProvider, useMutation, useQuery } from "@tanstack/react-query"
-import { formatReply, type Answers, type Question, type RequestRecord, type Run, type RunStep } from "@factory/shared"
+import { QueryClientProvider, useMutation, useQuery } from "@tanstack/react-query"
+import type { RequestRecord, Run, RunStep } from "@factory/shared"
+import { client, queryKey, refresh, request } from "./client.ts"
+import { QuestionCard } from "./questions.tsx"
 import "./style.css"
-
-const client = new QueryClient()
-const queryKey = ["tasks"]
-const refresh = () => client.invalidateQueries({ queryKey })
-
-async function request(path: string, method = "GET", body?: unknown) {
-  const response = await fetch(path, { method, body: JSON.stringify(body) })
-  if (response.status === 401) throw Error("Session expired. Run factory open again.")
-  if (!response.ok) throw Error(await response.json())
-  return response.json()
-}
 
 function Controls({ task }: { task: RequestRecord }) {
   const action = useMutation({
@@ -56,63 +47,6 @@ async function appendOutput({ id, step, attempt, offset, text }: {
   const output = outputs?.[step] ?? ""
   if (output.length === offset) client.setQueryData(query.queryKey, { ...outputs, [step]: output + text })
   else if (output.length < offset) await client.invalidateQueries(query)
-}
-
-function QuestionCard({ run, question }: { run: string, question: Question }) {
-  const [drafts, setDrafts] = useState<Record<string, { selected: string[], text: string }>>({})
-  const fields: Question["items"] = question.items.length ? question.items : [{ id: "reply", prompt: "Reply" }]
-  const answers: Answers = Object.fromEntries(fields.map(({ id, multiSelect }) => {
-    const draft = drafts[id]
-    const selected = draft?.selected ?? []
-    const text = draft?.text?.trim() ?? ""
-    const values = text ? [...selected, text] : selected
-    return [id, multiSelect ? values : values.join("\n")]
-  }))
-  const [preview, setPreview] = useState(false)
-  const send = useMutation({
-    mutationFn: () => request(`/answer/${run}/${question.id}`, "POST", answers),
-    onSettled: refresh,
-  })
-  const complete = Object.values(answers).every(answer => answer.length > 0)
-  return <div className="question">
-    <h3>{question.message}</h3>
-    {preview ? <>
-      <pre>{formatReply(question.items, answers)}</pre>
-      <button disabled={send.isPending} onClick={() => send.mutate()}>Send reply</button>
-      <button disabled={send.isPending} onClick={() => setPreview(false)}>Edit</button>
-    </> : <>
-      {fields.map(({ id, prompt, context, options = [], multiSelect, recommended }) => {
-        const { selected = [], text = "" } = drafts[id] ?? {}
-        const update = (changes: { selected?: string[], text?: string }) =>
-          setDrafts({ ...drafts, [id]: { selected, text, ...changes } })
-        const suggested = recommended ? [recommended.answer].flat() : []
-        const isOption = (value: string) => options.some(option => option.id === value)
-        return <fieldset key={id}>
-          <legend>{prompt}</legend>
-          {context && <p>{context}</p>}
-          {recommended && <p>Recommended: {[recommended.answer].flat().join(", ")} {recommended.reason}
-            <button onClick={() => update({
-              selected: suggested.filter(isOption),
-              text: suggested.filter(value => !isOption(value)).join("\n") || text,
-            })}>Use recommendation</button></p>}
-          {options.map(option => <label key={option.id}>
-            <input type={multiSelect ? "checkbox" : "radio"} name={`${question.id}:${id}`}
-              checked={selected.includes(option.id)} onChange={event => {
-                if (!multiSelect) update({ selected: [option.id] })
-                else update({ selected: event.target.checked ? [...selected, option.id] : selected.filter(value => value !== option.id) })
-              }} />
-            {option.label} {option.description}
-          </label>)}
-          {!multiSelect && selected.length > 0 &&
-            <button onClick={() => update({ selected: [] })}>Clear selection</button>}
-          <textarea aria-label={prompt} placeholder={options.length ? "Add context or write your own answer" : "Your answer"}
-            value={text} onChange={event => update({ text: event.target.value })} />
-        </fieldset>
-      })}
-      <button disabled={!complete} onClick={() => setPreview(true)}>Preview reply</button>
-    </>}
-    {send.error && <p role="alert">{send.error.message}</p>}
-  </div>
 }
 
 function Flowchart({ run }: { run: Run }) {
