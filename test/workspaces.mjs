@@ -66,8 +66,9 @@ if (existsSync(join(home, "fail-create"))) {
   console.error("clone refused")
   process.exit(1)
 }
-assert.deepEqual(args.slice(0, 3).map(a => a.toLowerCase()), ["--project", "example/app", "--branch"])
-assert.ok(args[3])
+assert.deepEqual(args.slice(0, 2).map(a => a.toLowerCase()), ["--project", "example/app"])
+const writable = args[2] === "--branch"
+if (writable) assert.ok(args[3])
 const root = join(dir, arg)
 const existing = catalog.find(w => w.root === root)
 if (existing) {
@@ -79,8 +80,8 @@ mkdirSync(join(root, ".workflows"))
 writeFileSync(join(root, ".workflows/workspace.json"), JSON.stringify({ defaultOwner: "example" }))
 if (existsSync(join(home, "reject"))) writeFileSync(join(root, "reject"), "")
 cpSync(join(seed, "example/app"), join(root, "app"), { recursive: true })
-const entries = [{ name: "app", role: "feature", ref: args[3] }]
-for (let i = 4; i < args.length && args[i] !== "--json"; i += 2) {
+const entries = [{ name: "app", role: writable ? "feature" : "context", ref: writable ? args[3] : "main" }]
+for (let i = writable ? 4 : 2; i < args.length && args[i] !== "--json"; i += 2) {
   assert.equal(args[i], "--include")
   mkdirSync(join(root, args[i + 1]), { recursive: true })
   entries.push({ name: args[i + 1], role: "context", ref: "main" })

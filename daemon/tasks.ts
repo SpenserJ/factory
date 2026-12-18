@@ -7,6 +7,7 @@ import { home, runDir } from "@factory/shared/local"
 import { failed, prepare } from "./run.ts"
 import { removeWorkspace } from "./workspace.ts"
 import { blockers } from "./blockers.ts"
+import { childTickets, mapRef } from "./wayfinder.ts"
 import { backoff, schedule } from "./scheduler.ts"
 
 const file = join(home, "paused.json")
@@ -37,12 +38,13 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
     checks.delete(run.id)
     const { hold: current, remainingHolds: later, steps } = run
     const issue = current?.issue
-    if (run.status !== "wait" || current?.label !== "issue-unblocked" || !issue ||
+    const map = current?.label === "map-clear"
+    if (run.status !== "wait" || !current || (!map && current.label !== "issue-unblocked") || !issue ||
         !later || !steps?.length || records.some(r => r.id === run.id && r.number > run.number)) return
     const controller = new AbortController()
     checks.set(run.id, controller)
     const polling = AbortSignal.any([signal, controller.signal])
-    void schedule(polling, run.poll, current.intervalSeconds, () => blockers(issue, polling)).then(async poll => {
+    void schedule(polling, run.poll, current.intervalSeconds, () => blockers(issue, polling, map)).then(async poll => {
       if (polling.aborted || runs.get(run.id) !== run) return
       if (poll.result !== "clear") {
         saveRun({ ...run, poll: Array.isArray(poll.result)
@@ -97,8 +99,23 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
     replace(join(runDir, `${run.runId}.json`), serializeRun(run))
   }
 
+  function queueChildren(run: Run) {
+    if (!run.wayfinder || run.batch?.phase !== "complete") return
+    const map = run.params.map ?? mapRef(run.batch)
+    if (!map) return
+    const reserved = [...records, ...starting.keys(), ...runs.values()]
+    const children = childTickets(run.batch).filter(ticket => !reserved.some(r =>
+      r.pipeline === "ticket" && r.key.map === map && r.key.ticket === ticket))
+    // Reserve the whole batch before recording completion. Reconciliation after a crash finds the same keys.
+    if (children.length) save([...records, ...children.map(ticket => ({
+      id: randomUUID(), number: 1, pipeline: "ticket", wayfinder: "ticket" as const,
+      params: { map, ticket }, key: { map, ticket },
+    }))])
+  }
+
   function saveRun(run: Run) {
     const previous = runs.get(run.id)
+    if (previous?.batch?.phase !== "complete") queueChildren(run)
     stamp(run, Date.now(), previous)
     persist(run)
     remember(run)
@@ -219,7 +236,7 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
     }
   }
 
-  function queue({ pipeline, params, key, workspace, reviewTarget }: Omit<RequestRecord, "id" | "number">,
+  function queue({ pipeline, params, key, workspace, reviewTarget, wayfinder }: Omit<RequestRecord, "id" | "number">,
     pause: boolean, activationId?: string) {
     const matches = (r: RequestRecord) => r.pipeline === pipeline && JSON.stringify(r.key) === JSON.stringify(key)
     if ([...starting.keys()].some(matches)) return "Run in progress"
@@ -231,7 +248,7 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
     if (existing && (pendingGate(existing.batch) || !["done", "failed", "cancelled"].includes(existing.status))) return "Run in progress"
     if (existing && workspace && workspace !== existing.workspace) return "Cannot replace a Task's Workspace"
     const record = { id: existing?.id ?? activationId ?? randomUUID(), number: (existing?.number ?? 0) + 1,
-      pipeline, params, key, reviewTarget, workspace: existing?.workspace ?? workspace, workspaceOwnership: existing?.workspaceOwnership }
+      pipeline, params, key, reviewTarget, wayfinder, workspace: existing?.workspace ?? workspace, workspaceOwnership: existing?.workspaceOwnership }
     if (!pause) return kickoff(record)
     save([...records, record])
     return record

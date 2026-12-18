@@ -99,7 +99,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     const mode = existsSync("block-review") && assignment === "/review" ? "blocked" : readFileSync("finish", "utf8")
     if (mode === "hold-next") writeFileSync("hold-next", "")
     if (mode === "exit") process.exit(1)
-    if (assignment === "/implement" && existsSync("draft"))
+    if ((assignment === "/implement" || assignment.startsWith("/wayfinder ")) && existsSync("draft"))
       writeFileSync(`${dir}/DRAFT.json`, readFileSync("draft"))
     if (assignment === "/oas-review" || assignment === "/my-code-review")
       writeFileSync(`${dir}/FINDINGS.json`, readFileSync("findings"))

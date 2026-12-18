@@ -37,6 +37,21 @@ pnpm factory show <id>
 pnpm factory stop
 ```
 
+## Plan with Wayfinder
+
+`chart` and `ticket` are built-in Pipelines. Defining either name in `config.json` fails validation. For planning alone, use `{ "pipelines": {} }`. Install `/wayfinder` for Copilot, authenticate `gh`, and use a repository with native GitHub sub-issues.
+
+```sh
+pnpm factory queue chart SpenserJ/factory 'Plan a new dashboard'
+pnpm factory open
+```
+
+Review the map and proposed tickets at the posting Gate. Edit individual items or **Send back** to refine the plan. Approve the map with any selected tickets, or skip the whole batch. After successful publication the factory queues each new child once, paused. Start tickets when you are ready for Questions. For an existing child, use `pnpm factory queue ticket 'SpenserJ/factory#100' 'SpenserJ/factory#101'` (map first, then ticket).
+
+Each ticket reads decisions from GitHub, not the chart's Workspace. Approve its resolution comment, Decisions-so-far append and closure together, or skip them all. Follow-up tickets can be selected at the same Gate and are also queued paused. The posting Step links children before closing the resolved ticket. When reconciling, verify native links and use plain issue URLs for issues, updates and closures, and the comment permalink for a resolution.
+
+Both Pipelines create context-only Workspaces without a feature branch. Neither implements changes nor opens a PR. The chart shows `map-clear` in Waiting until GitHub confirms no open native children, including ones added externally. Cross-references and Markdown checklists do not count. Restart preserves the map and polling schedule. A cleared chart finishes without splitting or queueing implementation work.
+
 ## Triage Tasks
 
 `factory open` starts on **All**. Each represented Pipeline has a tab with its pending request count and oldest wait. Retry failures inline, review Gates and blockers, or answer Questions. Within each effort group the oldest request comes first. Expand Context or follow a Handoff link to inspect a Step. Session diffs show recorded tool edits and fenced `diff` or `patch` blocks, not a Git snapshot.
@@ -47,7 +62,7 @@ Choose **Enable alerts** to allow browser notifications. Keep a connected page o
 
 Use `pnpm factory queue dev 'workflows#9'` to start immediately. Otherwise, creation waits until Start. Install the Suite's `workspaces` CLI with support for `WORKFLOWS_WORKSPACES_ROOT` and `list --json` on the daemon's PATH. Set `workspacesRoot` in the factory config to override `~/src/factory-workspaces`.
 
-The first `repos` entry must be a repository. The factory gives it a writable `factory/<id>` branch. Later entries can be read-only repositories or GitHub PR URLs, including templates such as `["SpenserJ/workflows", "SpenserJ/factory", "{{.pr}}"]` with a `pr` parameter from another repo. If the Suite skips a requested PR, setup fails before launch. A Session can run `workspaces add <owner/repo>` at the Workspace root.
+The first `repos` entry must be a repository. The factory gives it a writable `factory/<id>` branch except in the built-in Wayfinder Pipelines. Later entries can be read-only repositories or GitHub PR URLs, including templates such as `["SpenserJ/workflows", "SpenserJ/factory", "{{.pr}}"]` with a `pr` parameter from another repo. If the Suite skips a requested PR, setup fails before launch. A Session can run `workspaces add <owner/repo>` at the Workspace root.
 
 Pass `--workspace /path/to/workspace` at queue or Start to adopt an existing Workspace. In the browser, leave the path blank to create a Workspace or supply an absolute path to adopt one. Review Tasks update the PR checkout even in adopted Workspaces.
 
@@ -207,7 +222,7 @@ On startup the daemon warns and skips malformed or incompatible Run records, inc
 
 ## Configuration
 
-Kickoff supports sequential `step` items, posting Gates and GitHub or Jira blocker Waits. Each Step starts a fresh Session using the Step's `model`, then the optional top-level `defaultModel` if the Step omits it, otherwise Copilot's default. Only a valid `done` Handoff with no pending Gate or Wait starts the next Step. Other Waits and Gates without a preceding Step hold the Run across restarts until cancellation. Pipelines with parallel Steps or `action: merge` can only be paused.
+Kickoff supports sequential `step` items, posting Gates, GitHub or Jira blocker Waits and the Wayfinder chart's `map-clear` Wait. Each Step starts a fresh Session using the Step's `model`, then the optional top-level `defaultModel` if the Step omits it, otherwise Copilot's default. Only a valid `done` Handoff with no pending Gate or Wait starts the next Step. Other Waits and Gates without a preceding Step hold the Run across restarts until cancellation. Pipelines with parallel Steps or `action: merge` can only be paused.
 
 Place `{ "kind": "wait", "condition": "issue-unblocked" }` before a Step. The Wait uses the only required `work-item` parameter. If there are several, name one with `"issue": "target"`. Set `intervalSeconds` to a positive integer to override the 60-second interval.
 

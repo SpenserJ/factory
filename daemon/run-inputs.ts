@@ -27,12 +27,13 @@ export async function runInputs(record: RequestRecord | Run, path: string | unde
     return param.type === "pr" && value ? `https://github.com/${value.replace("#", "/pull/")}` : value
   })
   const resolved = resolveRequest(config, record.pipeline, args)
+  if (resolved.wayfinder !== record.wayfinder) throw Error("Wayfinder configuration changed")
   const { repos, steps, reviewTarget, brief, key } = resolved
   if (JSON.stringify(key) !== JSON.stringify(record.key)) throw Error("Pipeline key changed")
   if (!steps?.length) throw Error("Kickoff requires a Pipeline of sequential Steps with at least one top-level Step")
   await checkPulls(resolved.pulls, signal)
   const { workspace, repoName } = path ? { workspace: realpathSync(path), repoName: repos[0] }
-    : await createWorkspace(record, repos, config.workspacesRoot, signal, created)
+    : await createWorkspace(record, repos, config.workspacesRoot, signal, created, Boolean(resolved.wayfinder))
   function checkout(name: string) {
     const direct = [name, name.toLowerCase()].map(repo => join(workspace, repo))
       .find(path => existsSync(join(path, ".git")))
@@ -71,6 +72,7 @@ export async function runInputs(record: RequestRecord | Run, path: string | unde
     priorInputs.push(`Current PR discussion: ${file}`)
   }
   const kickoff: Kickoff = {
+    wayfinder: resolved.wayfinder,
     id: record.id, number: record.number, pipeline: record.pipeline, params: record.params, key: record.key,
     runId, workspace, workspaceOwnership: last ? last.workspaceOwnership ?? "adopted" : path ? "adopted" : "factory",
     startingSha, brief, priorInputs, primaryRepo: repos[0]?.toLowerCase(), reviewTarget,

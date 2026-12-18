@@ -3,13 +3,6 @@ import { promisify } from "node:util"
 import { CheckError } from "./scheduler.ts"
 
 const execute = promisify(execFile)
-const query = `query($owner:String!, $repo:String!, $number:Int!) {
-  repository(owner:$owner, name:$repo) {
-    issue(number:$number) {
-      blockedBy(first:100) { totalCount pageInfo { hasNextPage } nodes { id state number repository { nameWithOwner } } }
-    }
-  }
-}`
 
 function retryAt(headers: string) {
   const retry = /^retry-after:\s*(.+)$/im.exec(headers)?.[1]?.trim()
@@ -44,8 +37,17 @@ async function jiraBlockers(issue: string, signal: AbortSignal) {
   return remaining.length ? remaining : "clear"
 }
 
-export async function blockers(issue: string, signal: AbortSignal) {
+export async function blockers(issue: string, signal: AbortSignal, map = false) {
   if (!issue.includes("#")) return jiraBlockers(issue, signal)
+  const field = map ? "subIssues" : "blockedBy"
+  const nodeFields = map ? "id state" : "id state number repository { nameWithOwner }"
+  const query = `query($owner:String!, $repo:String!, $number:Int!) {
+    repository(owner:$owner, name:$repo) {
+      issue(number:$number) {
+        ${field}(first:100) { totalCount pageInfo { hasNextPage } nodes { ${nodeFields} } }
+      }
+    }
+  }`
   const [owner, repo, number] = issue.split(/[/#]/)
   const { stdout } = await execute("gh", ["api", "graphql", "--hostname", "github.com", "--include",
     "-f", `query=${query}`, "-f", `owner=${owner}`, "-f", `repo=${repo}`, "-F", `number=${number}`],
@@ -58,11 +60,12 @@ export async function blockers(issue: string, signal: AbortSignal) {
     throw new CheckError("Unexpected GitHub response", retryAt(headers))
   const response = JSON.parse(stdout.slice(separator.index).trim())
   if (response.errors) throw new CheckError("GitHub returned GraphQL errors", retryAt(headers))
-  const connection = response.data?.repository?.issue?.blockedBy
+  const connection = response.data?.repository?.issue?.[map ? "subIssues" : "blockedBy"]
   const nodes = connection?.nodes
   if (!Array.isArray(nodes) || connection.pageInfo?.hasNextPage !== false ||
       connection.totalCount !== nodes.length || new Set(nodes.map(node => node?.id)).size !== nodes.length ||
       nodes.some(node => !node?.id || !["CLOSED", "OPEN"].includes(node.state))) return "unknown"
+  if (map) return nodes.some(node => node.state === "OPEN") ? "blocked" : "clear"
   const remaining: string[] = []
   for (const node of nodes) {
     if (node.state === "CLOSED") continue
