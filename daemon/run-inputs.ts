@@ -6,7 +6,7 @@ import { recoverInputs, resolveRequest, type Kickoff, type RequestRecord, type R
 import { loadConfig, runDir } from "@factory/shared/local"
 import { checkPulls, createWorkspace, reviewComments, reviewHead } from "./workspace.ts"
 
-type Plan = Pick<RunStep, "name" | "prompt" | "model" | "skipHandoffs" | "gate" | "feedback" | "review">[]
+type Plan = Pick<RunStep, "name" | "prompt" | "model" | "skipHandoffs" | "gate" | "feedback" | "review" | "reviewRole">[]
 
 export async function runInputs(record: RequestRecord | Run, path: string | undefined, signal: AbortSignal,
   created: (workspace: string) => void, last?: Run, finished?: Run) {
@@ -30,7 +30,7 @@ export async function runInputs(record: RequestRecord | Run, path: string | unde
   if (resolved.wayfinder !== record.wayfinder) throw Error("Wayfinder configuration changed")
   const { repos, steps, reviewTarget, brief, key } = resolved
   if (JSON.stringify(key) !== JSON.stringify(record.key)) throw Error("Pipeline key changed")
-  if (!steps?.length) throw Error("Kickoff requires a Pipeline of sequential Steps with at least one top-level Step")
+  if (!steps?.length) throw Error("Kickoff requires at least one top-level Step, no merge action and only supported dev review groups")
   await checkPulls(resolved.pulls, signal)
   const { workspace, repoName } = path ? { workspace: realpathSync(path), repoName: repos[0] }
     : await createWorkspace(record, repos, config.workspacesRoot, signal, created, Boolean(resolved.wayfinder))

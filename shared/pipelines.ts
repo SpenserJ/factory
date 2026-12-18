@@ -299,17 +299,32 @@ export function resolveRequest(config: Config, pipeline: string, args: string[])
   let after = 0
   const [hold, ...remainingHolds] = p.items.flatMap((item, i) => {
     if (item.kind === "step") after++
+    if (item.kind === "parallel") after += item.steps.length
     if (item.kind !== "wait" && !(item.kind === "gate" && p.items[i - 1]?.kind !== "step")) return []
     return [{ kind: item.kind, after, label: item.kind === "gate" ? item.name : item.condition,
       issue: item.kind === "wait" && item.issue ? params[item.issue] : undefined,
       intervalSeconds: item.kind === "wait" ? item.intervalSeconds : undefined }]
   })
-  const steps = p.items.some(item => item.kind === "parallel" || (item.kind === "gate" && item.action === "merge")) ? undefined :
+  const index = p.items.findIndex(item => item.kind === "parallel")
+  const group = p.items[index]
+  const before = p.items[index - 1]
+  const address = index < 0 ? undefined : p.items[index + 1]
+  const reviews = group?.kind === "parallel" && group.steps.length === 2 &&
+    before?.kind === "step" && before.name === "implement" &&
+    address?.kind === "step" && address.name === "address-review" && !address.skipHandoffs?.length &&
+    ["my-code-review", "code-review"].every(name => group.steps.some(s =>
+      s.name === name && render(s.prompt).split(/\s/)[0] === `/${name}`))
+  const unsupported = p.items.some(item => (item.kind === "gate" && item.action === "merge") ||
+    (item.kind === "parallel" && (item !== group || !reviews)))
+  const steps = unsupported ? undefined :
     p.items.flatMap((item, i) => {
       const next = p.items[i + 1]
-      return item.kind === "step" ? [{ ...item, prompt: render(item.prompt),
+      const members = item.kind === "parallel" ? item.steps : item.kind === "step" ? [item] : []
+      return members.map(s => ({ ...s, prompt: render(s.prompt),
         review: next?.kind === "gate" && next.action === "findings" ? true : undefined,
-        gate: next?.kind === "gate" ? next.name : undefined }] : []
+        reviewRole: item.kind === "parallel" ? "review" as const : item === address ? "address" as const : undefined,
+        skipHandoffs: item.kind === "parallel" ? [...new Set(["implement", ...s.skipHandoffs ?? []])] : s.skipHandoffs,
+        gate: next?.kind === "gate" ? next.name : undefined }))
     })
   const review = Object.keys(key).find(k => p.params[k]!.type === "pr")
   const progress = { hold, remainingHolds }

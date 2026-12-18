@@ -1,0 +1,89 @@
+import assert from "node:assert/strict"
+import { readFileSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import test, { type TestContext } from "node:test"
+import { setTimeout as wait } from "node:timers/promises"
+import type { Run } from "../shared/index.ts"
+import { dev, fixture } from "./fixture.ts"
+
+const finding = {
+  id: "F1", severity: "High", rank: 1, category: "Logic", title: "Missing check",
+  location: { surface: "Queue" }, body: "Allows duplicates", recommendation: { action: "keep", reason: "Correctness" },
+}
+
+async function setup(t: TestContext) {
+  const { adopt, configure, cli } = fixture(t)
+  const { workspace, sha } = adopt()
+  const put = (file: string, value = "") => writeFileSync(join(workspace, file), value)
+  const reviewers = ["my-code-review", "code-review"].map(name => ({ kind: "step", name, prompt: `/${name}` }))
+  configure({ dev: { ...dev, items: [...dev.items, { kind: "parallel", steps: reviewers },
+    { kind: "step", name: "address-review", prompt: "/address-review" }] } })
+  put("dev-reviews")
+  put("finish")
+  const { id } = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout)
+  async function until(ready: (r: Run) => boolean) {
+    for (let i = 0; i < 30; i++) {
+      const run: Run = JSON.parse((await cli("show", id)).stdout)
+      if (ready(run)) return run
+      await wait(40)
+    }
+    assert.fail("Run did not reach expected state")
+  }
+  return { put, until, cli, id, sha }
+}
+
+test("independent reviews overlap, join and require a decision for each reviewer's F1", async t => {
+  const { put, until, cli, id, sha } = await setup(t)
+  const live = await until(r => r.steps.filter(s => s.status === "running").length === 2)
+  const pair = live.steps.slice(1, 3)
+  assert.notEqual(pair[0]!.sessionId, pair[1]!.sessionId)
+  for (const s of pair) {
+    assert.ok(s.prompt.includes(sha) && s.prompt.includes(live.inputs.brief))
+    assert.doesNotMatch(s.prompt, /HANDOFF\.md|TRANSCRIPT\.md/)
+  }
+  put("code-review", JSON.stringify([finding]))
+  const partial = await until(r => r.steps[2]?.status === "done")
+  assert.equal(partial.steps[3]?.status, "pending")
+  const accept = "- my-code-review:F1 accept: Added the missing guard."
+  put("decisions", accept)
+  put("my-code-review", JSON.stringify([finding]))
+  const failed = await until(r => r.status === "failed")
+  assert.match(failed.error!, /Missing decisions: code-review:F1/)
+  put("decisions", `${accept}\n- code-review:F1 reject: Duplicate of the other report.`)
+  await cli("retry", id)
+  const done = await until(r => r.status === "done")
+  const address = done.steps[3]!
+  assert.ok(address.prompt.includes("/implement/HANDOFF.md"))
+  for (const s of pair) {
+    assert.ok(address.prompt.includes(`/${s.name}/HANDOFF.md`))
+    assert.ok(address.prompt.includes(`/${s.name}/FINDINGS.json`))
+  }
+  assert.match(address.handoff!, /reject: Duplicate/)
+})
+
+test("cancelling the pair stops both Sessions without launching address-review", async t => {
+  const { until, cli, id } = await setup(t)
+  await until(r => r.steps.filter(s => s.status === "running").length === 2)
+  await cli("cancel", id)
+  const cancelled = await until(r => r.status === "cancelled")
+  assert.deepEqual(cancelled.steps.map(s => s.status), ["done", "cancelled", "cancelled", "pending"])
+})
+
+test("bad Findings exhaust repairs, wait for the sibling and retry only the failed reviewer after restart", async t => {
+  const { put, until, cli, id } = await setup(t)
+  put("my-code-review", JSON.stringify([finding, finding]))
+  const partial = await until(r => r.steps[1]?.status === "failed")
+  assert.equal(partial.status, "running")
+  put("code-review", "[]")
+  const failed = await until(r => r.status === "failed")
+  assert.equal(failed.steps[3]?.sessionId, undefined)
+  assert.match(readFileSync(failed.log, "utf8"), /Repair 1.*Repair 2/s)
+  await cli("stop")
+  put("my-code-review", "[]")
+  put("decisions", "None")
+  await cli("retry", id)
+  const done = await until(r => r.status === "done")
+  assert.equal(done.steps[2]?.sessionId, failed.steps[2]?.sessionId)
+  assert.equal(done.steps[1]?.attempts[0]?.sessionId, failed.sessionId)
+  assert.ok(done.steps[3]?.prompt.includes(`${done.steps[1]?.folder}/my-code-review/FINDINGS.json`))
+})

@@ -1,6 +1,6 @@
 # factory
 
-The factory owns its Tasks and uses the [Suite](https://github.com/SpenserJ/workflows) only for Workspaces. Run sequential Copilot Steps in a new or existing Workspace, or pause a request for later.
+The factory owns its Tasks and uses the [Suite](https://github.com/SpenserJ/workflows) only for Workspaces. Run Copilot Steps in a new or existing Workspace, or pause a request for later.
 
 ## Try it
 
@@ -21,7 +21,11 @@ Daemon state stays in `~/.factory`. For an isolated setup, `FACTORY_HOME` overri
       "items": [
         { "kind": "wait", "condition": "issue-unblocked" },
         { "kind": "step", "name": "implement", "prompt": "/implement {{.issue}}" },
-        { "kind": "step", "name": "review", "prompt": "/code-review", "skipHandoffs": ["implement"] }
+        { "kind": "parallel", "steps": [
+          { "kind": "step", "name": "my-code-review", "prompt": "/my-code-review", "skipHandoffs": ["implement"] },
+          { "kind": "step", "name": "code-review", "prompt": "/code-review", "skipHandoffs": ["implement"] }
+        ] },
+        { "kind": "step", "name": "address-review", "prompt": "/address-review" }
       ]
     }
   }
@@ -51,6 +55,12 @@ Review the map and proposed tickets at the posting Gate. Edit individual items o
 Each ticket reads decisions from GitHub, not the chart's Workspace. Approve its resolution comment, Decisions-so-far append and closure together, or skip them all. Follow-up tickets can be selected at the same Gate and are also queued paused. The posting Step links children before closing the resolved ticket. When reconciling, verify native links and use plain issue URLs for issues, updates and closures, and the comment permalink for a resolution.
 
 Both Pipelines create context-only Workspaces without a feature branch. Neither implements changes nor opens a PR. The chart shows `map-clear` in Waiting until GitHub confirms no open native children, including ones added externally. Cross-references and Markdown checklists do not count. Restart preserves the map and polling schedule. A cleared chart finishes without splitting or queueing implementation work.
+
+## Independent dev reviews
+
+To opt in, use the Step names and order above. Both review Sessions receive the Brief, issue inputs and instructions to inspect the full working tree diff from kickoff, without earlier Handoffs or each other's results. Each must return a `done` Handoff and a valid `FINDINGS.json` array (empty if clean). Dev Findings use the Peer review fields without `draftComment`. Retry preserves a successful review and reruns unsuccessful reviewers. Start a new Run if the code changed.
+
+The factory's `address-review` skill reads all three Handoffs and both Findings files, applies accepted fixes and asks only when uncertain. Its Handoff must include a reason for every Finding under `## Decisions and why`, for example `- code-review:F1 reject: Already covered by the existing guard.` Use `accept` for applied changes. No Findings Gate is needed.
 
 ## Triage Tasks
 
@@ -222,7 +232,7 @@ On startup the daemon warns and skips malformed or incompatible Run records, inc
 
 ## Configuration
 
-Kickoff supports sequential `step` items, posting Gates, GitHub or Jira blocker Waits and the Wayfinder chart's `map-clear` Wait. Each Step starts a fresh Session using the Step's `model`, then the optional top-level `defaultModel` if the Step omits it, otherwise Copilot's default. Only a valid `done` Handoff with no pending Gate or Wait starts the next Step. Other Waits and Gates without a preceding Step hold the Run across restarts until cancellation. Pipelines with parallel Steps or `action: merge` can only be paused.
+Kickoff supports sequential `step` items, one [parallel dev review pair](#independent-dev-reviews), posting and Findings Gates, GitHub or Jira blocker Waits and the Wayfinder chart's `map-clear` Wait. Each Step starts a fresh Session using the Step's `model`, then the optional top-level `defaultModel` if the Step omits it, otherwise Copilot's default. Only a valid `done` Handoff with no pending Gate or Wait starts the next Step. Other Waits and Gates without a preceding Step hold the Run across restarts until cancellation. Pipelines with other parallel groups or `action: merge` can only be paused.
 
 Place `{ "kind": "wait", "condition": "issue-unblocked" }` before a Step. The Wait uses the only required `work-item` parameter. If there are several, name one with `"issue": "target"`. Set `intervalSeconds` to a positive integer to override the 60-second interval.
 
