@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { z } from "zod";
 import type { Run } from "@factory/shared";
 import { retryAt } from "./blockers.ts";
 import { CheckError } from "./scheduler.ts";
@@ -13,22 +14,28 @@ export function watchedPr(run: Run) {
   return run.hold?.pr ?? (match ? `${match[1]!.toLowerCase()}#${match[2]}` : undefined);
 }
 
-export async function mergeState(pr: string | undefined, signal: AbortSignal) {
-  if (!pr) return "missing";
-  const [repo, number] = pr.split("#");
-  const { stdout } = await execute(
-    "gh",
-    ["api", "--hostname", "github.com", "--include", `repos/${repo}/pulls/${number}`],
-    { signal, timeout: 30000 },
-  ).catch((error) => {
+async function github(args: string[], signal: AbortSignal) {
+  const { stdout } = await execute("gh", ["api", "--hostname", "github.com", "--include", ...args], {
+    signal,
+    timeout: 30000,
+  }).catch((error) => {
     if (/^HTTP\/\S+ 404\b/.test(error.stdout)) return { stdout: "" };
     throw new CheckError(error.stderr?.trim() || error.message, retryAt(error.stdout ?? ""));
   });
-  if (!stdout) return "missing";
+  if (!stdout) return;
   const separator = /\r?\n\r?\n/.exec(stdout);
   if (!separator || !/^HTTP\/\S+ 200\b/.test(stdout))
     throw new CheckError("Unexpected GitHub response", retryAt(stdout));
-  const pull = JSON.parse(stdout.slice(separator.index).trim());
+  const response = JSON.parse(stdout.slice(separator.index).trim());
+  if (response?.errors) throw new CheckError("GitHub returned GraphQL errors", retryAt(stdout));
+  return response;
+}
+
+export async function mergeState(pr: string | undefined, signal: AbortSignal) {
+  if (!pr) return "missing";
+  const [repo, number] = pr.split("#");
+  const pull = await github([`repos/${repo}/pulls/${number}`], signal);
+  if (pull === undefined) return "missing";
   if (pull?.number !== Number(number) || pull.base?.repo?.full_name?.toLowerCase() !== repo) return "unknown";
   if (pull.state === "closed" && pull.merged === true) return "clear";
   if (pull.merged !== false) return "unknown";
@@ -36,6 +43,156 @@ export async function mergeState(pr: string | undefined, signal: AbortSignal) {
   if (pull.state !== "open") return "unknown";
   if (pull.head?.repo?.full_name?.toLowerCase() !== repo) return "unverifiable";
   return "open";
+}
+
+const query = `query($owner:String!, $repo:String!, $number:Int!, $checks:String, $threads:String) {
+  repository(owner:$owner,name:$repo) {
+    pullRequest(number:$number) {
+      state headRefOid mergeStateStatus reviewDecision isDraft
+      commits(last:1) { nodes { commit { oid statusCheckRollup {
+        contexts(first:100,after:$checks) {
+          totalCount pageInfo { hasNextPage endCursor }
+          nodes { __typename ... on CheckRun { id name status conclusion } ... on StatusContext { id context state } }
+        }
+      } } } }
+      reviewThreads(first:100,after:$threads) {
+        totalCount pageInfo { hasNextPage endCursor }
+        nodes { id isResolved path comments(first:1) { nodes { url } } }
+      }
+    }
+  }
+}`;
+
+function connection<T extends z.ZodType>(node: T) {
+  return z.object({
+    totalCount: z.int().nonnegative(),
+    nodes: z.array(node),
+    pageInfo: z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() }),
+  });
+}
+const check = z.discriminatedUnion("__typename", [
+  z.object({
+    __typename: z.literal("CheckRun"),
+    id: z.string(),
+    name: z.string(),
+    status: z.string(),
+    conclusion: z.string().nullable(),
+  }),
+  z.object({ __typename: z.literal("StatusContext"), id: z.string(), context: z.string(), state: z.string() }),
+]);
+const thread = z.object({
+  id: z.string(),
+  path: z.string(),
+  isResolved: z.boolean(),
+  comments: z.object({ nodes: z.array(z.object({ url: z.url({ protocol: /^https$/ }) })).min(1) }),
+});
+const page = z.object({
+  state: z.string(),
+  headRefOid: z.string().regex(/^[a-f0-9]{40}$/),
+  mergeStateStatus: z.string(),
+  reviewDecision: z.enum(["APPROVED", "REVIEW_REQUIRED", "CHANGES_REQUESTED"]).nullable(),
+  isDraft: z.boolean(),
+  commits: z.object({
+    nodes: z.tuple([
+      z.object({
+        commit: z.object({
+          oid: z.string(),
+          statusCheckRollup: z.object({ contexts: connection(check) }).nullable(),
+        }),
+      }),
+    ]),
+  }),
+  reviewThreads: connection(thread),
+});
+
+type Page<T> = { nodes: T[]; totalCount: number; pageInfo: { hasNextPage: boolean; endCursor: string | null } };
+
+function collect<T extends { id: string }>(target: Map<string, T>, data: Page<T>) {
+  const before = target.size;
+  for (const node of data.nodes) target.set(node.id, node);
+  const { hasNextPage, endCursor } = data.pageInfo;
+  if (
+    target.size !== before + data.nodes.length ||
+    (hasNextPage
+      ? !endCursor || target.size === before || target.size >= data.totalCount
+      : target.size !== data.totalCount)
+  )
+    throw new CheckError("Incomplete GitHub page");
+  return hasNextPage ? endCursor : null;
+}
+
+export async function inspectPr(hold: Hold, signal: AbortSignal) {
+  const state = await mergeState(hold.pr, signal);
+  if (state !== "open" || !hold.mergeGate || hold.active || hold.pending?.length) return state;
+  const [owner, repo, number] = hold.pr!.split(/[/#]/);
+  const checks = new Map<string, z.infer<typeof check>>();
+  const threads = new Map<string, z.infer<typeof thread>>();
+  let checkCursor: string | null | undefined;
+  let threadCursor: string | null | undefined;
+  let sha: string | undefined;
+  let pull: z.infer<typeof page>;
+  do {
+    const args = [
+      "graphql",
+      "-f",
+      `query=${query}`,
+      "-f",
+      `owner=${owner}`,
+      "-f",
+      `repo=${repo}`,
+      "-F",
+      `number=${number}`,
+    ];
+    if (checkCursor) args.push("-f", `checks=${checkCursor}`);
+    if (threadCursor) args.push("-f", `threads=${threadCursor}`);
+    const response = await github(args, signal);
+    const parsed = page.safeParse(response?.data?.repository?.pullRequest);
+    if (!parsed.success) return "unknown";
+    pull = parsed.data;
+    if (pull.state === "MERGED") return "clear";
+    if (pull.state !== "OPEN") return "closed";
+    const commit = pull.commits.nodes[0].commit;
+    if (commit.oid !== pull.headRefOid || (sha && sha !== commit.oid)) return "unknown";
+    sha = commit.oid;
+    if (checkCursor !== null) {
+      if (checkCursor && !commit.statusCheckRollup) return "unknown";
+      checkCursor = commit.statusCheckRollup ? collect(checks, commit.statusCheckRollup.contexts) : null;
+    }
+    if (threadCursor !== null) threadCursor = collect(threads, pull.reviewThreads);
+  } while (checkCursor || threadCursor);
+
+  const blockers: string[] = [];
+  if (pull.isDraft) blockers.push("Draft PR");
+  if (pull.mergeStateStatus !== "CLEAN") blockers.push(`Merge status: ${pull.mergeStateStatus}`);
+  if (pull.reviewDecision === "REVIEW_REQUIRED") blockers.push("Required approvals");
+  if (pull.reviewDecision === "CHANGES_REQUESTED") blockers.push("Changes requested");
+  for (const item of checks.values()) {
+    if (item.__typename === "StatusContext") {
+      if (item.state !== "SUCCESS") blockers.push(`${item.context}: ${item.state}`);
+    } else if (item.status !== "COMPLETED" || !["SUCCESS", "NEUTRAL", "SKIPPED"].includes(item.conclusion ?? "")) {
+      blockers.push(`${item.name}: ${item.status === "COMPLETED" ? (item.conclusion ?? "UNKNOWN") : item.status}`);
+    }
+  }
+  return {
+    blockers,
+    readiness: {
+      sha,
+      mergeStatus: pull.mergeStateStatus,
+      review: pull.reviewDecision ?? "Not required",
+      threads: [...threads.values()]
+        .filter((t) => !t.isResolved)
+        .map((t) => ({ path: t.path, url: t.comments.nodes[0]!.url })),
+    },
+  };
+}
+
+export async function squash(pr: string, sha: string, signal: AbortSignal) {
+  const [repo, number] = pr.split("#");
+  await execute(
+    "gh",
+    ["pr", "merge", `https://github.com/${repo}/pull/${number}`, "--squash", "--match-head-commit", sha],
+    { signal, timeout: 30000 },
+  );
 }
 
 export function enqueue(hold: Hold, event: Event) {

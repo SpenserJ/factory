@@ -103,7 +103,7 @@ export function cancelled(run: Run): Run {
     batch: undefined,
     questions: undefined,
     stalled: undefined,
-    hold: run.hold?.label === "merged" ? undefined : run.hold,
+    hold: run.hold?.label === "merged" || run.hold?.mergeGate ? undefined : run.hold,
     handoff: undefined,
     error: undefined,
   };

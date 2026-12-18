@@ -81,12 +81,32 @@ function gist(text?: string) {
     ?.slice(0, 140);
 }
 
+function MergeGate({ run }: { run: Run }) {
+  const action = useMutation({
+    mutationFn: () => request(`/merge/${run.id}/${run.runId}/${run.generation}`, "POST"),
+    onSettled: refresh,
+  });
+  return (
+    <div className="question">
+      <h3>
+        {run.hold?.mergeGate}: squash {run.hold?.pr}
+      </h3>
+      <p>Review any open threads before merging. They do not independently block Merge.</p>
+      <button type="button" disabled={action.isPending} onClick={() => action.mutate()}>
+        Merge
+      </button>
+      {action.error && <p role="alert">{action.error.message}</p>}
+    </div>
+  );
+}
+
 function Card({ item, single, now }: { item: ReturnType<typeof classify>; single: boolean; now: number }) {
   const { task, run, kind, since } = item;
   const [context, setContext] = useState(false);
   const [opened, setOpened] = useState(single);
   const pipeline = useRef<HTMLDetailsElement>(null);
   const gate = pendingGate(run?.batch);
+  const readiness = run?.poll?.readiness;
   const generation = run?.generation ?? run?.attempts?.length ?? 0;
   const steps = run?.steps ?? [];
   const index = steps.findIndex((step) => step.name === run?.step);
@@ -117,20 +137,35 @@ function Card({ item, single, now }: { item: ReturnType<typeof classify>; single
       </div>
       {run?.stalled && <p role="alert">No Session activity for 15 minutes. The Step is still running.</p>}
       {run?.error && <span role="alert">{run.error}</span>}
-      {run?.hold?.label === "merged" && (run.status === "wait" || run.hold.active || run.hold.intervention) && (
-        <p>
-          Wait for merge: {run.hold.pr ?? "No recorded PR"}.{" "}
-          {run.hold.active && (
-            <>
-              Active: {run.hold.active.name} ({run.hold.active.event}).{" "}
-            </>
-          )}
-          {run.hold.pending?.map((p) => (
-            <span key={p.event}>
-              Pending: {p.event} ({p.ids.length}), due {new Date(p.due).toLocaleString()}.{" "}
-            </span>
+      {(run?.hold?.label === "merged" || run?.hold?.mergeGate) &&
+        (run.status === "wait" || readiness || run.hold.active || run.hold.intervention) && (
+          <p>
+            {run.hold.mergeGate ? "Merge readiness" : "Wait for merge"}: {run.hold.pr ?? "No recorded PR"}.{" "}
+            {run.hold.active && (
+              <>
+                Active: {run.hold.active.name} ({run.hold.active.event}).{" "}
+              </>
+            )}
+            {run.hold.pending?.map((p) => (
+              <span key={p.event}>
+                Pending: {p.event} ({p.ids.length}), due {new Date(p.due).toLocaleString()}.{" "}
+              </span>
+            ))}
+          </p>
+        )}
+      {readiness && (
+        <div>
+          <p>
+            Head <code>{readiness.sha.slice(0, 12)}</code>. Merge status: {readiness.mergeStatus}. Approvals:{" "}
+            {readiness.review}.
+          </p>
+          <p>Open threads: {readiness.threads.length}</p>
+          {readiness.threads.map((thread) => (
+            <p key={thread.url}>
+              <a href={thread.url}>{thread.path}</a>
+            </p>
           ))}
-        </p>
+        </div>
       )}
       {run?.status === "wait" && run.poll && (
         <p>
@@ -138,9 +173,13 @@ function Card({ item, single, now }: { item: ReturnType<typeof classify>; single
           {run.hold?.label === "map-clear" && run.poll.result === "blocked"
             ? "waiting for open planning tickets to close"
             : (run.poll.error ?? run.poll.result)}
-          . {run.poll.blockers && <>Waiting on {run.poll.blockers.join(", ")}. </>}
+          . {!!run.poll.blockers?.length && <>Waiting on {run.poll.blockers.join(", ")}. </>}
           {run.poll.result === "unknown" && (
-            <>{run.hold?.label === "merged" ? "Could not verify PR." : "Could not verify all blockers."} </>
+            <>
+              {run.hold?.label === "merged" || run.hold?.mergeGate
+                ? "Could not verify PR."
+                : "Could not verify all blockers."}{" "}
+            </>
           )}
           Next check: {new Date(run.poll.nextCheck).toLocaleString()}
         </p>
@@ -201,6 +240,7 @@ function Card({ item, single, now }: { item: ReturnType<typeof classify>; single
           {run?.questions?.map((question) => (
             <QuestionCard key={question.id} run={run.id} question={question} />
           ))}
+          {run?.status === "gate" && readiness && <MergeGate key={generation} run={run} />}
           {run?.status === "gate" && !!run.findings?.length && (
             <>
               {run.selections && <pre>{run.handoff}</pre>}

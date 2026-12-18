@@ -10,6 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { isAbsolute, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import {
   draft,
   needs,
@@ -29,7 +30,7 @@ import { removeWorkspace } from "./workspace.ts";
 import { blockers } from "./blockers.ts";
 import { childTickets, mapRef } from "./wayfinder.ts";
 import { backoff, schedule } from "./scheduler.ts";
-import { dispatch, enqueue, mergeState, watchedPr } from "./merge.ts";
+import { dispatch, enqueue, inspectPr, mergeState, squash, watchedPr } from "./merge.ts";
 import { MissingPullInputsError } from "./run-inputs.ts";
 import { collectFeedback, discussion } from "./feedback.ts";
 
@@ -60,8 +61,12 @@ export function createTasks(
   const archiving = new Set<string>();
   const checks = new Map<string, AbortController>();
 
+  function mergeGate(run: Run) {
+    return run.status === "gate" && !!run.hold?.mergeGate && !!run.poll?.readiness;
+  }
+
   function watchingGate(run: Run) {
-    return run.hold?.active && pendingGate(run.batch);
+    return mergeGate(run) || (run.hold?.active && pendingGate(run.batch));
   }
 
   function intervene(run: Run, reason: string) {
@@ -74,7 +79,7 @@ export function createTasks(
       error,
       poll: undefined,
       batch: undefined,
-      hold: { ...run.hold!, intervention: run.status },
+      hold: { ...run.hold!, intervention: mergeGate(run) ? "wait" : run.status },
     };
     saveRun(next);
     return next;
@@ -109,7 +114,7 @@ export function createTasks(
     const { hold: current, remainingHolds: later, steps } = run;
     const issue = current?.issue;
     const map = current?.label === "map-clear";
-    const merge = current?.kind === "wait" && current.label === "merged";
+    const merge = current?.kind === "wait" && (current.label === "merged" || current.mergeGate);
     if (
       (run.status !== "wait" && !watchingGate(run)) ||
       !current ||
@@ -123,14 +128,17 @@ export function createTasks(
     checks.set(run.id, controller);
     const polling = AbortSignal.any([signal, controller.signal]);
     const previous =
-      run.poll?.result === "open" && !current.active && current.pending?.length
+      (run.poll?.result === "open" || run.poll?.readiness) && !current.active && current.pending?.length
         ? { ...run.poll, nextCheck: Math.min(run.poll.nextCheck, ...current.pending.map((p) => p.due)) }
         : run.poll;
     let events: Awaited<ReturnType<typeof discussion>> | undefined;
     void schedule(polling, previous, current.intervalSeconds, async () => {
       if (!merge) return blockers(issue!, polling, map);
-      const state = await mergeState(current.pr, polling);
-      if (state === "open" && current.reactions?.some((r) => r.event === "review-feedback"))
+      const state = await inspectPr(current, polling);
+      if (
+        (state === "open" || typeof state === "object") &&
+        current.reactions?.some((r) => r.event === "review-feedback")
+      )
         events = await discussion(current.pr!, polling);
       return state;
     })
@@ -141,15 +149,28 @@ export function createTasks(
           return;
         }
         const hold = events ? collectFeedback(run, events) : current;
-        const reaction = poll.result === "open" && !hold.active ? dispatch(run, hold) : undefined;
-        if (poll.result !== "clear" && !reaction) {
+        const waiting: Run = mergeGate(run) ? { ...run, status: "wait" } : run;
+        const result =
+          hold.pending?.length && typeof poll.result === "object" && !Array.isArray(poll.result) ? "open" : poll.result;
+        if (typeof result === "object" && !Array.isArray(result)) {
+          const { blockers, readiness } = result;
+          const ready = !blockers.length;
+          const changed = !mergeGate(run) || !isDeepStrictEqual(run.poll?.readiness, readiness);
+          saveRun({
+            ...run,
+            status: ready ? "gate" : "wait",
+            generation: ready && changed ? (run.generation ?? 0) + 1 : run.generation,
+            poll: { ...poll, result: ready ? "open" : "blocked", blockers, readiness },
+          });
+          return;
+        }
+        const reaction = result === "open" && !hold.active ? dispatch(waiting, hold) : undefined;
+        if (result !== "clear" && !reaction) {
           saveRun(
             {
-              ...run,
+              ...waiting,
               hold,
-              poll: Array.isArray(poll.result)
-                ? { ...poll, result: "blocked", blockers: poll.result }
-                : { ...poll, result: poll.result },
+              poll: Array.isArray(result) ? { ...poll, result: "blocked", blockers: result } : { ...poll, result },
             },
             "event",
           );
@@ -177,8 +198,10 @@ export function createTasks(
             return;
           }
           const failures = (run.poll?.failures ?? 0) + 1;
+          const latest = runs.get(run.id)!;
           saveRun({
-            ...runs.get(run.id)!,
+            ...latest,
+            status: mergeGate(latest) ? "wait" : latest.status,
             poll: {
               result: "error",
               error: `Cannot resume: ${error}`,
@@ -257,7 +280,7 @@ export function createTasks(
     ) {
       run.hold = { ...run.hold, seen: previous.hold.seen, pending: previous.hold.pending };
     }
-    if (run.status === "wait" && run.hold?.label === "merged" && !run.hold.pr)
+    if (run.status === "wait" && (run.hold?.label === "merged" || run.hold?.mergeGate) && !run.hold.pr)
       run.hold = { ...run.hold, pr: watchedPr(run) };
     if (previous?.batch?.phase !== "complete") queueChildren(run);
     stamp(run, Date.now(), previous);
@@ -277,16 +300,47 @@ export function createTasks(
     const hold = run.hold;
     if (
       !hold ||
-      hold.label !== "merged" ||
-      (run.status !== "wait" && !hold.active) ||
+      (hold.label !== "merged" && !hold.mergeGate) ||
+      (run.status !== "wait" && !hold.active && !mergeGate(run)) ||
       run.status === "cancelled" ||
       hold.intervention ||
       records.some((r) => r.id === run.id)
     )
       return false;
     const next = enqueue(hold, event);
-    if (next !== hold) saveRun({ ...run, hold: next }, "event");
+    if (next !== hold) saveRun({ ...run, status: mergeGate(run) ? "wait" : run.status, hold: next }, "event");
     return true;
+  }
+
+  async function approveMerge(run: Run) {
+    const hold = run.hold!;
+    const shown = run.poll!.readiness!;
+    checks.get(run.id)?.abort();
+    starting.set(run, run.workspace);
+    let merged = false;
+    try {
+      const latest = await inspectPr(hold, signal);
+      if (runs.get(run.id) !== run) return runs.get(run.id)!;
+      if (latest !== "clear") {
+        if (typeof latest === "string" || latest.blockers.length || !isDeepStrictEqual(latest.readiness, shown)) {
+          const next: Run = { ...run, status: "wait", poll: undefined };
+          saveRun(next);
+          return next;
+        }
+        await squash(hold.pr!, shown.sha, signal);
+        if ((await mergeState(hold.pr, signal)) !== "clear") throw Error("GitHub has not confirmed the merge");
+      }
+      merged = true;
+      return await advance(runs.get(run.id)!);
+    } catch (error) {
+      // The saved Gate resumes polling after restart, which recognizes a merge already sent.
+      if (signal.aborted) return runs.get(run.id)!;
+      return intervene(runs.get(run.id)!, merged ? `merged, but cannot resume: ${error}` : `merge failed: ${error}`);
+    } finally {
+      starting.delete(run);
+      const latest = runs.get(run.id)!;
+      if (latest.status === "wait" && checks.get(run.id)?.signal.aborted) watch(latest);
+    }
   }
 
   async function kickoff(
@@ -552,6 +606,8 @@ export function createTasks(
     saveRun,
     isStarting,
     receive,
+    mergeGate,
+    approveMerge,
     paused: () => records,
     list: () => [
       ...[...runs.values()]

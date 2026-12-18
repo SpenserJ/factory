@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Run } from "../shared/index.ts";
 import { dev, fixture } from "./fixture.ts";
+import { browserContext } from "./browser.ts";
 
 const wait = { kind: "wait", condition: "issue-unblocked" };
 const epoch = 1800000000000;
@@ -247,6 +248,182 @@ test("feedback Send back keeps decisions and notes on Retry and skipping resumes
   const resumed = await until(id, (r) => r.status === "wait" && !!r.poll);
   assert.deepEqual(resumed.hold?.pending, []);
   assert.equal(resumed.steps.at(-1)!.sessionId, undefined);
+});
+
+const gate = { kind: "gate", name: "Ship", action: "merge" };
+const head = "a".repeat(40);
+
+function readyWait(t: TestContext) {
+  const context = mergeWait(t);
+  const { configure, wait, path, request, state } = context;
+  configure({ dev: { ...dev, items: [...dev.items, { ...wait, condition: "ready-to-merge" }, gate] } });
+  state("merged");
+  renameSync(path("response"), path("merged"));
+  state("open");
+  writeFileSync(
+    path("gh"),
+    `#!/bin/sh
+cd "$FACTORY_HOME"
+if test "$4" = repos/example/app/pulls/12; then
+  tail -1 response
+elif test "$2" = --paginate; then
+  if test "$4" = repos/example/app/issues/12/comments && test -f general; then cat general; else echo '[[]]'; fi
+elif test "$1" = pr; then
+  echo "$*" >> calls
+  if test -f slow; then sleep 5; fi
+  if test -f reject; then echo "merge denied" >&2; exit 1; fi
+  cp merged response
+elif test "$5" = graphql; then
+  case "$*" in
+    *checks=next*) cat second ;;
+    *) cat first ;;
+  esac
+else
+  cat response
+fi
+`,
+  );
+  function readiness(sha = head, blocked = false, failing = blocked) {
+    const pageInfo = { hasNextPage: false, endCursor: null };
+    const url = `${wait.pr}#discussion_r1`;
+    const thread = { id: "1", path: "src/app.ts", isResolved: false, comments: { nodes: [{ url }] } };
+    const reviewThreads = { totalCount: 2, pageInfo, nodes: [thread, { ...thread, id: "2", isResolved: true }] };
+    const run = { __typename: "CheckRun", id: "build", name: "build", status: "COMPLETED", conclusion: "SKIPPED" };
+    const status = { __typename: "StatusContext", id: "lint", context: "lint", state: blocked ? "PENDING" : "SUCCESS" };
+    for (const name of ["first", "second"]) {
+      const contexts = {
+        totalCount: 3,
+        pageInfo: name === "first" ? { hasNextPage: true, endCursor: "next" } : pageInfo,
+        nodes:
+          name === "first"
+            ? [run]
+            : [status, { ...run, id: "test", name: "test", conclusion: failing ? "FAILURE" : "NEUTRAL" }],
+      };
+      const pullRequest = {
+        state: "OPEN",
+        isDraft: false,
+        headRefOid: sha,
+        mergeStateStatus: blocked ? "BLOCKED" : "CLEAN",
+        reviewDecision: blocked ? "REVIEW_REQUIRED" : "APPROVED",
+        reviewThreads,
+        commits: { nodes: [{ commit: { oid: sha, statusCheckRollup: { contexts } } }] },
+      };
+      writeFileSync(path(name), "HTTP/2.0 200 OK\n\n" + JSON.stringify({ data: { repository: { pullRequest } } }));
+    }
+  }
+  readiness();
+  const approve = (run: Run) => request("POST", `/merge/${run.id}/${run.runId}/${run.generation}`);
+  return { ...context, readiness, approve };
+}
+
+test("polled feedback withdraws a ready Merge Gate until the reaction completes", async (t) => {
+  const { queue, until, time, path, approve, calls } = readyWait(t);
+  const { id } = await queue("app#1");
+  const ready = await until(id, (r) => r.status === "gate");
+  writeFileSync(path("general"), '[[{"id":12}]]');
+  time(60);
+  await until(id, (r) => r.status === "wait" && !!r.hold?.pending?.length);
+  await assert.rejects(approve(ready), /no longer pending/);
+  time(65);
+  await until(id, (r) => r.status === "gate" && r.step === "respond.1");
+  assert.deepEqual(calls(), []);
+});
+
+test("readiness and merge action require each other, not an observation Wait", async (t) => {
+  const { configure, queue, wait } = mergeWait(t);
+  for (const items of [[gate], [wait, gate], [{ ...wait, condition: "ready-to-merge" }]]) {
+    configure({ dev: { ...dev, items: [...dev.items, ...items] } });
+    await assert.rejects(queue("app#1"), /immediately followed by a merge Gate/);
+  }
+});
+
+test("readiness shows all blockers and advisory threads, resumes and merges the approved head once", async (t) => {
+  const { cli, queue, until, readiness, time, calls, approve } = readyWait(t);
+  readiness(head, true);
+  const { id } = await queue("app#1");
+  const blocked = await until(id, (r) => r.poll?.result === "blocked");
+  assert.deepEqual(blocked.poll?.blockers, [
+    "Merge status: BLOCKED",
+    "Required approvals",
+    "lint: PENDING",
+    "test: FAILURE",
+  ]);
+  await assert.rejects(approve(blocked), /no longer pending/);
+  await cli("stop");
+  readiness();
+  time(60);
+  const ready = await until(id, (r) => r.status === "gate");
+  assert.equal(ready.poll?.readiness?.threads.length, 1);
+  assert.deepEqual(calls(), []);
+  const page = await (await browserContext(t)).newPage();
+  await page.goto((await cli("open", "--print")).stdout.trim());
+  await page.getByRole("link", { name: "src/app.ts" }).waitFor();
+  await page.getByRole("button", { name: "Merge", exact: true }).click();
+  const done = await until(id, (r) => r.status === "done");
+  assert.equal(done.sessionId, blocked.sessionId);
+  await assert.rejects(approve(ready), /no longer pending/);
+  assert.deepEqual(calls(), [`pr merge https://github.com/example/app/pull/12 --squash --match-head-commit ${head}`]);
+});
+
+test("an optional failure on a clean PR holds Merge and dispatches its reaction without waiting a poll interval", async (t) => {
+  const { queue, readiness, until, emit, calls } = readyWait(t);
+  readiness(head, false, true);
+  const { id } = await queue("app#1");
+  const blocked = await until(id, (r) => r.poll?.result === "blocked");
+  assert.deepEqual(blocked.poll?.blockers, ["test: FAILURE"]);
+  readiness();
+  await emit(id, "check:123", "ci-failed");
+  await until(id, (r) => r.status === "gate" && r.step === "repair.1");
+  assert.deepEqual(calls(), []);
+});
+
+test("revalidate on approval, withdraw for reactions and recognize external merge at a restored Gate", async (t) => {
+  const { cli, queue, until, readiness, time, emit, calls, approve, state } = readyWait(t);
+  const { id } = await queue("app#1");
+  const first = await until(id, (r) => r.status === "gate");
+  readiness("b".repeat(40));
+  await approve(first);
+  const second = await until(id, (r) => r.status === "gate" && r.generation !== first.generation);
+  await assert.rejects(approve(first), /no longer pending/);
+  await emit(id, "feedback");
+  await assert.rejects(approve(second), /no longer pending/);
+  time(5);
+  await until(id, (r) => r.status === "gate" && r.step === "respond.1");
+  await cli("stop");
+  state("merged");
+  time(65);
+  await until(id, (r) => r.status === "done");
+  assert.deepEqual(calls(), []);
+});
+
+test("merge errors need human action and Retry never reuses approval", async (t) => {
+  const { queue, path, until, calls, approve, cli, state } = readyWait(t);
+  writeFileSync(path("reject"), "");
+  const { id } = await queue("app#1");
+  await approve(await until(id, (r) => r.status === "gate"));
+  assert.match((await until(id, (r) => r.status === "failed")).error!, /merge denied/);
+  await cli("retry", id);
+  const again = await until(id, (r) => r.status === "gate");
+  state("merged");
+  await approve(again);
+  await until(id, (r) => r.status === "done");
+  assert.equal(calls().length, 1);
+});
+
+test("stopping the daemon during approval keeps the Merge Gate for restart", async (t) => {
+  const { queue, path, until, calls, approve, cli } = readyWait(t);
+  writeFileSync(path("slow"), "");
+  const { id } = await queue("app#1");
+  const pending = approve(await until(id, (r) => r.status === "gate")).catch(() => {});
+  await until(id, () => calls().length === 1);
+  await cli("stop");
+  await pending;
+  rmSync(path("slow"));
+  const restored = await until(id, (r) => r.status === "gate");
+  assert.equal(restored.error, undefined);
+  await approve(restored);
+  await until(id, (r) => r.status === "done");
+  assert.equal(calls().length, 2);
 });
 
 test("merge Wait debounces across restart, serializes arrivals and keeps numbered Handoffs", async (t) => {

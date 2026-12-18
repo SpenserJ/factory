@@ -50,8 +50,7 @@ export async function runInputs(
   if (resolved.wayfinder !== record.wayfinder) throw Error("Wayfinder configuration changed");
   const { repos, steps, reviewTarget, brief, key } = resolved;
   if (JSON.stringify(key) !== JSON.stringify(record.key)) throw Error("Pipeline key changed");
-  if (!steps?.length)
-    throw Error("Kickoff requires at least one top-level Step, no merge action and only supported dev review groups");
+  if (!steps?.length) throw Error("Kickoff requires at least one top-level Step and only supported dev review groups");
   if (!record.pulls && record.workspaceOwnership === "factory" && !last)
     throw Error("Original Workspace PR inputs unknown. Remove the paused request and requeue.");
   const pulls = [...new Set([...(record.pulls ?? []), ...resolved.pulls])];
