@@ -63,6 +63,10 @@ _Avoid_: Wait, reaction
 One occurrence of a Trigger. An Activation can wait for one eligible item or take up to a limit or all eligible items available now.
 _Avoid_: Run
 
+**Activation item**:
+One selection from a Pool that counts toward the Activation's limit even if it needs a retry or is skipped.
+_Avoid_: slot
+
 **Pool**:
 A source of eligible work for a Trigger, such as unblocked issues to implement or open PRs awaiting Peer review. The Pool determines whether selection requires a Claim.
 _Avoid_: queue

@@ -10,13 +10,13 @@ export class CheckError extends Error {
 
 type Schedule = { nextCheck: number; failures: number };
 
-export function backoff(intervalSeconds: number | undefined, failures: number, retryAt = 0) {
-  return Math.max(Date.now() + (intervalSeconds ?? 60) * 1000 * 2 ** Math.min(failures, 5), retryAt);
-}
-
 export async function waitUntil(signal: AbortSignal, nextCheck: number) {
   while (nextCheck > Date.now()) await sleep(Math.min(nextCheck - Date.now(), 2147483647), undefined, { signal });
   signal.throwIfAborted();
+}
+
+export function backoff(intervalSeconds: number | undefined, failures: number, retryAt = 0) {
+  return Math.max(Date.now() + (intervalSeconds ?? 60) * 1000 * 2 ** Math.min(failures, 5), retryAt);
 }
 
 // One check per durable snapshot. Saving a pending result schedules its successor.

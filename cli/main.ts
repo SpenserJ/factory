@@ -101,7 +101,11 @@ const triggers = cli
 for (const action of ["cancel", "retry"]) {
   triggers
     .command(`${action} <id>`)
-    .description(action === "cancel" ? "Cancel a pending or failed Activation" : "Retry a failed Activation")
+    .description(
+      action === "cancel"
+        ? "Cancel a pending or failed Activation"
+        : "Retry failed selections or failed items in an Activation",
+    )
     .action((id) => print(api("POST", `/triggers/${encodeURIComponent(id)}/${action}`)));
 }
 cli

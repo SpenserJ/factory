@@ -53,6 +53,7 @@ export const trigger = z.strictObject({
   intervalSeconds,
   source: z.strictObject({ pipeline: name, repo: text.optional(), inputs: literals }),
   repo: text,
+  take: z.union([z.int().positive(), z.literal("all")]).optional(),
   target: z.strictObject({ pipeline: name, pr: name, inputs: literals }),
 });
 type Trigger = z.infer<typeof trigger>;
@@ -254,6 +255,8 @@ Read the live GitHub map, linked decisions and ticket. Verify native parentage a
     if (!usedSnippets.has(key))
       checkTemplates("snippets", { params: {}, vars: {} }, config.snippets, [text], usedSnippets);
   for (const [id, rule] of Object.entries(config.triggers)) {
+    if (rule.selection && rule.take !== undefined && rule.take !== 1)
+      throw Error(`${id}: wait-for-one requires take to be omitted or 1`);
     if (rule.intervalSeconds !== undefined && !rule.selection)
       throw Error(`${id}: intervalSeconds requires wait-for-one`);
     const { source, target } = rule;
