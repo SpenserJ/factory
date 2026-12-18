@@ -76,7 +76,8 @@ function Card({ item, single, now }: { item: ReturnType<typeof classify>, single
     {run?.stalled && <p role="alert">No Session activity for 15 minutes. The Step is still running.</p>}
     {run?.error && <span role="alert">{run.error}</span>}
     {run?.status === "wait" && run.poll && <p>
-      {run.hold?.issue}: {run.poll.error ?? run.poll.result}.{" "}
+      {run.hold?.issue}: {run.hold?.label === "map-clear" && run.poll.result === "blocked"
+        ? "waiting for open planning tickets to close" : run.poll.error ?? run.poll.result}.{" "}
       {run.poll.blockers && <>Waiting on {run.poll.blockers.join(", ")}. </>}
       {run.poll.result === "unknown" && <>Could not verify all blockers. </>}
       Next check: {new Date(run.poll.nextCheck).toLocaleString()}
@@ -111,6 +112,10 @@ function Card({ item, single, now }: { item: ReturnType<typeof classify>, single
           <FindingsGate key={generation} id={run.id} generation={generation}
             findings={run.findings} selections={run.selections} />
         </>}
+        {run?.wayfinder && gate && <p>
+          {run.wayfinder === "chart" ? "Include the map with its tickets." : "Approve the resolution, decision and close together."}
+          {" "}New tickets will be queued paused after publication.
+        </p>}
         {run && gate && <Gate key={generation} id={run.id} generation={generation} batch={gate} name={current?.gate} />}
       </section>
     </div>

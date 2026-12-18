@@ -84,7 +84,7 @@ export async function removeWorkspace(run: Run, force: boolean, signal: AbortSig
 }
 
 export async function createWorkspace(record: RequestRecord, repos: string[], root: string | undefined,
-  signal: AbortSignal, created: (workspace: string) => void) {
+  signal: AbortSignal, created: (workspace: string) => void, contextOnly = false) {
   const [primary, ...context] = repos
   if (!primary) throw Error("Workspace creation requires a primary repository")
   const saved = record.workspaceOwnership === "factory" ? record.workspace : undefined
@@ -125,14 +125,14 @@ export async function createWorkspace(record: RequestRecord, repos: string[], ro
       throw Error(`Workspace not found in ${dir}: ${name}`)
     return { workspace, entries: item.entries }
   }
-  const initial = await mutate(["create", name, "--project", primary, "--branch", branch,
+  const initial = await mutate(["create", name, "--project", primary, ...contextOnly ? [] : ["--branch", branch],
     ...includes.flatMap(repo => ["--include", repo])])
   const { workspace } = initial
   const [first] = initial.entries
   const repo = primary.toLowerCase()
   if (!first || ![repo, repo.split("/")[1]].includes(first.name.toLowerCase()) ||
-      !["feature", "checkout"].includes(first.role) || first.ref !== branch)
-    throw Error(`Missing writable primary: ${primary}`)
+      (contextOnly ? first.role !== "context" : !["feature", "checkout"].includes(first.role) || first.ref !== branch))
+    throw Error(`Missing ${contextOnly ? "read-only" : "writable"} primary: ${primary}`)
   let entries = initial.entries
   for (const pr of prs) entries = (await mutate(["add-pr", pr], workspace)).entries
   for (const pr of prs)

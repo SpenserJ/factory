@@ -8,6 +8,7 @@ const workspace = z.string().trim().min(1).optional()
 export const start = z.strictObject({ workspace: workspace.nullable() })
 export const input = z.strictObject({ workspace, pipeline: z.string(), args: z.array(z.string()) })
 const request = z.strictObject({
+  wayfinder: z.enum(["chart", "ticket"]).optional(),
   number: z.int().positive().default(1),
   workspace,
   workspaceOwnership: z.enum(["factory", "adopted"]).optional(),

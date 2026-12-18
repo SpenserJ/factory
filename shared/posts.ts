@@ -16,6 +16,8 @@ const target = z.discriminatedUnion("kind", [
   destination("github-issue", repo),
   destination("github-pr", repo),
   destination("github-issue-comment", githubRef, issue),
+  destination("github-issue-update", githubRef, issue),
+  destination("github-issue-close", githubRef, issue),
   destination("github-pr-comment", githubRef, pull),
   destination("github-pr-review-comment", githubRef, pull),
   destination("jira-comment", /^(?:https:\/\/[^/]+\/browse\/)?[A-Z][A-Z0-9_]*-[1-9]\d*\/?$/),
