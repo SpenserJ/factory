@@ -290,7 +290,7 @@ Both Waits watch the Task's recorded PR unless you set `pr` to a GitHub PR URL o
 [
   { "kind": "wait", "condition": "ready-to-merge", "reactions": [
     { "event": "review-feedback", "debounce": 60, "step": { "kind": "step", "name": "respond", "prompt": "/factory-pr-respond" } },
-    { "event": "ci-failed", "step": { "kind": "step", "name": "repair", "prompt": "/fix-ci" } }
+    { "event": "ci-failed", "debounce": 60, "step": { "kind": "step", "name": "repair", "prompt": "/fix-ci" } }
   ] },
   { "kind": "gate", "name": "Merge", "action": "merge" }
 ]
@@ -306,7 +306,9 @@ The bundled `/factory-pr-respond` checks related threads and earlier decisions, 
 
 Any `ci-failed` reaction polls the latest PR head for completed `FAILURE` or `TIMED_OUT` checks and `FAILURE` or `ERROR` commit statuses. Each failure is identified by `SHA:GitHub node ID`. Polling drops queued failures that no longer apply, including after a review fix. The bundled `/fix-ci` diagnoses the failure, pushes a targeted fix or reruns likely transient failures once per workflow and SHA. It asks about uncertain cases and never merges.
 
-Trusted producers can still submit `POST /reactions/<task-id>` with the daemon bearer token and JSON such as `{"event":"review-feedback","id":"comment:123"}`. Use the same feedback IDs as polling to avoid duplicates. A `ci-failed` notification only requests a fresh poll, not a Step. Duplicates do not extend the debounce. Each new ID restarts that kind's delay in seconds. Ready groups run one at a time, with separate numbered Handoffs (`respond.1`, `repair.1`, `respond.2`). Arrivals during a reaction queue for a later Step. `factory show` and `factory list` expose `hold.pr`, `poll`, `hold.pending` and `hold.active`; the dashboard shows the same state.
+Trusted producers can still submit `POST /reactions/<task-id>` with the daemon bearer token and JSON such as `{"event":"review-feedback","id":"comment:123"}`. Use the same feedback IDs as polling to avoid duplicates. A `ci-failed` notification no longer queues a Step directly. It requests a fresh poll without interrupting an active reaction or bypassing poll backoff. External CI must report failures in GitHub's check rollup.
+
+The debounce defaults to zero. The example uses 60 seconds to group checks that fail close together without waiting for every check to finish. Each new ID restarts that kind's delay in seconds. Duplicates do not extend it. Ready groups run one at a time, with separate numbered Handoffs (`respond.1`, `repair.1`, `respond.2`). Arrivals during a reaction queue for a later Step. `factory show` and `factory list` expose `hold.pr`, `poll`, `hold.pending` and `hold.active`; the dashboard shows the same state.
 
 Reactions return to the Wait after completion, including any posting Gate. Merge discards pending work. The daemon checks before dispatch, Retry and posting, and instructs trusted Sessions to verify the PR is still open before each push or post. A check cannot undo an external write already in flight.
 

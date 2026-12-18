@@ -21,6 +21,7 @@ import { copilot } from "./copilot.ts";
 import { pendingQuestions } from "./questions.ts";
 import { runInputs } from "./run-inputs.ts";
 import { inspectPr, mergeState } from "./merge.ts";
+import { schedule } from "./scheduler.ts";
 import { mapRef, planningPost, planningRules, validatePlanning } from "./wayfinder.ts";
 import { activityClock } from "./activity.ts";
 import { reviewDir, reviewPrompt, validateReview } from "./reviews.ts";
@@ -140,6 +141,7 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
   writeFileSync(join(workspace, folder, "CONTRACT.md"), contract);
   let start = previous?.steps.findIndex((s) => s.name === previous.step) ?? 0;
   const reaction = hold?.active;
+  let deferredPoll: Run["poll"];
   const responds = (name: string, prompt: string) =>
     reaction?.event === "review-feedback" && name === reaction.name && /^\/factory-pr-respond(?:\s|$)/.test(prompt);
   const fixesCi = (name: string, prompt: string) =>
@@ -419,14 +421,24 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
     async function complete() {
       // Session initialization can outlast the check that authorized dispatch.
       if (reaction) {
-        const state =
-          reaction.event === "ci-failed" && step.name === reaction.name
-            ? await inspectPr(hold, sessionSignal)
-            : await mergeState(hold.pr, sessionSignal);
-        if (state === "clear") return { status: "cancelled", batch: undefined };
-        if (typeof state === "object") {
-          if (!reaction.ids.some((id) => state.failures.includes(id))) return { status: "cancelled", batch: undefined };
-        } else if (state !== "open") throw Error(`Cannot start reaction: PR ${state}`);
+        if (reaction.event === "ci-failed" && step.name === reaction.name) {
+          const poll = await schedule(sessionSignal, undefined, hold.intervalSeconds, () =>
+            inspectPr(hold, sessionSignal),
+          );
+          const state = poll.result;
+          if (state === "unknown" || state === "error") {
+            deferredPoll = { ...poll, result: state };
+            return { status: "cancelled", batch: undefined };
+          }
+          if (state === "clear") return { status: "cancelled", batch: undefined };
+          if (typeof state === "string") throw Error(`Cannot start reaction: PR ${state}`);
+          if (!reaction.ids.some((id) => state.ciFailures.includes(id)))
+            return { status: "cancelled", batch: undefined };
+        } else {
+          const state = await mergeState(hold.pr, sessionSignal);
+          if (state === "clear") return { status: "cancelled", batch: undefined };
+          if (state !== "open") throw Error(`Cannot start reaction: PR ${state}`);
+        }
       }
       const questions = `${directory(step)}/QUESTIONS.json`;
       const file = join(workspace, questions);
@@ -516,7 +528,13 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
     }
   }
   function held(step: RunStep): Run {
-    return { ...snapshot(step), hold: { ...hold!, active: undefined }, status: hold!.kind, handoff: undefined };
+    return {
+      ...snapshot(step),
+      hold: { ...hold!, active: undefined },
+      status: hold!.kind,
+      handoff: undefined,
+      poll: deferredPoll,
+    };
   }
   const allConfirmed = posting && !remaining(posting).length;
   type Session = Awaited<ReturnType<typeof launch>>;

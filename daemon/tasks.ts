@@ -153,7 +153,7 @@ export function createTasks(
         const observed = poll.result;
         const inspection = typeof observed === "object" && !Array.isArray(observed);
         if (inspection && hold.reactions?.some((r) => r.event === "ci-failed"))
-          hold = collectFailures(hold, observed.failures);
+          hold = collectFailures(hold, observed.ciFailures);
         if (inspection && hold.mergeGate && !hold.active && !hold.pending?.length) {
           const { blockers, readiness } = observed;
           const ready = !blockers.length;
@@ -283,6 +283,18 @@ export function createTasks(
       (run.hold.active || (run.status === "wait" && run.step === previous.step))
     ) {
       run.hold = { ...run.hold, seen: previous.hold.seen, pending: previous.hold.pending };
+      const active = previous.hold.active;
+      if (
+        !run.hold.active &&
+        active.event === "ci-failed" &&
+        (run.poll?.result === "unknown" || run.poll?.result === "error")
+      ) {
+        // The startup check was inconclusive. Keep already-seen IDs eligible for the next verified poll.
+        run.hold.pending = [
+          { event: active.event, ids: active.ids, due: run.poll.nextCheck },
+          ...(run.hold.pending ?? []),
+        ];
+      }
     }
     if (run.status === "wait" && (run.hold?.label === "merged" || run.hold?.mergeGate) && !run.hold.pr)
       run.hold = { ...run.hold, pr: watchedPr(run) };

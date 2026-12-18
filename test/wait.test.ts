@@ -39,6 +39,7 @@ if test "$4" = repos/example/app/pulls/42; then echo '{"number":42,"base":{"repo
 if test "$4" = repos/example/app/pulls/12; then tail -1 "$FACTORY_HOME/response"; exit; fi
 cd "$FACTORY_HOME"
 if test "$5" = graphql && test -f first; then
+  case "$*" in *withThreads=false*) ;; *) exit 1 ;; esac
   case "$*" in
     *checks=next*) cat second ;;
     *) cat first ;;
@@ -537,6 +538,35 @@ test("CI rechecks the head after Session startup and handles a new failure separ
   assert.ok(!existsSync(join(workspace, resumed.steps[1]!.folder, "repair.1", "HANDOFF.md.received")));
   assert.ok(resumed.steps[2]!.prompt.includes(`${next}:test`));
 });
+
+for (const result of ["unknown", "error"] as const) {
+  test(`CI startup returns to the Wait on ${result} and retries a still-current failure`, async (t) => {
+    const { queue, workspace, path, until, readiness, time, emit } = mergeWait(t);
+    const { id } = await queue("app#1");
+    await until(id, (r) => r.poll?.result === "open");
+    writeFileSync(join(workspace, "hold-next"), "");
+    readiness(head, false, true);
+    time(60);
+    await until(id, () => existsSync(join(workspace, "starting-next")));
+    await emit(id, "one");
+    const first = readFileSync(path("first"), "utf8");
+    writeFileSync(path("first"), result === "unknown" ? first.replace(head, "b".repeat(40)) : "HTTP/2 503\n\n{}");
+    renameSync(join(workspace, "hold-next"), join(workspace, "release"));
+    const deferred = await until(id, (r) => r.status === "wait" && r.poll?.result === result);
+    assert.equal(deferred.steps[1]!.status, "cancelled");
+    assert.deepEqual(
+      deferred.hold?.pending?.map((p) => p.ids),
+      [[`${head}:test`], ["one"]],
+    );
+    assert.ok(!existsSync(join(workspace, deferred.steps[1]!.folder, "repair.1", "HANDOFF.md.received")));
+    readiness(head, false, true);
+    time(result === "unknown" ? 120 : 180);
+    const resumed = await until(id, (r) => r.status === "wait" && r.steps.length === 4 && !!r.poll);
+    assert.equal(resumed.steps[2]!.name, "repair.2");
+    assert.equal(resumed.steps[2]!.status, "done");
+    assert.equal(resumed.steps[3]!.name, "respond.1");
+  });
+}
 
 test("closed PR needs intervention and Retry advances only after confirmed merge", async (t) => {
   const { configure, queue, wait, state, until, cli } = mergeWait(t);
