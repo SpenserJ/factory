@@ -39,7 +39,7 @@ function notify(data = "changed") {
 function finish(run: Run) {
   if (shutdown.signal.aborted) return;
   const saved = tasks.saveRun(run, "snapshot", triggers.observe);
-  if (saved.activations) triggers.schedule(saved);
+  if (saved.activations) triggers.schedule();
 }
 
 const tasks = createTasks(
@@ -135,6 +135,11 @@ const server = createServer(async (req, res) => {
     if (method === "GET" && url === "/paused") return send(200, tasks.paused());
     if (method === "GET" && url === "/tasks") return send(200, tasks.list());
     if (cli && method === "GET" && url === "/triggers") return send(200, triggers.list());
+    const activation = url?.match(/^\/triggers\/([^/]+)\/(cancel|retry)$/);
+    if (cli && method === "POST" && activation) {
+      const result = triggers.change(activation[1]!, activation[2]!);
+      return typeof result === "string" ? send(409, result) : send(200, result);
+    }
     if (method === "GET" && url?.startsWith("/runs/")) {
       const run = tasks.run(url.slice(6));
       if (run) return send(200, { ...show(run), history: tasks.history(run.id) });
@@ -270,8 +275,8 @@ const server = createServer(async (req, res) => {
 
 server.listen(port, "127.0.0.1", () => {
   tasks.restore();
+  triggers.restore();
   if (process.connected) process.disconnect();
-  for (const run of tasks.allRuns()) if (run.activations) triggers.schedule(run);
   replace(tokenPath, token);
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);

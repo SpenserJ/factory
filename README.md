@@ -252,7 +252,13 @@ With `gh` authenticated on github.com, the daemon scans oldest first across all 
 
 `pnpm factory triggers` prints configured rules and Activations as JSON. Match `sourceRun` to `runId` on the Task or in its `history` in `list`. For archived Tasks, use `show <task-id>` instead. Each successful re-run gets a new `sourceRun` even though the Task ID stays the same. Failed and cancelled Runs do not fire.
 
-Combine `rule.repo` and `selection` (PR number) to identify the PR. `pending` work resumes after restart. An `empty` scan ends immediately; a selection that loses eligibility on recheck is `skipped`, not replaced. Removing a rule also skips its pending Activations, with an `error` saying so. Read failures report `failed` and `error`. An `accepted` Activation links to `task`, even if setup leaves a paused request or its Run later fails. Inspect it with `list` or `show <id>`.
+Combine `rule.repo` and `selection` (PR number) to identify the PR. By default an `empty` scan ends immediately, a selection that loses eligibility on recheck is `skipped`, and read failures report `failed` and `error`. An `accepted` Activation links to `task`, even if setup leaves a paused request or its Run later fails. Inspect it with `list` or `show <id>`.
+
+To keep searching until one Task is accepted, add `"selection": "wait-for-one"` to the Trigger alongside `source`. Each matching completion gets its own `pending` Activation. It checks immediately, then every 60 seconds without a Session. Set `intervalSeconds` to a positive integer on a waiting Trigger to change that interval. Due searches share the repository scan, oldest Activation first. A PR that loses eligibility on recheck gives way to the next candidate. An unknown recheck keeps the selection for retry instead.
+
+`pnpm factory triggers` shows the last `poll.result`, `poll.failures`, `poll.nextCheck` (Unix milliseconds) and any `error`. Unknown or transient reads back off and respect GitHub retry guidance. The daemon restores pending searches and deadlines after restart. Rule edits and changed input defaults apply to future completions. Queueing still uses the current target Pipeline and fails if it is incompatible.
+
+Use `pnpm factory triggers retry <activation-id>` for a `failed` Activation or `pnpm factory triggers cancel <activation-id>` to stop a pending or failed search. Removing a rule or setting `"enabled": false` cancels outstanding searches when the daemon observes the change. Re-enabling does not revive them. Neither action stops an accepted Task.
 
 ## Preview a branch
 

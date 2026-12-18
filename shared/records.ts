@@ -25,10 +25,18 @@ const activation = z.strictObject({
   trigger: z.string(),
   sourceRun: z.uuid(),
   rule: trigger,
+  order: z.int().nonnegative().optional(),
+  poll: z
+    .strictObject({
+      result: z.enum(["empty", "skipped", "error"]),
+      nextCheck: z.number(),
+      failures: z.int().nonnegative(),
+    })
+    .optional(),
   selection: z.int().positive().optional(),
   task: z.uuid().optional(),
   error: z.string().optional(),
-  result: z.enum(["pending", "empty", "skipped", "accepted", "failed"]),
+  result: z.enum(["pending", "empty", "skipped", "accepted", "failed", "cancelled"]),
 });
 export type Activation = z.infer<typeof activation>;
 const status = z.enum(["running", "waiting", "done", "blocked", "failed", "cancelled", "gate", "wait"]);

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
@@ -31,7 +31,7 @@ const pull = (number: number) => ({
 const opinion = (state: string, login = "me") => ({ state, user: { login } });
 
 function setup(t: TestContext) {
-  const { read, cli, home, configure, suite, adopt } = fixture(t);
+  const { read, cli, home, configure, suite, adopt, env } = fixture(t);
   suite();
   const { workspace } = adopt();
   const enable = (rules: object) => configure(pipelines, {}, undefined, rules);
@@ -55,19 +55,29 @@ if (args[0] === "config") {
 }
 fs.appendFileSync(home + "/reads", args.join(" ") + "\\n")
 if (args[1] === "graphql") {
-  const blockedBy = { totalCount: 0, pageInfo: { hasNextPage: false }, nodes: [] }
+  const blockedBy = fs.existsSync(home + "/unknown") ? null : { totalCount: 0, pageInfo: { hasNextPage: false }, nodes: [] }
   console.log("HTTP/2.0 200 OK\\r\\n\\r\\n" + JSON.stringify({ data: { repository: { issue: { blockedBy } } } }))
   return
 }
 const { pages, reviews, current } = JSON.parse(fs.readFileSync(home + "/responses"))
 const path = args.at(-1).split("?")[0]
-const [, , , , number, resource] = path.split("/")
+const number = path.split("/")[4]
 if (args[0] !== "api" || args.includes("-X")) process.exit(1)
+if (args.includes("--include") && fs.existsSync(home + "/failure")) {
+  console.log(fs.readFileSync(home + "/failure", "utf8"))
+  process.exit(1)
+}
+const header = "HTTP/2.0 200 OK\\r\\n\\r\\n"
+if (args.includes("--paginate")) {
+  while (!number && fs.existsSync(home + "/hold-list")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)
+  const data = number ? reviews[number] ?? [[]] : pages
+  for (const page of Array.isArray(data) ? data : [data]) console.log(header + JSON.stringify(page))
+  return
+}
+if (args.includes("--include")) process.stdout.write(header)
 if (path === "user" && fs.existsSync(home + "/hold-scan")) setTimeout(() => process.exit(1), 30000)
 else if (path === "user") console.log('{"login":"Me"}')
 else if (!path.startsWith("repos/other/lib/pulls")) process.exit(1)
-else if (!number) console.log(JSON.stringify(pages))
-else if (resource === "reviews") console.log(JSON.stringify(reviews[number] ?? [[]]))
 else console.log(JSON.stringify(current[number] ?? pages.flat().find(p => p.number == number)))
 `,
   );
@@ -94,8 +104,176 @@ else console.log(JSON.stringify(current[number] ?? pages.flat().find(p => p.numb
       () => read("show", id),
       (run) => run.status === "done",
     );
-  return { get, cli, home, enable, finish, respond, activations, start, done, until, configure };
+  return { get, cli, home, enable, finish, respond, activations, start, done, until, configure, read, env };
 }
+
+const waiting = { ...rule, selection: "wait-for-one" };
+const epoch = 1800000000000;
+
+function searches(t: TestContext) {
+  const context = setup(t);
+  const { home, env, enable, read, until, respond, finish } = context;
+  const file = (name: string) => join(home, name);
+  function time(seconds: number) {
+    writeFileSync(file("new"), String(epoch + seconds * 1000));
+    renameSync(file("new"), file("now"));
+  }
+  time(0);
+  Object.assign(env, { NODE_OPTIONS: `--import=${new URL("clock.mjs", import.meta.url)}` });
+  enable({ next: waiting });
+  respond([[]]);
+  finish();
+  const inspect = (ready: (list: Activation[]) => boolean) =>
+    until(async (): Promise<Activation[]> => (await read("triggers")).activations, ready);
+  const scans = () => readFileSync(file("reads"), "utf8").match(/pulls\?/g)?.length ?? 0;
+  return { ...context, file, time, inspect, scans };
+}
+
+test("two successes share a due scan after restart, oldest wins and keeps its target defaults", async (t) => {
+  const { start, inspect, scans, cli, get, configure, respond, time } = searches(t);
+  const first = await start();
+  await inspect(([a]) => a?.poll?.nextCheck === epoch + 60000);
+  const edited = { ...waiting, target: { ...rule.target, inputs: { scope: "new" } } };
+  const params = { ...review.params, style: { type: "string", default: "long" } };
+  configure({ dev, review: { ...pipelines.review, params } }, {}, undefined, { next: edited });
+  const second = await start();
+  await inspect((list) => list.length === 2 && list.every((a) => a.poll?.result === "empty"));
+  assert.equal(scans(), 2);
+  await cli("stop");
+  respond([[pull(1), pull(2)]], {}, { 1: { ...pull(1), state: "closed" } });
+  time(59);
+  assert.equal((await get("triggers")).activations.length, 2);
+  assert.equal(scans(), 2);
+  time(60);
+  const list = await inspect(
+    (items) => items.some((a) => a.poll?.nextCheck === epoch + 120000) && items.some((a) => a.result === "accepted"),
+  );
+  assert.equal(scans(), 3);
+  const accepted = list.find((a) => a.sourceRun === first.runId)!;
+  assert.equal(accepted.selection, 2);
+  assert.deepEqual((await get("show", accepted.task!)).params, {
+    change: "other/lib#2",
+    scope: "full",
+    style: "brief",
+  });
+  const pending = list.find((a) => a.sourceRun === second.runId)!;
+  assert.equal(pending.result, "pending");
+  assert.equal(pending.rule.target.inputs.scope, "new");
+  assert.equal((await get("triggers", "cancel", pending.id)).result, "cancelled");
+  await assert.rejects(cli("triggers", "cancel", accepted.id), /cannot be changed/);
+  time(120);
+  await cli("stop");
+  assert.equal((await get("list")).length, 2);
+  assert.equal(scans(), 3);
+});
+
+test("cancelling during a shared read leaves the later completion eligible for the same PR", async (t) => {
+  const { start, done, file, respond, get, scans, inspect } = searches(t);
+  respond([[pull(3)]]);
+  writeFileSync(file("hold-list"), "");
+  const first = await start();
+  await done(first.id);
+  await t.waitFor(() => assert.equal(scans(), 1));
+  const second = await start();
+  await done(second.id);
+  const pending = await inspect((list) => list.length === 2);
+  const older = pending.find((a) => a.sourceRun === first.runId);
+  assert.ok(older);
+  assert.equal((await get("triggers", "cancel", older.id)).result, "cancelled");
+  unlinkSync(file("hold-list"));
+  const settled = await inspect((list) => list.some((a) => a.result === "accepted"));
+  assert.equal(settled.find((a) => a.sourceRun === second.runId)?.selection, 3);
+  assert.equal(settled.find((a) => a.id === older.id)?.result, "cancelled");
+  assert.equal(scans(), 1);
+  assert.equal((await get("list")).length, 2);
+});
+
+test("a blocker Wait resumes independently while search honors retry guidance and unknown reads", async (t) => {
+  const { start, inspect, configure, file, time, done, read, respond, get, cli } = searches(t);
+  const hold = { kind: "wait", condition: "issue-unblocked", intervalSeconds: 5 };
+  configure({ ...pipelines, blocked: { ...dev, items: [hold, ...dev.items] } }, {}, undefined, {
+    next: { ...waiting, intervalSeconds: 7 },
+  });
+  writeFileSync(file("unknown"), "");
+  writeFileSync(file("failure"), "HTTP/2.0 429 Too Many Requests\r\nRetry-After: 30\r\n\r\n{}");
+  const source = await start();
+  await done(source.id);
+  const [initial] = await inspect(([a]) => a?.poll?.result === "error");
+  assert.equal(initial?.poll?.nextCheck, epoch + 30000);
+  assert.ok(initial?.error);
+  const blocked = await get("queue", "blocked", "app#2", "--workspace", source.workspace);
+  await t.waitFor(async () => assert.equal((await read("show", blocked.id)).poll?.result, "unknown"));
+  assert.equal((await read("show", blocked.id)).sessionId, "");
+  unlinkSync(file("unknown"));
+  unlinkSync(file("failure"));
+  time(5);
+  await done(blocked.id);
+  await cli("stop");
+  respond([[pull(1)]], {}, { 1: {} });
+  time(30);
+  const [unknown] = await inspect(([a]) => a?.poll?.failures === 2);
+  assert.equal(unknown?.selection, 1);
+  assert.equal(unknown?.poll?.nextCheck, epoch + 58000);
+  assert.equal((await get("list")).length, 2);
+  respond([[pull(1)]]);
+  time(58);
+  await inspect(([a]) => a?.result === "accepted");
+  assert.equal((await get("list")).length, 3);
+});
+
+test("a temporary configuration error backs off and recovers without manual retry", async (t) => {
+  const { start, inspect, enable, time, read, respond } = searches(t);
+  const source = await start();
+  await inspect(([a]) => a?.poll?.result === "empty");
+  enable({ next: { ...waiting, intervalSeconds: 0 } });
+  time(60);
+  await t.waitFor(async () => {
+    const [a] = (await read("show", source.id)).activations;
+    assert.equal(a.result, "pending");
+    assert.equal(a.poll.result, "error");
+    assert.equal(a.poll.nextCheck, epoch + 180000);
+    assert.match(a.error, /configuration/);
+  });
+  enable({ next: waiting });
+  respond([[pull(1)]]);
+  time(180);
+  await inspect(([a]) => a?.result === "accepted");
+});
+
+test("removing a failed Trigger preserves the failure reason and prevents retry", async (t) => {
+  const { start, inspect, enable, file, cli } = searches(t);
+  writeFileSync(file("failure"), "HTTP/2.0 401 Unauthorized\r\n\r\n{}");
+  await start();
+  const [failed] = await inspect(([a]) => a?.result === "failed");
+  assert.ok(failed?.error);
+  enable({});
+  const [cancelled] = await inspect(([a]) => a?.result === "cancelled");
+  assert.ok(cancelled?.error?.includes(failed.error));
+  enable({ next: waiting });
+  await assert.rejects(cli("triggers", "retry", failed.id), /cannot be changed/);
+});
+
+test("permanent failures require retry; disabling and removing cancel without resurrection", async (t) => {
+  const { start, inspect, enable, get, cli, file, time, scans } = searches(t);
+  writeFileSync(file("failure"), "HTTP/2.0 401 Unauthorized\r\n\r\n{}");
+  await start();
+  const [failed] = await inspect(([a]) => a?.result === "failed");
+  unlinkSync(file("failure"));
+  await get("triggers", "retry", failed!.id);
+  await inspect(([a]) => a?.poll?.result === "empty");
+  enable({ next: { ...waiting, enabled: false } });
+  await inspect(([a]) => a?.result === "cancelled");
+  enable({ next: waiting });
+  await start();
+  await inspect((list) => list.some((a) => a.poll?.result === "empty"));
+  enable({});
+  await inspect((list) => list.length === 2 && list.every((a) => a.result === "cancelled"));
+  enable({ next: waiting });
+  await cli("stop");
+  time(100);
+  assert.ok((await get("triggers")).activations.every((a: Activation) => a.result === "cancelled"));
+  assert.equal(scans(), 2);
+});
 
 test("clearing a final Wait fires the Trigger once for the original Run", async (t) => {
   const { configure, finish, respond, start, activations, done, cli } = setup(t);
@@ -262,8 +440,23 @@ test("overlapping rules skip reserved PRs and submitted reviews across pages, ne
   assert.deepEqual(await activations(2), list);
   assert.equal((await get("list")).length, 4);
   const reads = readFileSync(join(home, "reads"), "utf8");
-  assert.match(reads, /--paginate --slurp repos\/other\/lib\/pulls\?/);
+  assert.match(reads, /--paginate repos\/other\/lib\/pulls\?/);
   assert.doesNotMatch(reads, /assign|POST|PATCH/);
+});
+
+test("a deleted head skips the selection and only a waiting Trigger takes the next PR", async (t) => {
+  const { enable, finish, start, respond, activations } = setup(t);
+  enable({ once: rule, next: waiting });
+  respond([[pull(1), pull(2)]], {}, { 1: { ...pull(1), head: { repo: null } } });
+  finish();
+  await start();
+  assert.deepEqual(
+    (await activations(2)).map(({ trigger, selection, result }) => [trigger, selection, result]),
+    [
+      ["once", 1, "skipped"],
+      ["next", 2, "accepted"],
+    ],
+  );
 });
 
 test("a stale selection is skipped without replacement and failed reads are not empty", async (t) => {
@@ -335,6 +528,9 @@ test("one invalid rule rejects the whole configuration before queueing", async (
     { target: { ...rule.target, inputs: {} } },
     { target: { ...rule.target, inputs: { scope: "all", change: url(1) } } },
     { repo: "not a repository" },
+    { selection: "wait-for-one", intervalSeconds: 0 },
+    { selection: "wait-for-one", intervalSeconds: 1.5 },
+    { selection: "wait-for-one", intervalSeconds: -1 },
   ]) {
     enable({ next: rule, invalid: { ...rule, ...invalid } });
     await assert.rejects(cli("queue", "--paused", "dev", "app#1"), /unknown|selected PR|Missing parameter|invalid/i);

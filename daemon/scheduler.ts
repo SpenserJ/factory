@@ -14,6 +14,11 @@ export function backoff(intervalSeconds: number | undefined, failures: number, r
   return Math.max(Date.now() + (intervalSeconds ?? 60) * 1000 * 2 ** Math.min(failures, 5), retryAt);
 }
 
+export async function waitUntil(signal: AbortSignal, nextCheck: number) {
+  while (nextCheck > Date.now()) await sleep(Math.min(nextCheck - Date.now(), 2147483647), undefined, { signal });
+  signal.throwIfAborted();
+}
+
 // One check per durable snapshot. Saving a pending result schedules its successor.
 export async function schedule<T>(
   signal: AbortSignal,
@@ -22,9 +27,7 @@ export async function schedule<T>(
   check: () => Promise<T>,
 ) {
   const interval = (intervalSeconds ?? 60) * 1000;
-  while (previous && previous.nextCheck > Date.now())
-    await sleep(Math.min(previous.nextCheck - Date.now(), 2147483647), undefined, { signal });
-  signal.throwIfAborted();
+  await waitUntil(signal, previous?.nextCheck ?? 0);
   let result: T;
   try {
     result = await check();

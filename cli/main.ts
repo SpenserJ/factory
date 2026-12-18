@@ -94,10 +94,16 @@ cli
   .command("list")
   .description("List paused requests and Runs")
   .action(() => print(api("GET", "/tasks")));
-cli
+const triggers = cli
   .command("triggers")
   .description("List Triggers and Activations")
   .action(() => print(api("GET", "/triggers")));
+for (const action of ["cancel", "retry"]) {
+  triggers
+    .command(`${action} <id>`)
+    .description(action === "cancel" ? "Cancel a pending or failed Activation" : "Retry a failed Activation")
+    .action((id) => print(api("POST", `/triggers/${encodeURIComponent(id)}/${action}`)));
+}
 cli
   .command("start")
   .description("Start a paused request")

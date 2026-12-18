@@ -56,13 +56,14 @@ async function nextReview(t: TestContext, name: string, blocked: boolean) {
   writeFileSync(
     join(home, "gh"),
     `#!/bin/sh
+case "$*" in "api --hostname github.com --include "*) printf 'HTTP/2.0 200 OK\\r\\n\\r\\n' ;; esac
 case "$*" in
   config*) echo https ;;
   "api graphql "*) cat "$FACTORY_HOME/response" ;;
   *" user") echo '{"login":"viewer"}' ;;
-  */reviews*) echo '[[]]' ;;
+  */reviews*) echo '[]' ;;
   */pulls/7) echo '${JSON.stringify(pull)}' ;;
-  */pulls\\?*) echo '[[${JSON.stringify(pull)}]]' ;;
+  */pulls\\?*) echo '[${JSON.stringify(pull)}]' ;;
   *) exit 1 ;;
 esac
 `,

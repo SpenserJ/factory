@@ -23,6 +23,11 @@ export const reaction = z.strictObject({
   debounce: z.int().nonnegative().optional(),
   step,
 });
+const intervalSeconds = z
+  .int()
+  .positive()
+  .max(Math.floor(Number.MAX_SAFE_INTEGER / 1000))
+  .optional();
 const item = z.discriminatedUnion("kind", [
   step,
   z.strictObject({ kind: z.literal("parallel"), steps: z.array(step).min(2) }),
@@ -32,11 +37,7 @@ const item = z.discriminatedUnion("kind", [
     condition,
     pr: text.optional(),
     issue: name.optional(),
-    intervalSeconds: z
-      .int()
-      .positive()
-      .max(Math.floor(Number.MAX_SAFE_INTEGER / 1000))
-      .optional(),
+    intervalSeconds,
     reactions: z.array(reaction).optional(),
   }),
 ]);
@@ -47,6 +48,9 @@ const param = z.strictObject({
 });
 const literals = z.record(name, text).default({});
 export const trigger = z.strictObject({
+  enabled: z.boolean().optional(),
+  selection: z.literal("wait-for-one").optional(),
+  intervalSeconds,
   source: z.strictObject({ pipeline: name, repo: text.optional(), inputs: literals }),
   repo: text,
   target: z.strictObject({ pipeline: name, pr: name, inputs: literals }),
@@ -250,6 +254,8 @@ Read the live GitHub map, linked decisions and ticket. Verify native parentage a
     if (!usedSnippets.has(key))
       checkTemplates("snippets", { params: {}, vars: {} }, config.snippets, [text], usedSnippets);
   for (const [id, rule] of Object.entries(config.triggers)) {
+    if (rule.intervalSeconds !== undefined && !rule.selection)
+      throw Error(`${id}: intervalSeconds requires wait-for-one`);
     const { source, target } = rule;
     const from = config.pipelines[source.pipeline];
     const to = config.pipelines[target.pipeline];
@@ -265,15 +271,7 @@ Read the live GitHub map, linked decisions and ticket. Verify native parentage a
       throw Error(`${id}: selected PR must be a keyed pr input`);
     for (const key of Object.keys(target.inputs))
       if (!to.params[key] || key === target.pr) throw Error(`${id}: invalid fixed input ${key}`);
-    const request = reviewRequest(config, rule, 1);
-    if (
-      !request.steps?.length ||
-      !request.repos.length ||
-      !request.repos.some(
-        (repo) => repo.toLowerCase() === rule.repo || repo === `https://github.com/${rule.repo}/pull/1`,
-      )
-    )
-      throw Error(`${id}: target requires sequential Steps and a checkout of ${rule.repo}`);
+    reviewRequest(config, rule, 1);
   }
   return config;
 }
@@ -281,10 +279,19 @@ Read the live GitHub map, linked decisions and ticket. Verify native parentage a
 export function reviewRequest(config: Config, { repo, target }: Trigger, number: number) {
   const pipeline = config.pipelines[target.pipeline];
   if (!pipeline) throw Error(`Unknown Pipeline: ${target.pipeline}`);
+  for (const key of Object.keys(target.inputs)) if (!pipeline.params[key]) throw Error(`Unknown target input: ${key}`);
   const args = Object.keys(pipeline.params).map((key) =>
     key === target.pr ? `https://github.com/${repo}/pull/${number}` : (target.inputs[key] ?? ""),
   );
-  return resolveRequest(config, target.pipeline, args);
+  const request = resolveRequest(config, target.pipeline, args);
+  if (
+    !request.steps?.length ||
+    !request.repos.some(
+      (checkout) => checkout.toLowerCase() === repo || checkout === `https://github.com/${repo}/pull/${number}`,
+    )
+  )
+    throw Error(`${target.pipeline}: target requires sequential Steps and a checkout of ${repo}`);
+  return request;
 }
 
 function canonicalUrl(value: string) {
