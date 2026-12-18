@@ -16,6 +16,7 @@ const request = z.strictObject({
   id: z.uuid(), pipeline: z.string(), params: z.record(z.string(), z.string()),
   key: z.record(z.string(), z.string()),
   reviewTarget: z.string().optional(),
+  pulls: z.array(z.string().regex(/^[\w-]+\/[\w.-]+#[1-9]\d*$/)).optional(),
 })
 const activation = z.strictObject({
   id: z.uuid(), trigger: z.string(), sourceRun: z.uuid(), rule: trigger,

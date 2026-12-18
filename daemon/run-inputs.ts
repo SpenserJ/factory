@@ -13,10 +13,12 @@ export async function runInputs(record: RequestRecord | Run, path: string | unde
   if (path !== undefined && !isAbsolute(path)) throw Error("Supply an absolute Workspace path")
   if ("status" in record) {
     const { kickoff, progress } = recoverInputs(record)
-    if (kickoff.reviewTarget) await checkPulls(new Set([kickoff.reviewTarget]), signal)
+    if (!kickoff.pulls) throw Error("Original PR inputs unknown. Start a fresh Run.")
+    // Verify before committing a transition out of a Wait or Gate.
+    if (record.status === "wait" || record.status === "gate") await checkPulls(kickoff.pulls, signal)
     kickoff.workspace = realpathSync(kickoff.workspace)
     const plan: Plan = record.steps.map(s => ({ ...s, prompt: s.originalPrompt }))
-    return { kickoff, progress, plan }
+    return { kickoff: { ...kickoff, pulls: kickoff.pulls }, progress, plan }
   }
 
   const config = loadConfig()
@@ -31,7 +33,13 @@ export async function runInputs(record: RequestRecord | Run, path: string | unde
   const { repos, steps, reviewTarget, brief, key } = resolved
   if (JSON.stringify(key) !== JSON.stringify(record.key)) throw Error("Pipeline key changed")
   if (!steps?.length) throw Error("Kickoff requires at least one top-level Step, no merge action and only supported dev review groups")
-  await checkPulls(resolved.pulls, signal)
+  if (!record.pulls && record.workspaceOwnership === "factory" && !last)
+    throw Error("Original Workspace PR inputs unknown. Remove the paused request and requeue.")
+  const pulls = [...new Set([...(record.pulls ?? []), ...resolved.pulls])]
+  await checkPulls(pulls, signal)
+  record.pulls = pulls
+  // Persist additional PRs before retrying setup in a partially created Workspace.
+  if (!path && record.workspaceOwnership === "factory" && record.workspace) created(record.workspace)
   const { workspace, repoName } = path ? { workspace: realpathSync(path), repoName: repos[0] }
     : await createWorkspace(record, repos, config.workspacesRoot, signal, created, Boolean(resolved.wayfinder))
   function checkout(name: string) {
@@ -71,12 +79,12 @@ export async function runInputs(record: RequestRecord | Run, path: string | unde
     writeFileSync(join(workspace, file), await reviewComments(reviewTarget, signal))
     priorInputs.push(`Current PR discussion: ${file}`)
   }
-  const kickoff: Kickoff = {
+  const kickoff = {
     wayfinder: resolved.wayfinder,
     id: record.id, number: record.number, pipeline: record.pipeline, params: record.params, key: record.key,
     runId, workspace, workspaceOwnership: last ? last.workspaceOwnership ?? "adopted" : path ? "adopted" : "factory",
-    startingSha, brief, priorInputs, primaryRepo: repos[0]?.toLowerCase(), reviewTarget,
-  }
+    startingSha, brief, priorInputs, primaryRepo: repos[0]?.toLowerCase(), reviewTarget, pulls,
+  } satisfies Kickoff
   const plan: Plan = steps
   return { kickoff, progress: resolved.progress, plan }
 }

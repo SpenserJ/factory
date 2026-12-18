@@ -17,6 +17,7 @@ const rule = {
 const pipelines = { dev, review: { ...review, repos: ["example/app", "{{.change}}"] } }
 const url = (number: number) => `https://github.com/other/lib/pull/${number}`
 const pull = (number: number) => ({
+  base: { repo: { full_name: "Other/Lib" } },
   number, created_at: `2026-01-${String(number).padStart(2, "0")}T00:00:00Z`,
   state: "open", draft: false, user: { login: "author" }, head: { repo: { full_name: "other/lib" } },
 })
@@ -129,7 +130,8 @@ test("overlapping rules skip reserved PRs and submitted reviews across pages, ne
   respond([[pull(4)]])
   const paused = await get("queue", "--paused", "alternate", "different", url(4))
   assert.equal(paused.params.style, "brief")
-  respond([[pull(8), { ...pull(1), draft: true }, { ...pull(2), user: { login: "me" } }],
+  respond([[pull(8), { ...pull(1), base: { repo: { full_name: "wrong/lib" } } }, { ...pull(2), head: undefined },
+    { ...pull(1), draft: true }, { ...pull(2), user: { login: "me" } }],
     [{ ...pull(3), head: { repo: { full_name: "fork/lib" } } }, pull(4), pull(5), { ...pull(6), user: null }, pull(7)]],
   { 5: [[], [opinion("COMMENTED")]],
     6: [[opinion("PENDING"), opinion("DISMISSED"), opinion("APPROVED", "else"), { state: "APPROVED", user: null }]] })

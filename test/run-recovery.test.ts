@@ -5,6 +5,49 @@ import { join } from "node:path"
 import test from "node:test"
 import { dev, fixture } from "./fixture.ts"
 
+test("context PRs survive paused Start, consecutive Steps and Retry after Pipeline removal", async t => {
+  const { read, cli, adopt, configure, home } = fixture(t)
+  const { workspace } = adopt()
+  const gh = join(home, "gh")
+  const valid = readFileSync(gh, "utf8")
+  configure({ dev: { ...dev, repos: ["example/app", "https://github.com/other/lib/pull/7"] } })
+  const { id } = JSON.parse((await cli("queue", "--paused", "dev", "app#1", "--workspace", workspace)).stdout)
+  await cli("stop")
+  configure({ dev: { ...dev, items: [...dev.items, { kind: "step", name: "check", prompt: "/check" }] } })
+  writeFileSync(gh, "#!/bin/sh\necho unavailable >&2\nexit 1\n")
+  await assert.rejects(cli("start", id), /other\/lib#7.*unavailable/s)
+  writeFileSync(gh, valid)
+  await cli("start", id)
+  const show = () => read("show", id)
+  writeFileSync(gh, `#!/bin/sh\necho '{"number":7,"base":{"repo":{"full_name":"other/lib"}},"head":{"repo":{"full_name":"fork/lib"}}}'\n`)
+  writeFileSync(join(workspace, "finish"), "")
+  for (let i = 0; i < 60 && (await show()).status === "running"; i++) await wait(50)
+  const failed = await show()
+  assert.equal(failed.status, "failed")
+  assert.match(failed.error, /other\/lib#7/)
+  assert.equal(failed.steps[1].sessionId, undefined)
+  await cli("stop")
+  configure({})
+  await assert.rejects(cli("retry", id), /other\/lib#7/)
+  writeFileSync(gh, valid)
+  await cli("retry", id)
+  for (let i = 0; i < 60 && (await show()).status === "running"; i++) await wait(50)
+  assert.equal((await show()).status, "done")
+})
+
+test("history without a PR snapshot is readable but cannot resume", async t => {
+  const { cli, adopt, home } = fixture(t)
+  const { workspace } = adopt()
+  const { id } = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout)
+  await cli("stop")
+  const path = join(home, "runs", `${id}.json`)
+  const saved = JSON.parse(readFileSync(path, "utf8"))
+  delete saved.kickoff.pulls
+  writeFileSync(path, JSON.stringify(saved))
+  assert.equal(JSON.parse((await cli("show", id)).stdout).id, id)
+  await assert.rejects(cli("retry", id), /fresh Run/)
+})
+
 test("restart skips malformed and older Runs without rewriting them or hiding valid Runs", async t => {
   const { cli, adopt, home } = fixture(t)
   const { workspace, sha } = adopt()

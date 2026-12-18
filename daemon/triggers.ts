@@ -5,14 +5,19 @@ import { reviewRequest, type Activation, type Run } from "@factory/shared"
 import { loadConfig } from "@factory/shared/local"
 import { z } from "zod"
 import type { createTasks } from "./tasks.ts"
+import { pullIdentity, sameRepository } from "./workspace.ts"
 
 const execute = promisify(execFile)
 const user = z.object({ login: z.string().min(1).toLowerCase() })
 const author = user.nullable()
-const pull = z.object({
-  number: z.int().positive(), created_at: z.iso.datetime(), state: z.enum(["open", "closed"]),
-  draft: z.boolean(), user: author, head: z.object({ repo: z.object({ full_name: z.string().toLowerCase() }).nullable() }),
+const pull = pullIdentity.extend({
+  created_at: z.iso.datetime(), state: z.enum(["open", "closed"]), draft: z.boolean(), user: author,
 })
+
+function candidate(value: unknown) {
+  if (pullIdentity.safeParse(value).success) return pull.parse(value)
+}
+
 const review = z.object({
   user: author, state: z.enum(["PENDING", "DISMISSED", "APPROVED", "COMMENTED", "CHANGES_REQUESTED"]),
 })
@@ -66,14 +71,15 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
     }
     async function eligible(candidate: z.infer<typeof pull>) {
       if (candidate.state !== "open" || candidate.draft || candidate.user?.login === viewer ||
-          candidate.head.repo?.full_name !== repo || reserved(candidate.number)) return false
+          !sameRepository(candidate, repo) || reserved(candidate.number)) return false
       const pages = await read(`${path}/${candidate.number}/reviews?per_page=100`, signal, true)
       return !z.array(z.array(review)).nonempty().parse(pages).flat().some(r =>
         r.user?.login === viewer && r.state !== "PENDING" && r.state !== "DISMISSED")
     }
     if (!a.selection) {
       const pages = await read(`${path}?state=open&sort=created&direction=asc&per_page=100`, signal, true)
-      const candidates = z.array(z.array(pull)).nonempty().parse(pages).flat()
+      const candidates = z.array(z.array(z.unknown())).nonempty().parse(pages).flat()
+        .map(candidate).filter(pr => pr !== undefined)
       candidates.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.number - b.number)
       for (const candidate of candidates) {
         if (!await eligible(candidate)) continue
@@ -83,9 +89,8 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
       }
     }
     if (!a.selection) return "empty"
-    const current = pull.parse(await read(`${path}/${a.selection}`, signal))
-    if (current.number !== a.selection) throw Error("GitHub returned a different PR")
-    if (!await eligible(current)) return "skipped"
+    const current = candidate(await read(`${path}/${a.selection}`, signal))
+    if (!current || current.number !== a.selection || !await eligible(current)) return "skipped"
     signal.throwIfAborted()
     const latest = loadConfig()
     if (!latest.triggers[a.trigger]) return removed()
@@ -93,7 +98,7 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
     if (request.key[target.pr] !== `${repo}#${a.selection}` || request.reviewTarget !== request.key[target.pr])
       throw Error("Review target changed")
     if (reserved(a.selection)) return "skipped"
-    const queued = tasks.queue(request, false, a.id)
+    const queued = tasks.queue({ ...request, pulls: [...request.pulls] }, false, a.id)
     if (typeof queued === "string") throw Error(queued)
     await queued
     return "accepted"

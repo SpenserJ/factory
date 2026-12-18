@@ -309,7 +309,7 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
     }
   }
 
-  function queue({ pipeline, params, key, workspace, reviewTarget, wayfinder }: Omit<RequestRecord, "id" | "number">,
+  function queue({ pipeline, params, key, workspace, reviewTarget, wayfinder, pulls }: Omit<RequestRecord, "id" | "number">,
     pause: boolean, activationId?: string) {
     const matches = (r: RequestRecord) => r.pipeline === pipeline && JSON.stringify(r.key) === JSON.stringify(key)
     if ([...starting.keys()].some(matches)) return "Run in progress"
@@ -321,7 +321,7 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
     if (existing && (pendingGate(existing.batch) || !["done", "failed", "cancelled"].includes(existing.status))) return "Run in progress"
     if (existing && workspace && workspace !== existing.workspace) return "Cannot replace a Task's Workspace"
     const record = { id: existing?.id ?? activationId ?? randomUUID(), number: (existing?.number ?? 0) + 1,
-      pipeline, params, key, reviewTarget, wayfinder, workspace: existing?.workspace ?? workspace, workspaceOwnership: existing?.workspaceOwnership }
+      pipeline, params, key, reviewTarget, wayfinder, pulls, workspace: existing?.workspace ?? workspace, workspaceOwnership: existing?.workspaceOwnership }
     if (!pause) return kickoff(record)
     save([...records, record])
     return record

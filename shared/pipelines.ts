@@ -297,7 +297,7 @@ export function resolveRequest(config: Config, pipeline: string, args: string[])
     repos.push(repo!)
   }
   for (const item of p.items)
-    if (item.kind === "wait" && item.pr && item.condition !== "merged") pulls.add(canonical("pr", render(item.pr)))
+    if (item.kind === "wait" && item.pr) pulls.add(canonical("pr", render(item.pr)))
   let after = 0
   const [hold, ...remainingHolds] = p.items.flatMap((item, i) => {
     if (item.kind === "step") after++

@@ -25,7 +25,7 @@ async function nextReview(t: TestContext, name: string, blocked: boolean) {
     nextReview: { source: { pipeline: "dev" }, repo: "other/lib", target: { pipeline: "review", pr: "change" } },
   })
   const pull = { number: 7, created_at: "2026-01-01T00:00:00Z", state: "open", draft: false,
-    user: { login: "teammate" }, head: { repo: { full_name: "other/lib" } } }
+    user: { login: "teammate" }, base: { repo: { full_name: "other/lib" } }, head: { repo: { full_name: "other/lib" } } }
   writeFileSync(join(home, "gh"), `#!/bin/sh
 case "$*" in
   config*) echo https ;;

@@ -40,7 +40,7 @@ test("Start pins a declared PR and the Session can add context from the Workspac
 })
 
 test("a skipped dependency PR leaves Start paused without launching a Session", async t => {
-  const { read, cli, configure, suite } = fixture(t)
+  const { read, cli, configure, suite, home } = fixture(t)
   suite()
   const pr = "https://github.com/example/app/pull/42"
   configure({ dev: { ...dev, repos: ["example/app", pr] } })
@@ -50,6 +50,11 @@ test("a skipped dependency PR leaves Start paused without launching a Session", 
   assert.equal(request.id, paused.id)
   assert.match(request.error, /app\/pull\/42/)
   assert.equal(request.sessionId, undefined)
+  await cli("stop")
+  delete request.pulls
+  writeFileSync(join(home, "paused.json"), JSON.stringify([request]))
+  configure({ dev })
+  await assert.rejects(cli("start", paused.id), /Remove the paused request and requeue/)
 })
 
 test("queue retains a created Workspace across a failed launch and retries setup on Start", async t => {

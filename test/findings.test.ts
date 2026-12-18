@@ -51,6 +51,14 @@ test("fork and unverifiable PRs never reach Workspace setup, including Start", a
   await assert.rejects(queue("--allow-fork"), /unknown option/i)
   writeFileSync(gh, `#!/bin/sh\necho '{"head":{"repo":null}}'\n`)
   await assert.rejects(queue(), /unverifiable/)
+  const side = { repo: { full_name: "Other/Lib" } }
+  const valid = { number: 42, base: side, head: side }
+  for (const change of [{ base: { repo: { full_name: "wrong/lib" } } }, { number: 43 },
+    { number: undefined }, { base: undefined }, { head: { repo: { full_name: "fork/lib" } } }]) {
+    writeFileSync(gh, `#!/bin/sh\necho '${JSON.stringify({ ...valid, ...change })}'\n`)
+    await assert.rejects(queue("--paused"), /unverifiable PR: other\/lib#42/)
+    await assert.rejects(queue(), /unverifiable PR: other\/lib#42/)
+  }
   assert.ok(!existsSync(root))
 })
 

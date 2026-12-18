@@ -14,7 +14,7 @@ test("merge Wait displays its PR, active reaction and queued events", async t =>
   }] } })
   const repo = { full_name: "example/app" }
   const pull = { state: "open", merged: false, number: 12, base: { repo }, head: { repo } }
-  writeFileSync(join(home, "gh"), `#!/bin/sh\necho 'HTTP/2.0 200 OK\n\n${JSON.stringify(pull)}'\n`)
+  writeFileSync(join(home, "gh"), `#!/bin/sh\ntest "$4" = --include && echo 'HTTP/2.0 200 OK\n'\necho '${JSON.stringify(pull)}'\n`)
   writeFileSync(join(workspace, "finish"), "")
   const { id } = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout)
   const { page, shot } = await record(t, "merge-wait")
@@ -42,7 +42,7 @@ test("closed unmerged PR requires intervention until Retry confirms the merge", 
       state: "closed", merged, number: 12, base: { repo }, head: { repo },
     }))
   }
-  writeFileSync(join(home, "gh"), '#!/bin/sh\ncat "$FACTORY_HOME/response"\n', { mode: 0o700 })
+  writeFileSync(join(home, "gh"), '#!/bin/sh\nif test "$4" = --include; then cat "$FACTORY_HOME/response"; else tail -1 "$FACTORY_HOME/response"; fi\n', { mode: 0o700 })
   state(false)
   writeFileSync(join(workspace, "finish"), "")
   const { id } = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout)

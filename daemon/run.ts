@@ -5,7 +5,7 @@ import { parse, stringify } from "yaml"
 import { findings, formatReply, questionsFile, reviewReply, runView, type Question,
   type Decision, type RequestRecord, type Run, type RunStep } from "@factory/shared"
 import { decide, postingPrompt, prPrompt, prProposal, readBatch, remaining, taskPrReceipt } from "./posts.ts"
-import { verifyTaskPr } from "./workspace.ts"
+import { checkPulls, verifyTaskPr } from "./workspace.ts"
 import { runDir } from "@factory/shared/local"
 import { copilot } from "./copilot.ts"
 import { pendingQuestions } from "./questions.ts"
@@ -208,6 +208,7 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
     if (active) publish(snapshot(active))
   }
   async function launch(step: RunStep) {
+    await checkPulls(kickoff.pulls, sessionSignal)
     let turn = ""
     const transcript: { role: string, text: string }[] = []
     let clock: ReturnType<typeof activityClock> | undefined

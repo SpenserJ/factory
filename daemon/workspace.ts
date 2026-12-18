@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "node:path"
 import { promisify } from "node:util"
 import type { Kickoff, RequestRecord, Run } from "@factory/shared"
 import { loadConfig } from "@factory/shared/local"
+import { z } from "zod"
 
 const execute = promisify(execFile)
 
@@ -29,12 +30,23 @@ export async function verifyTaskPr(task: Kickoff, url: unknown, signal: AbortSig
   return url
 }
 
-export async function checkPulls(pulls: Set<string>, signal: AbortSignal) {
+const side = z.object({ repo: z.object({ full_name: z.string().toLowerCase() }) })
+export const pullIdentity = z.object({ number: z.int().positive(), base: side, head: side })
+
+export function sameRepository(pr: z.infer<typeof pullIdentity>, repo: string) {
+  return pr.base.repo.full_name === repo && pr.head.repo.full_name === repo
+}
+
+export async function checkPulls(pulls: Iterable<string>, signal: AbortSignal) {
   for (const pr of pulls) {
     const [repo, number] = pr.split("#")
-    const head = (await pull(repo!, number!, signal))?.head?.repo?.full_name
-    if (typeof head !== "string" || head.toLowerCase() !== repo)
-      throw Error(`Refusing fork or unverifiable PR: ${pr}`)
+    const result = pullIdentity.safeParse(await pull(repo!, number!, signal).catch(error => {
+      throw Error(`Cannot verify ${pr}: ${error.message}`, { cause: error })
+    }))
+    const reason = !result.success ? "missing or invalid number, base or head" :
+      String(result.data.number) !== number ? "wrong PR number" :
+      !sameRepository(result.data, repo!) ? "base or head repository mismatch" : undefined
+    if (reason) throw Error(`Refusing fork or unverifiable PR: ${pr} (${reason})`)
   }
 }
 
