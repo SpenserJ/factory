@@ -267,7 +267,7 @@ Place a `merged` Wait after publishing to watch the Task's recorded PR, or set `
 }
 ```
 
-Any `review-feedback` reaction enables paginated GitHub polling, including for custom Steps. The first scan includes existing feedback from all authors, including bots. General comments (`comment:123`), inline comments and thread replies (`inline:123`) and submitted reviews (`review:123`) use GitHub REST IDs. Edits do not retrigger a reaction. Confirmed posting receipts identify the factory's own replies. Each reaction gets a discussion snapshot for context; only the listed IDs require decisions.
+Any `review-feedback` reaction enables paginated GitHub polling, including for custom Steps. The first scan includes existing feedback from all authors, including bots. General comments (`comment:123`), inline comments and thread replies (`inline:123`) and submitted reviews (`review:123`) use GitHub REST IDs. Bodyless comment-only reviews are skipped because their inline comments are already collected. Edits do not retrigger a reaction. Confirmed posting receipts identify the factory's own replies. Each reaction gets a discussion snapshot for context; only the listed IDs require decisions.
 
 The bundled `/factory-pr-respond` checks related threads and earlier decisions, fixes confident in-scope issues on the Task branch and asks Questions about uncertain choices. It records a reason for every ID, including dismissals. No Draft means no Gate. Otherwise one posting Gate covers all replies, with edits, Send back and skipping as above. Manual `/pr-respond` is unchanged.
 

@@ -16,7 +16,8 @@ export async function discussion(pr: string, signal: AbortSignal) {
     events[`comment:${item.id}`] = item
   for (const item of review.array().parse(comments[`pulls/${number}/reviews`])) {
     if (item.state === "PENDING" || !item.submitted_at) pending.add(item.id)
-    else events[`review:${item.id}`] = item
+    // Bodyless COMMENTED reviews only wrap inline comments, which are collected separately.
+    else if (item.state !== "COMMENTED" || item.body) events[`review:${item.id}`] = item
   }
   for (const item of entry.array().parse(comments[`pulls/${number}/comments`]))
     if (!item.pull_request_review_id || !pending.has(item.pull_request_review_id)) events[`inline:${item.id}`] = item
@@ -34,12 +35,6 @@ export function collectFeedback(run: Run, events: Discussion) {
       posted.add(`${kind}:${match[4]}`)
     }
   }
-  // GitHub can submit a bodyless review for a single thread reply.
-  for (const id of posted) {
-    const parent = events[id]?.pull_request_review_id
-    const summary = events[`review:${parent}`]
-    if (parent && summary?.state === "COMMENTED" && !summary.body) posted.add(`review:${parent}`)
-  }
   const hold = enqueueGroup(current, "review-feedback", Object.keys(events).filter(id => !posted.has(id)))
   // A receipt may arrive after the comment was observed at a reconciliation Gate.
   if (posted.size && hold.pending) {
@@ -53,7 +48,7 @@ export function collectFeedback(run: Run, events: Discussion) {
 export function validateFeedback(ids: string[], decisions: string[], pr: string, batch?: Batch) {
   const missing = new Set(ids)
   for (const line of decisions) {
-    const match = /^- (.+) (fix|reply|dismiss):\s*\S/.exec(line)
+    const match = /^- ((?:comment|inline|review):\d+) (fix|reply|dismiss):\s*\S/.exec(line)
     if (match && !missing.delete(match[1]!)) throw Error(`Unknown or duplicate decision: ${match[1]}`)
   }
   if (missing.size) throw Error(`Missing decisions: ${[...missing].join(", ")}`)

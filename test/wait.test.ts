@@ -97,7 +97,8 @@ test("GitHub feedback survives restart, a posting Gate, a second round and exter
   configure({ dev: { ...dev, items: [...dev.items, wait] } })
   const put = (name: string, data: unknown) => writeFileSync(path(name), JSON.stringify(data))
   put("general", [[{ id: 1, user: { type: "Bot" }, body: "Preview" }]])
-  put("reviews", [[{ id: 2, state: "PENDING" }, { id: 3, state: "COMMENTED", submitted_at: "2026-12-18" }]])
+  put("reviews", [[{ id: 2, state: "PENDING" }, { id: 3, state: "COMMENTED", submitted_at: "2026-12-18", body: "Summary" },
+    { id: 9, state: "COMMENTED", submitted_at: "2026-12-18", body: "" }]])
   const root = { id: 1, pull_request_review_id: 3, body: "Fix this" }
   const reply = { id: 4, in_reply_to_id: 1, body: "More context" }
   put("inline", [[root], [reply, { id: 8, pull_request_review_id: 2 }]])
@@ -106,7 +107,7 @@ test("GitHub feedback survives restart, a posting Gate, a second round and exter
   const ids = ["comment:1", "review:3", "inline:1", "inline:4"]
   assert.deepEqual(first.hold?.pending?.[0]?.ids, ids)
   await cli("stop")
-  writeFileSync(join(workspace, "decisions"), ids.map(id => `- ${id} dismiss: Already fixed`).join("\n"))
+  writeFileSync(join(workspace, "decisions"), ids.map(id => `- ${id} dismiss: Already fixed, see reply: abc`).join("\n"))
   const url = "https://github.com/example/app/pull/12#discussion_r"
   writeFileSync(join(workspace, "draft"), JSON.stringify({ items: [
     { id: "answer", target: { kind: "github-pr-review-comment", locator: url + "1" }, content: "Fixed in abc", why: "Clarify" },
