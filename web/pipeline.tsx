@@ -11,7 +11,7 @@ export function Flowchart({ run }: { run: Run }) {
   return <section>
     <div>{run.workspace} at <code>{run.startingSha.slice(0, 12)}</code></div>
     {run.stalled && <p role="alert">No Session activity for 15 minutes. The Step is still running.</p>}
-    {run.status === "done" ? <ArchiveControls run={run} /> : <RecoveryControls run={run} generation={generation} />}
+    {run.status === "done" ? <ArchiveControls key={run.runId ?? run.id} run={run} /> : <RecoveryControls run={run} generation={generation} />}
     {details.error && <p role="alert">{details.error.message}</p>}
     <ol aria-label="Pipeline">
       {steps.map(step => <li key={step.name}>

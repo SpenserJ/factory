@@ -7,7 +7,7 @@ export function ArchiveControls({ run }: { run: Run }) {
   const [confirming, setConfirming] = useState(false)
   const refusal = run.archiveRefusal
   const action = useMutation({
-    mutationFn: (choice: string) => request(`/archive/${run.id}/${choice}${refusal ? `/${refusal.id}` : ""}`, "POST"),
+    mutationFn: (choice: string) => request(`/archive/${run.id}/${run.runId ?? run.id}/${choice}${refusal ? `/${refusal.id}` : ""}`, "POST"),
     onSuccess: () => setConfirming(false),
     onSettled: refresh,
   })
@@ -39,9 +39,11 @@ export function RecoveryControls({ run, generation }: { run: Run, generation: nu
   })
   const command = run.status === "blocked" ? "clear" : run.status === "failed" ? "retry" : "stop-step"
   return <>
-    <button disabled={action.isPending} onClick={() => action.mutate(command)}>
+    {["running", "waiting", "blocked", "failed"].includes(run.status) && <button disabled={action.isPending} onClick={() => action.mutate(command)}>
       {command === "clear" ? "Clear" : command === "retry" ? "Retry" : "Stop Step"}
-    </button>
+    </button>}
+    {!["done", "failed", "cancelled"].includes(run.status) &&
+      <button disabled={action.isPending} onClick={() => action.mutate("cancel")}>Cancel Run</button>}
     {action.error && <p role="alert">{action.error.message}</p>}
   </>
 }

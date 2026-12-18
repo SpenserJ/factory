@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process"
+import { randomUUID } from "node:crypto"
 import { existsSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
@@ -7,6 +8,44 @@ import type { RequestRecord, Run } from "@factory/shared"
 import { loadConfig } from "@factory/shared/local"
 
 const execute = promisify(execFile)
+
+export async function reviewHead(cwd: string, pr: string, signal: AbortSignal) {
+  const [repo, number] = pr.split("#")
+  const git = async (...args: string[]) => (await execute("git", args, { cwd, signal })).stdout.trim()
+  if (await git("status", "--porcelain", "--", ".", ":(exclude).factory"))
+    throw Error(`Review checkout has local changes: ${cwd}`)
+  const before = await git("rev-parse", "HEAD")
+  const protocol = await execute("gh", ["config", "get", "git_protocol", "--host", "github.com"], { signal })
+    .then(({ stdout }) => stdout.trim(), error => {
+      if (error.code === "ENOENT") return "https"
+      throw error
+    })
+  const remote = protocol === "ssh" ? `git@github.com:${repo}.git` : `https://github.com/${repo}.git`
+  // Pin each fetch independently, including retries after a failed kickoff or a force-push.
+  const ref = `refs/factory/reviews/${randomUUID()}`
+  await git("fetch", "--no-tags", "--no-write-fetch-head", "--refmap=", remote, `refs/pull/${number}/head:${ref}`)
+  const head = await git("rev-parse", "--verify", `${ref}^{commit}`)
+  if (head !== before) {
+    if (await git("ls-tree", "--name-only", head, "--", ".factory"))
+      throw Error("Review head would occupy the factory output directory")
+    if (await git("rev-parse", "--abbrev-ref", "HEAD") === "HEAD" &&
+        !await git("for-each-ref", "--contains", before, "--count=1", "--format=%(refname)"))
+      throw Error(`Save detached work on a branch before updating ${cwd}`)
+    await git("checkout", "--detach", "--no-overwrite-ignore", head)
+  }
+  return head
+}
+
+export async function reviewComments(pr: string, signal: AbortSignal) {
+  const [repo, number] = pr.split("#")
+  const comments: Record<string, unknown[]> = {}
+  for (const path of [`issues/${number}/comments`, `pulls/${number}/reviews`, `pulls/${number}/comments`]) {
+    const { stdout } = await execute("gh", ["api", "--paginate", "--slurp", `repos/${repo}/${path}`],
+      { signal, maxBuffer: 16 * 1024 * 1024 })
+    comments[path] = JSON.parse(stdout).flat()
+  }
+  return JSON.stringify(comments)
+}
 
 type Entry = { name: string, role: string, ref: string, pr?: { url: string } }
 type Workspace = { name: string, root: string, entries: Entry[] }

@@ -5,13 +5,14 @@ const workspace = z.string().trim().min(1).optional()
 export const start = z.strictObject({ workspace: workspace.nullable() })
 export const input = z.strictObject({ workspace, pipeline: z.string(), args: z.array(z.string()) })
 const request = z.strictObject({
+  number: z.int().positive().default(1),
   workspace,
   workspaceOwnership: z.enum(["factory", "adopted"]).optional(),
   error: z.string().optional(),
   id: z.uuid(), pipeline: z.string(), params: z.record(z.string(), z.string()),
   key: z.record(z.string(), z.string()),
 })
-const status = z.enum(["running", "waiting", "done", "blocked", "failed"])
+const status = z.enum(["running", "waiting", "done", "blocked", "failed", "cancelled", "gate", "wait"])
 const attempt = z.strictObject({
   sessionId: z.string(), error: z.string().optional(), folder: z.string().optional(),
   status, log: z.string(),
@@ -24,6 +25,9 @@ const runStep = attempt.extend({
 })
 export type RunStep = z.infer<typeof runStep>
 export const runSchema = request.extend(attempt.shape).extend({
+  runId: z.uuid().optional(),
+  priorInputs: z.array(z.string()).optional(),
+  hold: z.strictObject({ kind: z.enum(["gate", "wait"]), label: z.string(), after: z.int() }).optional(),
   archived: z.boolean().optional(),
   archiveRefusal: z.strictObject({
     id: z.uuid(), message: z.string(), canForce: z.boolean(), reason: z.string().optional(),
