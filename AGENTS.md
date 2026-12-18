@@ -16,7 +16,7 @@ GitHub issues and issue artifacts on `SpenserJ/factory`, through the `gh` CLI. S
 
 ### Triage labels
 
-The five default labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+For `/to-spec`, `/to-tickets` and triage, follow [repository label rules](docs/agents/triage-labels.md) over skill defaults. Publish specs with `spec` and reserve `ready-for-agent` for executable leaf issues.
 
 ### Domain docs
 
