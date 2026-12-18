@@ -1,4 +1,4 @@
-export { parseConfig, resolveRequest, reviewRequest } from "./pipelines.ts"
+export { parseConfig, resolveRequest, reviewRequest, reactionEvent } from "./pipelines.ts"
 export { devFindings, findings, placement, reviewDecision, reviewReply, type Finding, type Selections } from "./findings.ts"
 export { draft, decision, pendingGate, results, type Batch, type Decision } from "./posts.ts"
 export { answers, formatReply, questionsFile, type Answers, type Question } from "./questions.ts"

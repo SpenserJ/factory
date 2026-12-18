@@ -75,11 +75,16 @@ function Card({ item, single, now }: { item: ReturnType<typeof classify>, single
     </div>
     {run?.stalled && <p role="alert">No Session activity for 15 minutes. The Step is still running.</p>}
     {run?.error && <span role="alert">{run.error}</span>}
+    {run?.hold?.label === "merged" && (run.status === "wait" || run.hold.active || run.hold.intervention) && <p>
+      Wait for merge: {run.hold.pr ?? "No recorded PR"}.{" "}
+      {run.hold.active && <>Active: {run.hold.active.name} ({run.hold.active.event}). </>}
+      {run.hold.pending?.map(p => <span key={p.event}>Pending: {p.event} ({p.ids.length}), due {new Date(p.due).toLocaleString()}. </span>)}
+    </p>}
     {run?.status === "wait" && run.poll && <p>
-      {run.hold?.issue}: {run.hold?.label === "map-clear" && run.poll.result === "blocked"
+      {run.hold?.issue && `${run.hold.issue}: `}{run.hold?.label === "map-clear" && run.poll.result === "blocked"
         ? "waiting for open planning tickets to close" : run.poll.error ?? run.poll.result}.{" "}
       {run.poll.blockers && <>Waiting on {run.poll.blockers.join(", ")}. </>}
-      {run.poll.result === "unknown" && <>Could not verify all blockers. </>}
+      {run.poll.result === "unknown" && <>{run.hold?.label === "merged" ? "Could not verify PR." : "Could not verify all blockers."} </>}
       Next check: {new Date(run.poll.nextCheck).toLocaleString()}
     </p>}
     <div className={kind && !compact ? "decision" : "actions"}>
@@ -90,7 +95,7 @@ function Card({ item, single, now }: { item: ReturnType<typeof classify>, single
           <div key={name}>{name}: <code>{value}</code></div>)}
         <p>{kind === "Question" ? "The Session needs your answer to continue." :
           kind === "Blocked" ? "Clear the blocker before continuing." :
-            quick ? "Retry starts a fresh Session." : gate ? "Review the proposed posts before continuing." : "The Pipeline is at a Gate."}</p>
+            quick ? run.hold?.intervention ? "Retry checks the PR again." : "Retry starts a fresh Session." : gate ? "Review the proposed posts before continuing." : "The Pipeline is at a Gate."}</p>
         {kind === "Blocked" ? <pre>{current?.handoff ?? run.handoff}</pre> :
           current?.handoff && <p>{gist(current.handoff)}</p>}
         {!!earlier.length && <h3>How it got here</h3>}

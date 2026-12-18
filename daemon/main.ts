@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto"
 import { existsSync, readFileSync, unlinkSync } from "node:fs"
 import { createServer, type ServerResponse } from "node:http"
 import { pathToFileURL } from "node:url"
-import { decision, input, pendingGate, resolveRequest, reviewDecision, start, type Run } from "@factory/shared"
+import { decision, input, pendingGate, reactionEvent, resolveRequest, reviewDecision, start, type Run } from "@factory/shared"
 import { checkPulls } from "./workspace.ts"
 import { home, host, loadConfig, origin, port, tokenPath } from "@factory/shared/local"
 import { cancelled, show } from "./run.ts"
@@ -147,12 +147,18 @@ const server = createServer(async (req, res) => {
       return send(201, await tasks.kickoff(run))
     }
     if (method === "POST" && url && (url.startsWith("/gate/") || url.startsWith("/findings/") || url.startsWith("/answer/") || url.startsWith("/start/") ||
-        (cli && (url === "/paused" || url === "/queue")))) {
+        (cli && (url === "/paused" || url === "/queue" || url.startsWith("/reactions/"))))) {
       req.setEncoding("utf8")
       let body = ""
       for await (const chunk of req) {
         body += chunk
         if (body.length > 65536) return send(413, "Request too large")
+      }
+      if (url.startsWith("/reactions/")) {
+        const run = tasks.run(url.slice(11))
+        if (!run || !tasks.receive(run, reactionEvent.parse(JSON.parse(body))))
+          return send(409, "No matching merge Wait")
+        return send(202, "Accepted")
       }
       if (url.startsWith("/findings/")) {
         const run = tasks.run(url.slice(10))

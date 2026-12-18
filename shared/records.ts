@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { question } from "./questions.ts"
 import { batch, pendingGate } from "./posts.ts"
-import { trigger } from "./pipelines.ts"
+import { reaction, reactionEvent, trigger } from "./pipelines.ts"
 import { findings, selections } from "./findings.ts"
 
 const workspace = z.string().trim().min(1).optional()
@@ -43,6 +43,11 @@ const runStep = attempt.extend({
 export type RunStep = z.infer<typeof runStep>
 const hold = z.strictObject({
   kind: z.enum(["gate", "wait"]), label: z.string(), after: z.int(),
+  pr: z.string().optional(), reactions: z.array(reaction).optional(),
+  pending: z.array(z.strictObject({ event: reactionEvent.shape.event, ids: z.array(z.string()), due: z.number() })).optional(),
+  active: z.strictObject({ event: reactionEvent.shape.event, ids: z.array(z.string()), name: z.string() }).optional(),
+  seen: z.array(reactionEvent).optional(),
+  intervention: status.optional(),
   issue: z.string().optional(), intervalSeconds: z.int().positive().optional(),
 })
 const kickoff = request.omit({ error: true }).extend({
@@ -59,7 +64,7 @@ const progress = attempt.extend(position.shape).extend({
   activations: z.array(activation).optional(),
   triggerError: z.string().optional(),
   poll: z.strictObject({
-    result: z.enum(["blocked", "unknown", "error"]), error: z.string().optional(),
+    result: z.enum(["blocked", "unknown", "error", "open"]), error: z.string().optional(),
     blockers: z.array(z.string()).optional(),
     failures: z.int(), nextCheck: z.number(),
   }).optional(),
