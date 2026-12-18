@@ -89,6 +89,10 @@ export function parseConfig(raw: unknown) {
     const key = keys(p)
     if (!key.length || new Set(key).size !== key.length || key.some(k => !Object.hasOwn(p.params, k)))
       throw Error(`${id}: invalid key ${key.join(", ")}`)
+    const targets = key.filter(k => p.params[k]!.type === "pr")
+    if (targets.length > 1) throw Error(`${id}: multiple PRs in key: ${targets.join(", ")}`)
+    if (targets.length && !p.params[targets[0]!]!.required)
+      throw Error(`${id}: review target ${targets[0]} must be required`)
     const earlier = new Set<string>()
     const storageNames = new Set<string>()
     p.repos.forEach((repo, index) => {

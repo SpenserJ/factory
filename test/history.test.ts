@@ -77,8 +77,28 @@ for (const barrier of [{ kind: "gate", name: "post" }, { kind: "wait", condition
   })
 }
 
+test("an adopted review fetches the keyed PR over SSH and never falls back to a fork", async t => {
+  const { cli, adopt, configure, home } = fixture(t)
+  const { workspace, sha } = adopt()
+  const base = join(adopt().workspace, "example/app")
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: join(workspace, "example/app"), encoding: "utf8" }).trim()
+  git("remote", "add", "origin", ".")
+  git("update-ref", "refs/pull/42/head", sha)
+  git("config", `url.${base}.insteadOf`, "git@github.com:example/app.git")
+  writeFileSync(join(home, "gh"), '#!/bin/sh\n[ "$*" = "config get git_protocol --host github.com" ] || exit 1\necho ssh\n', { mode: 0o700 })
+  configure({ review: { ...dev, params: { context: { type: "pr" }, issue: { type: "pr" } }, key: ["issue"] } })
+  const queue = () => cli("queue", "--workspace", workspace, "review",
+    "https://github.com/other/lib/pull/1", "https://github.com/Example/App/pull/42")
+  await assert.rejects(queue(), /refs\/pull\/42\/head/)
+  assert.equal(git("rev-parse", "HEAD"), sha)
+  const head = git("-C", base, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit-tree", "HEAD^{tree}", "-m", "PR")
+  git("-C", base, "update-ref", "refs/pull/42/head", head)
+  assert.equal(JSON.parse((await queue()).stdout).startingSha, head)
+  assert.equal(git("remote", "get-url", "origin"), ".")
+})
+
 test("re-review fetches a rewritten head and current comments but refuses dirty checkouts", async t => {
-  const { cli, suite, configure, home } = fixture(t)
+  const { cli, suite, configure } = fixture(t)
   suite()
   configure({ review: { ...dev, params: { issue: { type: "pr" } }, repos: ["example/app", "{{.issue}}"] } })
   const queue = () => cli("queue", "review", "https://github.com/other/lib/pull/42")
@@ -93,7 +113,6 @@ test("re-review fetches a rewritten head and current comments but refuses dirty 
   await assert.rejects(queue(), /local changes/)
   assert.equal(readFileSync(edit, "utf8"), "keep")
   unlinkSync(edit)
-  writeFileSync(join(home, "gh"), '#!/bin/sh\n[ "$1" = api ] || exit 1\necho "[[\\"$4\\"]]"\n', { mode: 0o700 })
   const next = JSON.parse((await queue()).stdout)
   assert.equal(next.number, 2)
   assert.equal(next.startingSha, head)
@@ -104,7 +123,7 @@ test("re-review fetches a rewritten head and current comments but refuses dirty 
 })
 
 test("re-review after a cancelled review still receives current comments", async t => {
-  const { cli, suite, configure, home } = fixture(t)
+  const { cli, suite, configure } = fixture(t)
   suite()
   configure({ review: { ...dev, params: { issue: { type: "pr" } }, repos: ["example/app", "{{.issue}}"] } })
   const queue = () => cli("queue", "review", "https://github.com/other/lib/pull/42")
@@ -112,7 +131,6 @@ test("re-review after a cancelled review still receives current comments", async
   writeFileSync(join(workspace, "finish"), "native")
   assert.equal((await settled(cli, id)).status, "waiting")
   await cli("cancel", id)
-  writeFileSync(join(home, "gh"), '#!/bin/sh\n[ "$1" = api ] || exit 1\necho "[[\\"$4\\"]]"\n', { mode: 0o700 })
   const next = JSON.parse((await queue()).stdout)
   assert.ok(!next.steps[0].prompt.includes("Read-only inputs"))
   assert.ok(existsSync(join(workspace, ".factory/runs", next.runId, "COMMENTS.json")))

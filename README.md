@@ -58,7 +58,9 @@ Use **Cancel Run** or `factory cancel <id>` to stop a Task, including at a Quest
 
 After a Run finishes, fails or is cancelled, use `factory queue` with the same Pipeline and key to start again from the first Step. The Task keeps its `id` and Workspace, including development edits. Each new Run gets its own `runId` and increasing `number`. `list`, `show <id>` and the browser show the Task once with earlier Runs in `history`. Removing a paused re-queue leaves the earlier Runs intact.
 
-Steps receive read-only references to the latest successful Run's Handoffs and `FINDINGS.json`, skipping failed and cancelled Runs. A Pipeline keyed by a `pr` parameter reviews that PR. Each kickoff fetches `refs/pull/<number>/head` from the review checkout's `origin` and records that SHA. The factory refuses dirty checkouts instead of forcing an update. Re-reviews also receive the previous SHA, available `DECISIONS.json` and `POSTED.json` files, and current GitHub comments and reviews in `COMMENTS.json` (requires authenticated `gh`).
+Steps receive read-only references to the latest successful Run's Handoffs and `FINDINGS.json`, skipping failed and cancelled Runs. Re-reviews also receive the previous SHA, available `DECISIONS.json` and `POSTED.json` files, and current GitHub comments and reviews in `COMMENTS.json` (requires authenticated `gh`).
+
+Review kickoff fetches `refs/pull/<number>/head` directly from the base repository named in the PR URL and records that SHA. It uses GitHub CLI's `git_protocol` for `github.com` (HTTPS by default). Even in an Adopted Workspace, it never changes or falls back to `origin`. A dirty checkout or failed fetch stops kickoff.
 
 ## Recover a Step
 
@@ -75,6 +77,8 @@ Kickoff supports sequential `step` items. Each starts a fresh Session using the 
 Open **Inputs** on a Step in the Task flowchart to inspect its first message, model and contract. The first message includes the Brief, assignment, output directory and references to earlier Handoffs. Consult the adjacent transcripts only for details missing from the Handoffs. `skipHandoffs` omits both references for the named Steps. Exclusions are instructions, not filesystem restrictions.
 
 Pipelines are flat. Give parameters in declaration order. They are required unless `required: false`; pass `""` to skip an optional positional. Only a terminal prompts for missing required values. `key` defaults to the required names. At least one key value is required. Identity is the Pipeline plus the named key values, not all inputs.
+
+The explicit or default `key` can include at most one `pr` parameter, which must be required. That PR is the Review target. Other PR inputs provide context only. For example, with two required PRs named `change` and `dependency`, set `"key": ["change"]` to review only `change`. Without a keyed PR, kickoff skips review setup.
 
 - `work-item`: Jira key or browse URL, GitHub issue URL or `owner/repo#N`. `defaultOwner` permits `repo#N`.
 - `pr`: GitHub pull request URL. `url`: HTTP or HTTPS URL.

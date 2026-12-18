@@ -35,6 +35,8 @@ if (command === "add-pr") {
   if (arg.startsWith("https://github.com/example/app/")) process.exit()
   if (!existsSync("other/lib")) {
     execFileSync("git", ["clone", "-q", "app", "other/lib"])
+    execFileSync("git", ["-C", "other/lib", "remote", "set-url", "origin", join(home, "fork")])
+    execFileSync("git", ["-C", "other/lib", "config", `url.${join(process.cwd(), "app")}.insteadOf`, "https://github.com/other/lib.git"])
     execFileSync("git", ["-C", "app", "update-ref", `refs/pull/${arg.split("/").at(-1)}/head`, "HEAD"])
     writeFileSync("other/lib/.git/info/exclude", "pin\n")
   }

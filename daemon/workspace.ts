@@ -9,14 +9,20 @@ import type { RequestRecord } from "@factory/shared"
 const execute = promisify(execFile)
 
 export async function reviewHead(cwd: string, pr: string, signal: AbortSignal) {
-  const [, number] = pr.split("#")
+  const [repo, number] = pr.split("#")
   const git = async (...args: string[]) => (await execute("git", args, { cwd, signal })).stdout.trim()
   if (await git("status", "--porcelain", "--", ".", ":(exclude).factory"))
     throw Error(`Review checkout has local changes: ${cwd}`)
   const before = await git("rev-parse", "HEAD")
+  const protocol = await execute("gh", ["config", "get", "git_protocol", "--host", "github.com"], { signal })
+    .then(({ stdout }) => stdout.trim(), error => {
+      if (error.code === "ENOENT") return "https"
+      throw error
+    })
+  const remote = protocol === "ssh" ? `git@github.com:${repo}.git` : `https://github.com/${repo}.git`
   // Pin each fetch independently, including retries after a failed kickoff or a force-push.
   const ref = `refs/factory/reviews/${randomUUID()}`
-  await git("fetch", "--no-tags", "--no-write-fetch-head", "--refmap=", "origin", `refs/pull/${number}/head:${ref}`)
+  await git("fetch", "--no-tags", "--no-write-fetch-head", "--refmap=", remote, `refs/pull/${number}/head:${ref}`)
   const head = await git("rev-parse", "--verify", `${ref}^{commit}`)
   if (head !== before) {
     if (await git("ls-tree", "--name-only", head, "--", ".factory"))

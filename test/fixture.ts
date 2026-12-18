@@ -41,6 +41,13 @@ export function fixture(t: TestContext) {
   }
   function suite() {
     const { workspace, sha } = adopt()
+    writeFileSync(join(home, "gh"), `#!/bin/sh
+case "$1" in
+  config) echo https ;;
+  api) echo "[[\\"$4\\"]]" ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o700 })
     const executable = join(home, "workspaces")
     copyFileSync(new URL("workspaces.mjs", import.meta.url), executable)
     chmodSync(executable, 0o700)

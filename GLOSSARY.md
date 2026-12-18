@@ -8,6 +8,9 @@ The factory drives agent Sessions through repeatable Pipelines for the user's de
 One piece of the user's work the factory carries through Pipelines, identified by a Pipeline and its key, such as an issue to implement or a PR to review. Has at most one Run in progress.
 _Avoid_: job, ticket, Suite Task (the factory does not use the Suite's `tasks`)
 
+**Review target**:
+The PR identified by a Task's key for Peer review. Other PRs may provide context without being the Review target.
+
 **Pipeline**:
 A configured definition that carries one Task to a finished outcome, such as a merged PR or a posted Peer review: the input it is queued with, the Workspace and Brief its Task starts with, and its ordered chain of Steps, Gates, and Waits.
 _Avoid_: workflow (a Suite Workflow; the factory does not use them), flow
