@@ -50,11 +50,11 @@ test("approve only the selected Draft with its edited note", async () => {
   expect(screen.getByRole("button", { name: "Approve (1)" })).toBeDefined();
   await user.click(includeChecks);
   expect(screen.getByRole("button", { name: "Approve (2)" })).toBeDefined();
-  const note = checks.getByRole("textbox", { name: "Notes or edits" });
-  await user.type(note, "Mention CI");
+  await user.type(plan.getByRole("textbox", { name: "Notes or edits" }), "Confirm date");
   expect(screen.getByRole("button", { name: "Approve with edits (2)" })).toBeDefined();
   await user.click(includePlan);
-  expect(note).toHaveProperty("value", "Mention CI");
+  expect(screen.getByRole("button", { name: "Approve (1)" })).toBeDefined();
+  await user.type(checks.getByRole("textbox", { name: "Notes or edits" }), "Mention CI");
   expect(requests).toHaveLength(0);
   await user.click(screen.getByRole("button", { name: "Approve with edits (1)" }));
   await waitFor(() =>
@@ -66,7 +66,7 @@ test("approve only the selected Draft with its edited note", async () => {
           generation: 3,
           action: "approve",
           items: [
-            { id: "plan", include: false, note: "" },
+            { id: "plan", include: false, note: "Confirm date" },
             { id: "checks", include: true, note: "Mention CI" },
           ],
         },
