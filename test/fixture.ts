@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  rmdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -24,8 +25,28 @@ export const dev = {
   items: [{ kind: "step", name: "implement", prompt: "/implement" }],
 };
 
+function fixtureHome() {
+  // Probe in a child so fixture setup stays synchronous and the real CLI still starts the daemon.
+  const probe = `
+    const server = require("node:net").createServer();
+    server.on("error", (error) => {
+      if (error.code !== "EADDRINUSE") throw error;
+      process.exitCode = 2;
+    });
+    server.listen(Number(process.argv[1]), "127.0.0.1", () => server.close());
+  `;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "factory-")));
+    const result = spawnSync(process.execPath, ["-e", probe, String(daemonPort(home))]);
+    if (result.status === 0) return home;
+    rmdirSync(home);
+    if (result.status !== 2) throw result.error ?? Error(result.stderr.toString());
+  }
+  throw Error("Could not find a free fixture daemon port");
+}
+
 export function fixture(t: TestContext) {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), "factory-")));
+  const home = fixtureHome();
   const instance = simulated(home);
   const token = join(home, "token");
   async function request(method: string, path: string, body?: object) {
@@ -50,7 +71,8 @@ export function fixture(t: TestContext) {
   instance.configure({ dev });
   t.after(async () => {
     if (existsSync(token)) await request("POST", "/stop").catch(() => instance.cli("stop"));
-    rmSync(home, { recursive: true });
+    // A Session can finish writing after the daemon acknowledges /stop.
+    rmSync(home, { recursive: true, maxRetries: 3 });
   });
   return { ...instance, read, request };
 }
