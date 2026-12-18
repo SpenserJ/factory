@@ -68,7 +68,7 @@ export async function runInputs(record: RequestRecord | Run, path: string | unde
     const folder = `.factory/runs/${runId}`
     mkdirSync(join(workspace, folder), { recursive: true })
     const file = `${folder}/COMMENTS.json`
-    writeFileSync(join(workspace, file), await reviewComments(reviewTarget, signal))
+    writeFileSync(join(workspace, file), JSON.stringify(await reviewComments(reviewTarget, signal)))
     priorInputs.push(`Current PR discussion: ${file}`)
   }
   const kickoff: Kickoff = {

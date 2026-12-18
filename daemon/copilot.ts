@@ -26,10 +26,10 @@ function items(schema: ElicitationSchema): Question["items"] {
 }
 
 export async function copilot(cwd: string, update: (event: SessionNotification) => void, signal: AbortSignal,
-  ask: (message: string, items: Question["items"]) => Promise<Answers>, model?: string, resume?: string, posting = false, address = false) {
+  ask: (message: string, items: Question["items"]) => Promise<Answers>, model?: string, resume?: string, posting = false, reviewSkills = false) {
   const args = ["--acp", "--stdio"]
   if (posting) args.push("--add-dir", postingDir)
-  if (address) args.push("--add-dir", reviewDir)
+  if (reviewSkills) args.push("--add-dir", reviewDir)
   if (model) args.push("--model", model)
   const child = spawn("copilot", args, { cwd, stdio: ["pipe", "pipe", "inherit"], signal })
   const exited = new Promise<void>(resolve => child.once("close", () => resolve()))

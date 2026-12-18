@@ -13,7 +13,8 @@ let questions, repairs = 0
 function finish(id, mode) {
   const status = ["blocked", "failed"].includes(mode) ? mode : "done"
   const header = `---\nstatus: ${status}\nproduced: []\n---\n`
-  const decisions = handoff.endsWith("/address-review/HANDOFF.md") ? readFileSync("decisions", "utf8") : "No changes needed"
+  const decisions = handoff.endsWith("/address-review/HANDOFF.md") || (/\/respond\.\d+\/HANDOFF.md$/.test(handoff) && existsSync("decisions"))
+    ? readFileSync("decisions", "utf8") : "No changes needed"
   const sections = `## Produced\nNothing\n## Decisions and why\n${decisions}\n## Open items\nNone\n`
   if (mode !== "idle")
     writeFileSync(handoff, header + (mode === "truncated" ? "" : mode === "fenced" ? `~~~md\n${sections}~~~\n`
@@ -100,7 +101,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     const mode = existsSync("block-review") && assignment === "/review" ? "blocked" : readFileSync("finish", "utf8")
     if (mode === "hold-next") writeFileSync("hold-next", "")
     if (mode === "exit") process.exit(1)
-    if ((assignment === "/implement" || assignment.startsWith("/wayfinder ")) && existsSync("draft"))
+    if ((assignment === "/implement" || assignment === "/factory-pr-respond" || assignment.startsWith("/wayfinder ")) && existsSync("draft"))
       writeFileSync(`${dir}/DRAFT.json`, readFileSync("draft"))
     if (/^\/pr(\s|$)/.test(assignment) && existsSync("pr-draft"))
       writeFileSync(`${dir}/DRAFT.json`, readFileSync("pr-draft", "utf8").replace("TASK_ID", contract.split("/")[2]))
