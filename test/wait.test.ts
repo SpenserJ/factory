@@ -38,6 +38,14 @@ if test "$1" = config; then echo https; exit; fi
 if test "$4" = repos/example/app/pulls/42; then echo '{"number":42,"base":{"repo":{"full_name":"example/app"}},"head":{"repo":{"full_name":"example/app"}}}'; exit; fi
 if test "$4" = repos/example/app/pulls/12; then tail -1 "$FACTORY_HOME/response"; exit; fi
 cd "$FACTORY_HOME"
+if test "$5" = graphql && test -f first; then
+  case "$*" in *withThreads=false*) ;; *) exit 1 ;; esac
+  case "$*" in
+    *checks=next*) cat second ;;
+    *) cat first ;;
+  esac
+  exit
+fi
 if test "$2" = --paginate; then
   test "$3" = --slurp || exit 1
   case "$4" in
@@ -120,7 +128,9 @@ function mergeWait(t: TestContext) {
   state("open");
   const emit = (task: string, id: string, event = "review-feedback") =>
     request("POST", `/reactions/${task}`, { id, event });
-  return { ...context, wait, state, emit };
+  const readiness = readinessFixture(path, pr);
+  readiness();
+  return { ...context, wait, state, emit, readiness };
 }
 
 test("GitHub feedback survives restart, a posting Gate, a second round and external merge", async (t) => {
@@ -257,6 +267,7 @@ const head = "a".repeat(40);
 function readyWait(t: TestContext) {
   const context = mergeWait(t);
   const { configure, wait, path, request, state } = context;
+  wait.reactions[1]!.step.prompt = "/fix-ci";
   configure({ dev: { ...dev, items: [...dev.items, { ...wait, condition: "ready-to-merge" }, gate] } });
   state("merged");
   renameSync(path("response"), path("merged"));
@@ -284,13 +295,18 @@ else
 fi
 `,
   );
-  function readiness(sha = head, blocked = false, failing = blocked) {
+  const approve = (run: Run) => request("POST", `/merge/${run.id}/${run.runId}/${run.generation}`);
+  return { ...context, approve };
+}
+
+function readinessFixture(path: (name: string) => string, pr: string) {
+  return function readiness(sha = head, blocked = false, failing = blocked, legacy = blocked ? "PENDING" : "SUCCESS") {
     const pageInfo = { hasNextPage: false, endCursor: null };
-    const url = `${wait.pr}#discussion_r1`;
+    const url = `${pr}#discussion_r1`;
     const thread = { id: "1", path: "src/app.ts", isResolved: false, comments: { nodes: [{ url }] } };
     const reviewThreads = { totalCount: 2, pageInfo, nodes: [thread, { ...thread, id: "2", isResolved: true }] };
     const run = { __typename: "CheckRun", id: "build", name: "build", status: "COMPLETED", conclusion: "SKIPPED" };
-    const status = { __typename: "StatusContext", id: "lint", context: "lint", state: blocked ? "PENDING" : "SUCCESS" };
+    const status = { __typename: "StatusContext", id: "lint", context: "lint", state: legacy };
     for (const name of ["first", "second"]) {
       const contexts = {
         totalCount: 3,
@@ -311,10 +327,7 @@ fi
       };
       writeFileSync(path(name), "HTTP/2.0 200 OK\n\n" + JSON.stringify({ data: { repository: { pullRequest } } }));
     }
-  }
-  readiness();
-  const approve = (run: Run) => request("POST", `/merge/${run.id}/${run.runId}/${run.generation}`);
-  return { ...context, readiness, approve };
+  };
 }
 
 test("polled feedback withdraws a ready Merge Gate until the reaction completes", async (t) => {
@@ -367,13 +380,18 @@ test("readiness shows all blockers and advisory threads, resumes and merges the 
 });
 
 test("an optional failure on a clean PR holds Merge and dispatches its reaction without waiting a poll interval", async (t) => {
-  const { queue, readiness, until, emit, calls } = readyWait(t);
-  readiness(head, false, true);
+  const { queue, readiness, until, emit, calls, time } = readyWait(t);
+  readiness(head, false, true, "ERROR");
   const { id } = await queue("app#1");
   const blocked = await until(id, (r) => r.poll?.result === "blocked");
-  assert.deepEqual(blocked.poll?.blockers, ["test: FAILURE"]);
-  readiness();
+  assert.deepEqual(blocked.poll?.blockers, ["lint: ERROR", "test: FAILURE"]);
+  assert.equal(blocked.step, "repair.1");
+  assert.match(blocked.steps[1]!.prompt, /fix-ci\/SKILL.md/);
+  assert.ok(blocked.steps[1]!.prompt.includes(JSON.stringify([`${head}:lint`, `${head}:test`])));
   await emit(id, "check:123", "ci-failed");
+  await until(id, (r) => r.poll?.result === "blocked");
+  readiness();
+  time(60);
   await until(id, (r) => r.status === "gate" && r.step === "repair.1");
   assert.deepEqual(calls(), []);
 });
@@ -427,8 +445,22 @@ test("stopping the daemon during approval keeps the Merge Gate for restart", asy
   assert.equal(calls().length, 2);
 });
 
+test("a CI notification repolls a ready Merge Gate without withdrawing it", async (t) => {
+  const { queue, until, emit, readiness } = readyWait(t);
+  const { id } = await queue("app#1");
+  const ready = await until(id, (r) => r.status === "gate");
+  await emit(id, "check:1", "ci-failed");
+  const kept = await until(id, () => true);
+  assert.equal(kept.status, "gate");
+  assert.equal(kept.generation, ready.generation);
+  readiness(head, false, true);
+  await emit(id, "check:2", "ci-failed");
+  const repair = await until(id, (r) => r.step === "repair.1");
+  assert.ok(repair.steps[1]!.prompt.includes(`${head}:test`));
+});
+
 test("merge Wait debounces across restart, serializes arrivals and keeps numbered Handoffs", async (t) => {
-  const { cli, workspace, queue, until, time, emit, state, configure } = mergeWait(t);
+  const { cli, workspace, queue, until, time, emit, state, configure, readiness } = mergeWait(t);
   const { id } = await queue("app#1");
   const before = await until(id, (r) => r.poll?.result === "open");
   assert.equal(before.hold?.pr, "example/app#12");
@@ -445,9 +477,10 @@ test("merge Wait debounces across restart, serializes arrivals and keeps numbere
   time(8);
   const active = await until(id, (r) => r.status === "running" && r.step === "respond.1");
   assert.deepEqual(active.hold?.active?.ids, ["one", "two"]);
+  readiness(head, false, true);
   await Promise.all([emit(id, "three"), emit(id, "four"), emit(id, "build", "ci-failed")]);
   time(14);
-  const busy = await until(id, (r) => r.hold?.pending?.length === 2);
+  const busy = await until(id, (r) => r.hold?.pending?.[0]?.ids.length === 2);
   assert.equal(busy.steps.length, 2);
   writeFileSync(join(workspace, "finish"), "");
   const after = await until(id, (r) => r.status === "wait" && r.steps.length === 4 && !!r.poll);
@@ -464,6 +497,76 @@ test("merge Wait debounces across restart, serializes arrivals and keeps numbere
   assert.equal((await until(id, (r) => r.status === "done")).steps.length, 4);
   await assert.rejects(emit(id, "too-late"), /No matching/);
 });
+
+test("a review push invalidates queued CI before dispatch, even after restart", async (t) => {
+  const { wait, configure, queue, until, time, readiness, path, workspace, cli, emit } = mergeWait(t);
+  wait.reactions[1]!.debounce = 10;
+  configure({ dev: { ...dev, items: [...dev.items, wait] } });
+  writeFileSync(path("general"), '[[{"id":9}]]');
+  readiness(head, false, true);
+  const { id } = await queue("app#1");
+  await until(id, (r) => r.hold?.pending?.length === 2);
+  await cli("stop");
+  renameSync(join(workspace, "finish"), join(workspace, "pause"));
+  time(5);
+  await until(id, (r) => r.step === "respond.1" && r.status === "running");
+  readiness("b".repeat(40));
+  time(11);
+  writeFileSync(join(workspace, "finish"), "");
+  const resumed = await until(id, (r) => r.status === "wait" && r.poll?.result === "open" && !r.hold?.pending?.length);
+  assert.equal(resumed.steps.length, 2);
+  time(12);
+  await emit(id, "old", "ci-failed");
+  const idle = await until(id, (r) => r.poll?.nextCheck === epoch + 72000);
+  assert.equal(idle.steps.length, 2);
+  assert.deepEqual(idle.hold?.pending, []);
+});
+
+test("CI rechecks the head after Session startup and handles a new failure separately", async (t) => {
+  const { queue, workspace, until, readiness, time } = mergeWait(t);
+  const { id } = await queue("app#1");
+  await until(id, (r) => r.poll?.result === "open");
+  writeFileSync(join(workspace, "hold-next"), "");
+  readiness(head, false, true);
+  time(60);
+  await until(id, () => existsSync(join(workspace, "starting-next")));
+  const next = "b".repeat(40);
+  readiness(next, false, true);
+  renameSync(join(workspace, "hold-next"), join(workspace, "release"));
+  const resumed = await until(id, (r) => r.status === "wait" && r.step === "repair.2" && !!r.poll);
+  assert.equal(resumed.steps[1]!.status, "cancelled");
+  assert.ok(!existsSync(join(workspace, resumed.steps[1]!.folder, "repair.1", "HANDOFF.md.received")));
+  assert.ok(resumed.steps[2]!.prompt.includes(`${next}:test`));
+});
+
+for (const result of ["unknown", "error"] as const) {
+  test(`CI startup returns to the Wait on ${result} and retries a still-current failure`, async (t) => {
+    const { queue, workspace, path, until, readiness, time, emit } = mergeWait(t);
+    const { id } = await queue("app#1");
+    await until(id, (r) => r.poll?.result === "open");
+    writeFileSync(join(workspace, "hold-next"), "");
+    readiness(head, false, true);
+    time(60);
+    await until(id, () => existsSync(join(workspace, "starting-next")));
+    await emit(id, "one");
+    const first = readFileSync(path("first"), "utf8");
+    writeFileSync(path("first"), result === "unknown" ? first.replace(head, "b".repeat(40)) : "HTTP/2 503\n\n{}");
+    renameSync(join(workspace, "hold-next"), join(workspace, "release"));
+    const deferred = await until(id, (r) => r.status === "wait" && r.poll?.result === result);
+    assert.equal(deferred.steps[1]!.status, "cancelled");
+    assert.deepEqual(
+      deferred.hold?.pending?.map((p) => p.ids),
+      [[`${head}:test`], ["one"]],
+    );
+    assert.ok(!existsSync(join(workspace, deferred.steps[1]!.folder, "repair.1", "HANDOFF.md.received")));
+    readiness(head, false, true);
+    time(result === "unknown" ? 120 : 180);
+    const resumed = await until(id, (r) => r.status === "wait" && r.steps.length === 4 && !!r.poll);
+    assert.equal(resumed.steps[2]!.name, "repair.2");
+    assert.equal(resumed.steps[2]!.status, "done");
+    assert.equal(resumed.steps[3]!.name, "respond.1");
+  });
+}
 
 test("closed PR needs intervention and Retry advances only after confirmed merge", async (t) => {
   const { configure, queue, wait, state, until, cli } = mergeWait(t);
@@ -515,13 +618,14 @@ test ! -f "$FACTORY_HOME/fail"
 });
 
 test("Retry after an interrupted reaction preserves queued work and rechecks the PR", async (t) => {
-  const { workspace, queue, cli, until, emit, state } = mergeWait(t);
+  const { workspace, queue, cli, until, emit, state, readiness } = mergeWait(t);
   const { id } = await queue("app#1");
   await until(id, (r) => r.poll?.result === "open");
   renameSync(join(workspace, "finish"), join(workspace, "pause"));
+  readiness(head, false, true);
   await emit(id, "check", "ci-failed");
   await until(id, (r) => r.step === "repair.1" && !!r.sessionId);
-  await emit(id, "next", "ci-failed");
+  await emit(id, "next");
   await cli("stop");
   const interrupted = await until(id, (r) => r.status === "failed");
   assert.deepEqual(interrupted.hold?.pending?.[0]?.ids, ["next"]);
@@ -533,7 +637,7 @@ test("Retry after an interrupted reaction preserves queued work and rechecks the
 });
 
 test("a merge before Gate approval prevents posting", async (t) => {
-  const { workspace, queue, until, emit, state, request } = mergeWait(t);
+  const { workspace, queue, until, emit, state, request, readiness } = mergeWait(t);
   const { id } = await queue("app#1");
   await until(id, (r) => r.poll?.result === "open");
   writeFileSync(
@@ -549,6 +653,7 @@ test("a merge before Gate approval prevents posting", async (t) => {
       ],
     }),
   );
+  readiness(head, false, true);
   await emit(id, "check", "ci-failed");
   const gate = await until(id, (r) => r.batch?.phase === "preview");
   state("merged");
@@ -566,11 +671,12 @@ test("a merge before Gate approval prevents posting", async (t) => {
 });
 
 test("a merge while a reaction Session starts suppresses its prompt", async (t) => {
-  const { workspace, queue, until, emit, state, configure, wait } = mergeWait(t);
+  const { workspace, queue, until, emit, state, configure, wait, readiness } = mergeWait(t);
   configure({ dev: { ...dev, items: [...dev.items, wait, { kind: "step", name: "next", prompt: "/next" }] } });
   const { id } = await queue("app#1");
   await until(id, (r) => r.poll?.result === "open");
   writeFileSync(join(workspace, "hold-next"), "");
+  readiness(head, false, true);
   await emit(id, "check", "ci-failed");
   await until(id, () => existsSync(join(workspace, "starting-next")));
   state("merged");
@@ -583,7 +689,7 @@ test("a merge while a reaction Session starts suppresses its prompt", async (t) 
 });
 
 test("approved reaction posts return to the same Wait and preserve feedback received at the Gate", async (t) => {
-  const { workspace, queue, until, emit, request, time } = mergeWait(t);
+  const { workspace, queue, until, emit, request, time, readiness } = mergeWait(t);
   const { id } = await queue("app#1");
   await until(id, (r) => r.poll?.result === "open");
   writeFileSync(
@@ -599,6 +705,7 @@ test("approved reaction posts return to the same Wait and preserve feedback rece
       ],
     }),
   );
+  readiness(head, false, true);
   await emit(id, "check", "ci-failed");
   const gate = await until(id, (r) => r.batch?.phase === "preview");
   await emit(id, "follow-up");

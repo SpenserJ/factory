@@ -45,7 +45,7 @@ export async function mergeState(pr: string | undefined, signal: AbortSignal) {
   return "open";
 }
 
-const query = `query($owner:String!, $repo:String!, $number:Int!, $checks:String, $threads:String) {
+const query = `query($owner:String!, $repo:String!, $number:Int!, $checks:String, $threads:String, $withThreads:Boolean!) {
   repository(owner:$owner,name:$repo) {
     pullRequest(number:$number) {
       state headRefOid mergeStateStatus reviewDecision isDraft
@@ -55,7 +55,7 @@ const query = `query($owner:String!, $repo:String!, $number:Int!, $checks:String
           nodes { __typename ... on CheckRun { id name status conclusion } ... on StatusContext { id context state } }
         }
       } } } }
-      reviewThreads(first:100,after:$threads) {
+      reviewThreads(first:100,after:$threads) @include(if:$withThreads) {
         totalCount pageInfo { hasNextPage endCursor }
         nodes { id isResolved path comments(first:1) { nodes { url } } }
       }
@@ -102,7 +102,7 @@ const page = z.object({
       }),
     ]),
   }),
-  reviewThreads: connection(thread),
+  reviewThreads: connection(thread).optional(),
 });
 
 type Page<T> = { nodes: T[]; totalCount: number; pageInfo: { hasNextPage: boolean; endCursor: string | null } };
@@ -123,12 +123,13 @@ function collect<T extends { id: string }>(target: Map<string, T>, data: Page<T>
 
 export async function inspectPr(hold: Hold, signal: AbortSignal) {
   const state = await mergeState(hold.pr, signal);
-  if (state !== "open" || !hold.mergeGate || hold.active || hold.pending?.length) return state;
+  const watchCi = hold.reactions?.some((r) => r.event === "ci-failed");
+  if (state !== "open" || (!watchCi && (!hold.mergeGate || hold.active || hold.pending?.length))) return state;
   const [owner, repo, number] = hold.pr!.split(/[/#]/);
   const checks = new Map<string, z.infer<typeof check>>();
   const threads = new Map<string, z.infer<typeof thread>>();
   let checkCursor: string | null | undefined;
-  let threadCursor: string | null | undefined;
+  let threadCursor: string | null | undefined = hold.mergeGate ? undefined : null;
   let sha: string | undefined;
   let pull: z.infer<typeof page>;
   do {
@@ -142,6 +143,8 @@ export async function inspectPr(hold: Hold, signal: AbortSignal) {
       `repo=${repo}`,
       "-F",
       `number=${number}`,
+      "-F",
+      `withThreads=${threadCursor !== null}`,
     ];
     if (checkCursor) args.push("-f", `checks=${checkCursor}`);
     if (threadCursor) args.push("-f", `threads=${threadCursor}`);
@@ -158,10 +161,15 @@ export async function inspectPr(hold: Hold, signal: AbortSignal) {
       if (checkCursor && !commit.statusCheckRollup) return "unknown";
       checkCursor = commit.statusCheckRollup ? collect(checks, commit.statusCheckRollup.contexts) : null;
     }
-    if (threadCursor !== null) threadCursor = collect(threads, pull.reviewThreads);
+    if (threadCursor !== null) {
+      if (!pull.reviewThreads) return "unknown";
+      threadCursor = collect(threads, pull.reviewThreads);
+    }
   } while (checkCursor || threadCursor);
 
   const blockers: string[] = [];
+  const ciFailures: string[] = [];
+  const recordFailure = (id: string) => ciFailures.push(`${sha}:${id}`);
   if (pull.isDraft) blockers.push("Draft PR");
   if (pull.mergeStateStatus !== "CLEAN") blockers.push(`Merge status: ${pull.mergeStateStatus}`);
   if (pull.reviewDecision === "REVIEW_REQUIRED") blockers.push("Required approvals");
@@ -169,11 +177,15 @@ export async function inspectPr(hold: Hold, signal: AbortSignal) {
   for (const item of checks.values()) {
     if (item.__typename === "StatusContext") {
       if (item.state !== "SUCCESS") blockers.push(`${item.context}: ${item.state}`);
+      if (item.state === "FAILURE" || item.state === "ERROR") recordFailure(item.id);
     } else if (item.status !== "COMPLETED" || !["SUCCESS", "NEUTRAL", "SKIPPED"].includes(item.conclusion ?? "")) {
       blockers.push(`${item.name}: ${item.status === "COMPLETED" ? (item.conclusion ?? "UNKNOWN") : item.status}`);
+      if (item.status === "COMPLETED" && (item.conclusion === "FAILURE" || item.conclusion === "TIMED_OUT"))
+        recordFailure(item.id);
     }
   }
   return {
+    ciFailures,
     blockers,
     readiness: {
       sha,
@@ -184,6 +196,16 @@ export async function inspectPr(hold: Hold, signal: AbortSignal) {
         .map((t) => ({ path: t.path, url: t.comments.nodes[0]!.url })),
     },
   };
+}
+
+export function collectFailures(hold: Hold, failures: string[]) {
+  const current = new Set(failures);
+  const pending = hold.pending
+    ?.map((group) =>
+      group.event === "ci-failed" ? { ...group, ids: group.ids.filter((id) => current.has(id)) } : group,
+    )
+    .filter((group) => group.ids.length);
+  return enqueueGroup({ ...hold, pending }, "ci-failed", failures);
 }
 
 export async function squash(pr: string, sha: string, signal: AbortSignal) {
