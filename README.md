@@ -259,4 +259,16 @@ Use `{{.name}}` for params and Pipeline `vars`, and `{{template "name" .}}` for 
 - `gate`: `name`, optional `action` of `merge`.
 - `wait`: `condition` of `map-clear`, `issue-unblocked`, `ci-passing` or `ready-to-merge`. PR conditions accept a `pr` reference. Optional `reactions` each declare an `event` (`ci-failed` or `review-feedback`), a `step` and optional nonnegative integer `debounce` in seconds.
 
-Run `pnpm check` for types and `pnpm test` for the CLI, API and browser suite. Install Chromium with `pnpm exec playwright install chromium` or set `CHROME_CHANNEL=chrome` to use installed Chrome.
+## Pull request checks
+
+To reproduce both checks on Linux, start at the repository root with Node 24. Corepack uses the pnpm version pinned in `package.json`.
+
+```sh
+corepack enable
+pnpm install --frozen-lockfile
+pnpm check                                  # TypeScript
+pnpm exec playwright install --with-deps chromium
+pnpm test                                   # Tests
+```
+
+The checks run independently. Only **Tests** needs Chromium and its system dependencies. `pnpm test` builds the UI in test mode and runs the full suite, including CLI, API, browser and demo tests.
