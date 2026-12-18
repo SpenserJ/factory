@@ -294,13 +294,18 @@ Use `{{.name}}` for params and Pipeline `vars`, and `{{template "name" .}}` for 
 
 ## Pull request checks
 
-To reproduce both checks on Linux, start at the repository root with Node 24. Corepack uses the pnpm version pinned in `package.json`.
+To reproduce the checks on Linux, start at the repository root with Node 24. Corepack uses the pnpm version pinned in `package.json`.
 
 ```sh
 corepack enable
 pnpm install --frozen-lockfile
 pnpm check                                  # TypeScript
+pnpm readability                            # Readability
 CHROME_CHANNEL=chrome TEST_CONCURRENCY=2 pnpm test  # Tests
 ```
+
+**Readability** runs Biome on whole changed JS and TS files (including JSX, TSX and module variants). CI compares the PR head with its merge base against the target branch. Locally, fetch the target first. `pnpm readability` and `pnpm readability:fix` default to `origin/HEAD` and include staged, unstaged and non-ignored untracked files. Pass another base to either command, for example `pnpm readability:fix origin/release`. The fix command formats and applies safe fixes only. Resolve remaining diagnostics manually and rerun the check.
+
+Deleted files, `dist/`, `node_modules/`, `.factory-dev/`, `pr-media/`, `generated/` and `*.generated.*` are excluded. Renames use the destination path.
 
 The checks run independently. **Tests** uses Google Chrome preinstalled on GitHub's Ubuntu runner and runs up to two test files at once. Without Chrome, run `pnpm exec playwright install --with-deps chromium` and omit `CHROME_CHANNEL`. Locally, omit `TEST_CONCURRENCY` to use Node's default parallelism. `pnpm test` builds the UI in test mode and runs the full suite, including CLI, API, browser and demo tests.
