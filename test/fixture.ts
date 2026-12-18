@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
@@ -49,6 +50,12 @@ export function fixture(t: TestContext) {
   const home = fixtureHome();
   const instance = simulated(home);
   const token = join(home, "token");
+  async function cli(...args: string[]) {
+    const result = await instance.cli(...args);
+    // /stop responds before shutdown removes the token that read() uses to detect a running daemon.
+    if (args[0] === "stop") await t.waitFor(() => assert.ok(!existsSync(token)));
+    return result;
+  }
   async function request(method: string, path: string, body?: object) {
     const response = await fetch(`http://127.0.0.1:${daemonPort(home)}${path}`, {
       method,
@@ -74,7 +81,7 @@ export function fixture(t: TestContext) {
     // A Session can finish writing after the daemon acknowledges /stop.
     rmSync(home, { recursive: true, maxRetries: 3 });
   });
-  return { ...instance, read, request };
+  return { ...instance, cli, read, request };
 }
 
 function stubGitHub(home: string) {
