@@ -1,63 +1,8 @@
 import { z } from "zod"
+import { text } from "./questions.ts"
 
-const workspace = z.string().trim().min(1).optional()
-export const start = z.strictObject({ workspace: workspace.nullable() })
-export const input = z.strictObject({ workspace, pipeline: z.string(), args: z.array(z.string()) })
-const request = z.strictObject({
-  workspace,
-  workspaceOwnership: z.enum(["factory", "adopted"]).optional(),
-  error: z.string().optional(),
-  id: z.uuid(), pipeline: z.string(), params: z.record(z.string(), z.string()),
-  key: z.record(z.string(), z.string()),
-})
-const status = z.enum(["running", "waiting", "done", "blocked", "failed"])
-const text = z.string().trim().min(1)
-const value = z.union([text, z.array(text).nonempty()])
-const questionItem = z.strictObject({
-  id: text, prompt: text, context: z.string().optional(),
-  options: z.array(z.strictObject({ id: text, label: text, description: z.string().optional() })).optional(),
-  multiSelect: z.boolean().optional(),
-  recommended: z.strictObject({ answer: value, reason: z.string().optional() }).optional(),
-})
-export const questionsFile = z.strictObject({
-  message: text.optional(),
-  items: z.array(questionItem).nonempty().refine(items => new Set(items.map(i => i.id)).size === items.length,
-    "Question item IDs must be unique"),
-})
-const question = z.strictObject({ id: z.uuid(), message: z.string(), items: z.array(questionItem) })
-export type Question = z.infer<typeof question>
-export const answers = z.record(z.string(), value)
-export type Answers = z.infer<typeof answers>
-export function formatReply(items: Question["items"], reply: Answers) {
-  if (!items.length) return String(reply.reply)
-  return items.map(({ id, prompt }) => {
-    const answer = reply[id]
-    return `${id}: ${prompt}\n${Array.isArray(answer) ? answer.join(", ") : answer}`
-  }).join("\n\n")
-}
-const attempt = z.strictObject({
-  sessionId: z.string(), error: z.string().optional(), folder: z.string().optional(),
-  status, log: z.string(),
-  handoff: z.string().optional(),
-})
-const runStep = attempt.extend({
-  name: z.string(), prompt: z.string(), originalPrompt: z.string(), model: z.string().optional(),
-  skipHandoffs: z.array(z.string()).optional(), contract: z.string().optional(), folder: z.string(),
-  sessionId: z.string().optional(), status: status.or(z.literal("pending")), attempts: z.array(attempt),
-})
-export type RunStep = z.infer<typeof runStep>
-export const runSchema = request.extend(attempt.shape).extend({
-  workspace: z.string(), startingSha: z.string(), step: z.string(),
-  contract: z.string().optional(),
-  steps: z.array(runStep).optional(), generation: z.int().optional(),
-  inputs: z.strictObject({ brief: z.string(), prompt: z.string() }).optional(),
-  attempts: z.array(attempt).optional(),
-  questions: z.array(question).optional(),
-  stalled: z.boolean().optional(),
-})
-export const paused = z.array(request)
-export type RequestRecord = z.infer<typeof request>
-export type Run = z.infer<typeof runSchema>
+export { answers, formatReply, questionsFile, type Answers, type Question } from "./questions.ts"
+export { input, paused, runSchema, start, type RequestRecord, type Run, type RunStep } from "./records.ts"
 
 const name = z.string().regex(/^[a-zA-Z][\w-]*$/).refine(s => !(s in Object.prototype))
 const step = z.strictObject({
