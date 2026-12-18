@@ -48,8 +48,12 @@ A Gate where the human decides which proposed posts to publish, if any. Skipping
 _Avoid_: merge Gate, Question
 
 **Wait**:
-A point between Steps where a Pipeline pauses until an outside condition holds, such as a wayfinder map having no open tickets.
+A point in a Pipeline where progress pauses until an outside condition holds. For a PR, that can mean waiting for an external merge or for readiness to offer a merge Gate.
 _Avoid_: gate, hold
+
+**Reaction**:
+A Step that handles an event during a Wait, such as review feedback on an open PR. Completing the reaction returns the Run to the Wait.
+_Avoid_: Trigger
 
 **Trigger**:
 A standing rule that can initiate zero or more Tasks outside a Pipeline, for example when a Run succeeds or a scheduled time arrives.

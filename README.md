@@ -37,6 +37,8 @@ Daemon state stays in `~/.factory`. For an isolated setup, `FACTORY_HOME` overri
 }
 ```
 
+This `dev` Pipeline handles review feedback while the PR is open and waits for someone to merge it outside the factory. To approve a squash merge in the dashboard instead, [replace the final Wait](#choose-a-pr-wait).
+
 ```sh
 pnpm factory queue --paused dev 'workflows#9'
 pnpm factory open
@@ -255,7 +257,20 @@ The dashboard lists outstanding GitHub issues or Jira keys beside the next check
 
 Checks never overlap for a Wait. Errors double the delay up to 32 times the interval, or longer if GitHub requests it. Restart preserves the schedule and remaining plan, including previously held active Jira Waits. Paused requests never poll. Older Waits saved without a target stay held; cancel and requeue an old Run to enable polling.
 
-Place a `merged` Wait after publishing to watch the Task's recorded PR, or set `pr` to a GitHub PR URL or template. The daemon polls without a Session every 60 seconds by default (`intervalSeconds` overrides this). Only GitHub confirmation of a merge releases the Wait. A closed, missing or unverifiable PR needs intervention. Retry checks the same PR without repeating completed Steps. If no PR was recorded, requeue with a PR Step or explicit target.
+### Choose a PR Wait
+
+After publishing, choose **one** Wait for the PR. The `condition` says what the Pipeline waits for. `reactions` say what to do **while the PR is open**, including gathering and responding to review feedback.
+
+| Where do you want to merge? | Configure | What happens when checks and approvals pass? |
+| --- | --- | --- |
+| Outside the factory | `merged` | The factory keeps watching until GitHub confirms the merge. It never offers or performs a merge. |
+| In the dashboard | `ready-to-merge` immediately followed by a merge Gate | The dashboard offers **Merge** when the PR is ready. The daemon squash-merges only after you approve. |
+
+Don't put `merged` before `ready-to-merge` for the same PR. The second Wait would start only after the PR had already merged. You don't need `merged` afterward either: the merge Gate checks that GitHub confirmed the merge, and an external merge completes either path without another merge attempt.
+
+Both Waits watch the Task's recorded PR unless you set `pr` to a GitHub PR URL or template. The daemon polls without a Session every 60 seconds by default (`intervalSeconds` overrides this). A PR that is missing, unverifiable or closed without merging needs intervention. Retry checks the same PR without repeating completed Steps. If no PR was recorded, requeue with a PR Step or explicit target.
+
+**Merge outside the factory.** This Wait runs `respond` after 60 seconds without new feedback, then resumes watching for more rounds until merge.
 
 ```json
 {
@@ -263,11 +278,26 @@ Place a `merged` Wait after publishing to watch the Task's recorded PR, or set `
   "condition": "merged",
   "reactions": [{
     "event": "review-feedback",
-    "debounce": 300,
+    "debounce": 60,
     "step": { "kind": "step", "name": "respond", "prompt": "/factory-pr-respond" }
   }]
 }
 ```
+
+**Merge in the dashboard.** Replace the Wait above with these two adjacent `items`. Keep the reaction on `ready-to-merge` to handle the same feedback before approval.
+
+```json
+[
+  { "kind": "wait", "condition": "ready-to-merge", "reactions": [
+    { "event": "review-feedback", "debounce": 60, "step": { "kind": "step", "name": "respond", "prompt": "/factory-pr-respond" } }
+  ] },
+  { "kind": "gate", "name": "Merge", "action": "merge" }
+]
+```
+
+The dashboard shows outstanding checks, GitHub's review decision and unresolved threads. Merge requires a clean GitHub merge status and passing checks on the latest head, including optional checks and commit statuses. Skipped and neutral checks pass, as does an empty check list. Threads are advisory. Polling continues across restart and while approval is pending. New reactions withdraw the offer until handled. A changed head requires new approval. On **Merge**, the daemon rechecks readiness and runs `gh pr merge --squash --match-head-commit` without a Session. Retry after a merge error checks again, never repeats approval.
+
+### Reactions during either PR Wait
 
 Any `review-feedback` reaction enables paginated GitHub polling, including for custom Steps. The first scan includes existing feedback from all authors, including bots. General comments (`comment:123`), inline comments and thread replies (`inline:123`) and submitted reviews (`review:123`) use GitHub REST IDs. Bodyless comment-only reviews are skipped because their inline comments are already collected. Edits do not retrigger a reaction. Confirmed posting receipts identify the factory's own replies. Each reaction gets a discussion snapshot for context; only the listed IDs require decisions.
 
@@ -275,18 +305,9 @@ The bundled `/factory-pr-respond` checks related threads and earlier decisions, 
 
 Trusted producers can still submit `POST /reactions/<task-id>` with the daemon bearer token and JSON such as `{"event":"review-feedback","id":"comment:123"}`. Use the same IDs as polling to avoid duplicates. CI failures still require a producer. Duplicates do not extend the debounce. Each new ID restarts that kind's delay in seconds. Ready groups run one at a time, with separate numbered Handoffs (`respond.1`, `respond.2`). Arrivals during a reaction queue for a later Step. `factory show` and `factory list` expose `hold.pr`, `poll`, `hold.pending` and `hold.active`; the dashboard shows the same state.
 
-For human-approved squash merging instead of observation, use this adjacent pair in `items`. Both items are required. The Wait accepts the same PR target, polling interval and reactions as `merged`.
-
-```json
-[
-  { "kind": "wait", "condition": "ready-to-merge" },
-  { "kind": "gate", "name": "Merge", "action": "merge" }
-]
-```
-
-The dashboard shows outstanding checks, GitHub's review decision and unresolved threads. Merge requires a clean GitHub merge status and passing checks on the latest head, including optional checks and commit statuses. Skipped and neutral checks pass, as does an empty check list. Threads are advisory. Polling continues across restart and while approval is pending. New reactions withdraw the offer until handled. A changed head requires new approval. On **Merge**, the daemon rechecks readiness and runs `gh pr merge --squash --match-head-commit` without a Session. Retry after a merge error checks again, never repeats approval. An external merge completes either Wait without a merge command.
-
 Reactions return to the Wait after completion, including any posting Gate. Merge discards pending work. The daemon checks before dispatch, Retry and posting, and instructs trusted Sessions to verify the PR is still open before each push or post. A check cannot undo an external write already in flight.
+
+### Pipeline inputs and items
 
 Open **Inputs** on a Step in the Task flowchart to inspect its first message, model and contract. The first message includes the Brief, assignment, output directory and references to earlier Handoffs. Consult the adjacent transcripts only for details missing from the Handoffs. `skipHandoffs` omits both references for the named Steps. Exclusions are instructions, not filesystem restrictions.
 
