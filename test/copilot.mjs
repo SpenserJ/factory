@@ -71,7 +71,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       }
       continue
     }
-    const contract = message.split("\n")[0].match(/\.factory\/[\w/-]+\.md/)[0]
+    const contract = message.match(/^Follow (\.factory\/[\w/-]+\/CONTRACT\.md)\.$/m)[1]
     if (existsSync("retry")) assert.ok(message.includes(readFileSync("retry", "utf8")))
     const instructions = readFileSync(contract, "utf8")
     const dir = message.match(/^Output: (\.factory\/[\w/-]+)$/m)[1]
