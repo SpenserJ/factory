@@ -11,8 +11,8 @@
     "build": "vite build web",
     "build:test": "vite build web --mode test --outDir ../dist/test",
     "check": "tsc --noEmit",
-    "readability": "node scripts/readability.ts",
-    "readability:fix": "node scripts/readability.ts --write",
+    "lint": "biome check",
+    "lint:fix": "pnpm lint --write",
     "test": "pnpm build:test && NODE_COMPILE_CACHE=\"$PWD/node_modules/.cache/node\" FACTORY_UI=test node --test ${TEST_CONCURRENCY:+--test-concurrency=$TEST_CONCURRENCY} test/*.test.ts test/demos/*.test.ts"
   },
   "devDependencies": {

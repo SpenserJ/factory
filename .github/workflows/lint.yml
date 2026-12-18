@@ -1,4 +1,4 @@
-name: Readability
+name: Lint and format
 
 on:
   pull_request:
@@ -8,12 +8,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: readability-${{ github.event.pull_request.number }}
+  group: lint-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
-  readability:
-    name: Readability
+  lint:
+    name: Lint and format
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -27,4 +27,8 @@ jobs:
           node-version: 24
       - run: corepack enable
       - run: pnpm install --frozen-lockfile
-      - run: pnpm readability --ci "${{ github.event.pull_request.base.sha }}"
+      - run: |
+          # Biome treats a failed diff as an empty file list.
+          base=$(git merge-base "${{ github.event.pull_request.base.sha }}" HEAD)
+          git diff --name-only "$base" HEAD > /dev/null
+          pnpm lint --changed --since="$base" --no-errors-on-unmatched

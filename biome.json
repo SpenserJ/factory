@@ -1,28 +1,17 @@
 {
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
-  "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 120 },
-  "javascript": {
-    "formatter": {
-      "semicolons": "asNeeded",
-      "arrowParentheses": "asNeeded",
-      "trailingCommas": "es5"
-    }
+  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true, "defaultBranch": "origin/HEAD" },
+  "files": {
+    "includes": ["**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}", "!**/generated", "!**/*.generated.*"]
   },
+  "formatter": { "indentStyle": "space", "lineWidth": 120 },
   "assist": { "enabled": false },
   "linter": {
     "rules": {
-      "preset": "none",
       "correctness": {
         "noUnusedImports": "error",
         "noUnusedVariables": "error",
-        "noUnusedFunctionParameters": "error",
-        "noUnreachable": "error",
-        "noConstAssign": "error"
-      },
-      "suspicious": {
-        "noDoubleEquals": "error",
-        "noDuplicateObjectKeys": "error",
-        "noSelfCompare": "error"
+        "noUnusedFunctionParameters": "error"
       }
     }
   }

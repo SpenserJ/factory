@@ -300,14 +300,14 @@ To reproduce the checks on Linux, start at the repository root with Node 24. Cor
 corepack enable
 pnpm install --frozen-lockfile
 pnpm check                                  # TypeScript
-pnpm readability                            # Readability
+pnpm lint                                   # Lint and format
 CHROME_CHANNEL=chrome TEST_CONCURRENCY=2 pnpm test  # Tests
 ```
 
-**Readability** runs Biome on whole changed JS and TS files (including JSX, TSX and module variants). CI compares the PR head with its merge base against the target branch. Locally, fetch the target first. `pnpm readability` and `pnpm readability:fix` default to `origin/HEAD` and include staged, unstaged and non-ignored untracked files. Pass another base to either command, for example `pnpm readability:fix origin/release`. The fix command formats and applies safe fixes only. Resolve remaining diagnostics manually and rerun the check.
+**Lint and format** runs Biome on JavaScript and TypeScript files (including JSX, TSX and module variants). `pnpm lint` checks the whole repository. `pnpm lint:fix` formats files and applies safe fixes. Resolve remaining diagnostics manually and rerun the check.
 
-Deleted files, `dist/`, `node_modules/`, `.factory-dev/`, `pr-media/`, `generated/` and `*.generated.*` are excluded. Renames use the destination path.
+CI checks whole files changed since the PR merge base. To reproduce it locally, fetch the target branch and run `pnpm lint --changed --since=origin/main --no-errors-on-unmatched`, replacing `origin/main` with the target branch. Git-ignored files, `generated/` and `*.generated.*` are excluded.
 
-When a legacy file is one of the existing files that has not yet been formatted by Biome, the first edit may require formatting the whole file. Commit that formatting separately from the functional change when practical.
+To opt into pre-commit checks, run `git config --local core.hooksPath .githooks` if you don't already use a custom hooks directory. This applies to all worktrees of this clone. The hook checks committed changes against `origin/HEAD` (`--changed`) and then staged files (`--staged`). To opt out, run `git config --local --unset core.hooksPath`.
 
 The checks run independently. **Tests** uses Google Chrome preinstalled on GitHub's Ubuntu runner and runs up to two test files at once. Without Chrome, run `pnpm exec playwright install --with-deps chromium` and omit `CHROME_CHANNEL`. Locally, omit `TEST_CONCURRENCY` to use Node's default parallelism. `pnpm test` builds the UI in test mode and runs the full suite, including CLI, API, browser and demo tests.
