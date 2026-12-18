@@ -66,7 +66,7 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
     }
   }
 
-  function queue({ pipeline, params, key, workspace }: Omit<RequestRecord, "id">, paused: boolean) {
+  function queue({ pipeline, params, key, workspace }: Omit<RequestRecord, "id">, pause: boolean) {
     const existing = [...starting, ...records, ...runs.values()].find(r => r.pipeline === pipeline &&
       JSON.stringify(r.key) === JSON.stringify(key))
     if (existing && starting.has(existing)) return "Run in progress"
@@ -74,7 +74,7 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
       return existing.status === "running" || existing.status === "waiting" ? "Run in progress" : `Task already ran: ${existing.id}`
     if (existing) return `Already paused: ${existing.id}`
     const record = { id: randomUUID(), pipeline, params, key, workspace }
-    if (!paused) return kickoff(record)
+    if (!pause) return kickoff(record)
     save([...records, record])
     return record
   }
