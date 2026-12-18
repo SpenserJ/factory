@@ -6,7 +6,7 @@ import { fixture } from "../fixture.ts"
 import { record } from "./record.ts"
 
 async function chart(t: TestContext, name: string) {
-  const { home, cli, adopt } = fixture(t)
+  const { read, home, cli, adopt } = fixture(t)
   const { workspace } = adopt()
   const issue = (number: number) => `https://github.com/example/app/issues/${number}`
   const items = [
@@ -34,8 +34,8 @@ async function chart(t: TestContext, name: string) {
   const { page, click, shot } = await record(t, name)
   await page.goto((await cli("open", "--print")).stdout.trim())
   await page.getByText("Why: Keep the plan in one place", { exact: true }).waitFor()
-  return { page, click, shot, id, show: async () => JSON.parse((await cli("show", id)).stdout),
-    list: async () => JSON.parse((await cli("list")).stdout) }
+  return { page, click, shot, id, show: () => read("show", id),
+    list: () => read("list") }
 }
 
 test("chart approval publishes the map and queues selected tickets paused", async t => {
@@ -46,11 +46,11 @@ test("chart approval publishes the map and queues selected tickets paused", asyn
   await page.getByRole("button", { name: "Approve (2)" }).waitFor()
   await shot("selected")
   await click(page.getByRole("button", { name: "Approve (2)" }))
+  await page.getByText("ticket · example/app#100 / example/app#101", { exact: true }).waitFor()
   const requests = await list()
   assert.deepEqual(requests.filter((request: { pipeline: string }) => request.pipeline === "ticket")
     .map((request: { params: { ticket: string } }) => request.params.ticket),
     ["example/app#101"])
-  await page.getByText("ticket · example/app#100 / example/app#101", { exact: true }).waitFor()
   await shot("queued")
 })
 

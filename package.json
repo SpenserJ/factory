@@ -11,7 +11,7 @@
     "build": "vite build web",
     "build:test": "vite build web --mode test --outDir ../dist/test",
     "check": "tsc --noEmit",
-    "test": "pnpm build:test && FACTORY_UI=test node --test test/*.test.ts test/demos/*.test.ts"
+    "test": "pnpm build:test && NODE_COMPILE_CACHE=\"$PWD/node_modules/.cache/node\" FACTORY_UI=test node --test ${TEST_CONCURRENCY:+--test-concurrency=$TEST_CONCURRENCY} test/*.test.ts test/demos/*.test.ts"
   },
   "devDependencies": {
     "@types/node": "^24",

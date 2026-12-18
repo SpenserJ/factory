@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import test from "node:test"
-import { chromium } from "playwright"
+import { browserContext } from "./browser.ts"
 import { dev, fixture } from "./fixture.ts"
 
 test("Task flow shows each Step's inputs, status and separate output", async t => {
@@ -12,9 +12,7 @@ test("Task flow shows each Step's inputs, status and separate output", async t =
     { kind: "step", name: "review", prompt: "/review {{.issue}}", model: "sonnet" },
   ] } })
   await cli("queue", "dev", "app#6", "--workspace", workspace)
-  const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL })
-  t.after(() => browser.close())
-  const page = await browser.newPage()
+  const page = await (await browserContext(t)).newPage()
   page.setDefaultTimeout(5000)
   await page.goto((await cli("open", "--print")).stdout.trim())
   await page.getByText("review: pending").waitFor()

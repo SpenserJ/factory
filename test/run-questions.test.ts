@@ -6,14 +6,14 @@ import test from "node:test"
 import { fixture } from "./fixture.ts"
 
 test("an idle turn waits for a reply without completing the Step", async t => {
-  const { cli, adopt } = fixture(t)
+  const { read, cli, adopt } = fixture(t)
   const { workspace } = adopt()
   writeFileSync(join(workspace, "finish"), "idle")
   const run = JSON.parse((await cli("queue", "dev", "app#4", "--workspace", workspace)).stdout)
   let result = run
   for (let i = 0; i < 20 && result.status === "running"; i++) {
     await wait(50)
-    result = JSON.parse((await cli("show", run.id)).stdout)
+    result = await read("show", run.id)
   }
   assert.equal(result.status, "waiting")
   assert.equal(result.questions[0].message, "Working now")
@@ -21,14 +21,14 @@ test("an idle turn waits for a reply without completing the Step", async t => {
 })
 
 test("after two failed repairs the original ask remains as one plain Question", async t => {
-  const { cli, adopt } = fixture(t)
+  const { read, cli, adopt } = fixture(t)
   const { workspace } = adopt()
   writeFileSync(join(workspace, "finish"), "broken")
   const run = JSON.parse((await cli("queue", "dev", "app#6", "--workspace", workspace)).stdout)
   let result = run
   for (let i = 0; i < 20 && result.status === "running"; i++) {
     await wait(50)
-    result = JSON.parse((await cli("show", run.id)).stdout)
+    result = await read("show", run.id)
   }
   assert.equal(result.status, "waiting")
   assert.match(result.output, /Repair 1Repair 2$/)
@@ -37,11 +37,11 @@ test("after two failed repairs the original ask remains as one plain Question", 
 })
 
 test("a Handoff cannot finish a turn with unresolved Questions until repaired", async t => {
-  const { cli, adopt } = fixture(t)
+  const { read, cli, adopt } = fixture(t)
   const { workspace } = adopt()
   writeFileSync(join(workspace, "finish"), "conflict")
   const { id } = JSON.parse((await cli("queue", "dev", "app#4", "--workspace", workspace)).stdout)
-  const show = async () => JSON.parse((await cli("show", id)).stdout)
+  const show = () => read("show", id)
   for (let i = 0; i < 20 && (await show()).status === "running"; i++) await wait(50)
   const result = await show()
   assert.equal(result.status, "done")

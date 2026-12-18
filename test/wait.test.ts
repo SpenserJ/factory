@@ -11,7 +11,7 @@ const wait = { kind: "wait", condition: "issue-unblocked" }
 const epoch = 1800000000000
 
 function setup(t: TestContext) {
-  const { home, adopt, configure, cli, env } = fixture(t)
+  const { read, home, adopt, configure, cli, env } = fixture(t)
   const { workspace } = adopt()
   const path = (name: string) => join(home, name)
   function time(seconds: number) {
@@ -47,7 +47,7 @@ test ! -f fail
     JSON.parse((await cli("queue", "dev", ...args, "--workspace", workspace)).stdout)
   async function until(id: string, ready: (run: Run) => boolean) {
     for (let i = 0; i < 30; i++) {
-      const run: Run = JSON.parse((await cli("show", id)).stdout)
+      const run: Run = await read("show", id)
       if (ready(run)) return run
       await sleep(30)
     }

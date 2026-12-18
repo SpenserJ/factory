@@ -1,10 +1,11 @@
 import { execFile, execFileSync } from "node:child_process"
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { TestContext } from "node:test"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
+import { daemonPort } from "../shared/port.ts"
 
 export const dev = {
   params: { issue: { type: "work-item" }, note: { type: "string", required: false } },
@@ -16,13 +17,29 @@ export const dev = {
 export function fixture(t: TestContext) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "factory-")))
   const instance = simulated(home)
+  const token = join(home, "token")
+  async function request(method: string, path: string) {
+    const response = await fetch(`http://127.0.0.1:${daemonPort(home)}${path}`, {
+      method, headers: { authorization: `Bearer ${readFileSync(token, "utf8")}` },
+      redirect: "error", signal: AbortSignal.timeout(8000),
+    })
+    const result = await response.json()
+    if (!response.ok) throw Error(String(result))
+    return result
+  }
+  async function read(...args: ["show", string] | ["list"] | ["triggers"]) {
+    // Keep real CLI startup and restart behavior, but poll the running daemon directly.
+    if (!existsSync(token)) return JSON.parse((await instance.cli(...args)).stdout)
+    if (args[0] === "show") return request("GET", `/runs/${encodeURIComponent(args[1])}`)
+    return request("GET", args[0] === "list" ? "/tasks" : "/triggers")
+  }
   stubGitHub(home)
   instance.configure({ dev })
   t.after(async () => {
-    await instance.cli("stop").catch(() => {})
+    if (existsSync(token)) await request("POST", "/stop").catch(() => instance.cli("stop"))
     rmSync(home, { recursive: true })
   })
-  return instance
+  return { ...instance, read }
 }
 
 function stubGitHub(home: string) {

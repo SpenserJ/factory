@@ -20,7 +20,7 @@ test("Wayfinder reserves both built-in Pipeline names and requires distinct GitH
 })
 
 test("chart and ticket Gates queue only selected children paused; map checks resume after restart", async t => {
-  const { cli, suite, home, env } = fixture(t)
+  const { read, cli, suite, home, env } = fixture(t)
   const { root } = suite()
   const put = (name: string, value: unknown) => writeFileSync(join(home, name), JSON.stringify(value))
   put("config.json", { pipelines: {}, workspacesRoot: root })
@@ -37,10 +37,10 @@ esac
       nodes: [1, 2].map(n => ({ id: `I${n}`, state: n <= closed ? "CLOSED" : "OPEN" })) } } } } })
   reply(1)
   const queued: Run = JSON.parse((await cli("queue", "chart", repo, "A destination")).stdout)
-  const list = async (): Promise<RequestRecord[]> => JSON.parse((await cli("list")).stdout)
+  const list = (): Promise<RequestRecord[]> => read("list")
   async function until(id: string, ready: (run: Run) => boolean) {
     for (let i = 0; i < 25; i++) {
-      const run: Run = JSON.parse((await cli("show", id)).stdout)
+      const run: Run = await read("show", id)
       if (ready(run)) return run
       await sleep(40)
     }

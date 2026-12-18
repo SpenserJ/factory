@@ -6,25 +6,25 @@ import test from "node:test"
 import { dev, fixture } from "./fixture.ts"
 
 test("a reaction-only Wait stays paused without creating a Workspace", async t => {
-  const { cli, configure, suite } = fixture(t)
+  const { read, cli, configure, suite } = fixture(t)
   const { root } = suite()
   configure({ dev: { ...dev, items: [{ kind: "wait", condition: "ci-passing",
     reactions: [{ event: "ci-failed", step: dev.items[0] }] }] } })
   const { id } = JSON.parse((await cli("queue", "--paused", "dev", "app#1")).stdout)
   await assert.rejects(cli("start", id), /at least one top-level Step/)
-  assert.equal(JSON.parse((await cli("list")).stdout)[0].id, id)
+  assert.equal((await read("list"))[0].id, id)
   assert.ok(!existsSync(root))
 })
 
 test("queue creates a writable primary with context and records factory ownership", async t => {
-  const { cli, configure, suite } = fixture(t)
+  const { read, cli, configure, suite } = fixture(t)
   const { root, sha } = suite()
   configure({ dev: { ...dev, repos: ["example/app", "other/docs"] } })
   const run = JSON.parse((await cli("queue", "dev", "app#1")).stdout)
   assert.ok(run.workspace.startsWith(`${root}/`))
   assert.ok(existsSync(join(run.workspace, "other/docs")))
   assert.equal(run.startingSha, sha)
-  assert.equal(JSON.parse((await cli("show", run.id)).stdout).workspaceOwnership, "factory")
+  assert.equal((await read("show", run.id)).workspaceOwnership, "factory")
 })
 
 test("Start pins a declared PR and the Session can add context from the Workspace root", async t => {
@@ -40,26 +40,26 @@ test("Start pins a declared PR and the Session can add context from the Workspac
 })
 
 test("a skipped dependency PR leaves Start paused without launching a Session", async t => {
-  const { cli, configure, suite } = fixture(t)
+  const { read, cli, configure, suite } = fixture(t)
   suite()
   const pr = "https://github.com/example/app/pull/42"
   configure({ dev: { ...dev, repos: ["example/app", pr] } })
   const paused = JSON.parse((await cli("queue", "--paused", "dev", "app#3")).stdout)
   await assert.rejects(cli("start", paused.id), /did not include PR/)
-  const [request] = JSON.parse((await cli("list")).stdout)
+  const [request] = await read("list")
   assert.equal(request.id, paused.id)
   assert.match(request.error, /app\/pull\/42/)
   assert.equal(request.sessionId, undefined)
 })
 
 test("queue retains a created Workspace across a failed launch and retries setup on Start", async t => {
-  const { cli, configure, suite, home } = fixture(t)
+  const { read, cli, configure, suite, home } = fixture(t)
   const { root } = suite()
   configure({ dev: { ...dev, repos: ["example/app", "https://github.com/other/lib/pull/42"] } })
   writeFileSync(join(home, "reject"), "")
   await assert.rejects(cli("queue", "dev", "app#4"), /Session refused/)
   await cli("stop")
-  const [request] = JSON.parse((await cli("list")).stdout)
+  const [request] = await read("list")
   assert.equal(request.workspaceOwnership, "factory")
   assert.ok(request.workspace.startsWith(`${root}/`))
   renameSync(join(home, "reject"), join(home, "skip"))
@@ -80,13 +80,13 @@ test("the declared repo's spelling takes precedence over the Workspace root", as
 })
 
 test("immediate kickoff records the Session, repo HEAD, live output and durable Handoff", { timeout: 12000 }, async t => {
-  const { cli, adopt } = fixture(t)
+  const { read, cli, adopt } = fixture(t)
   const { workspace, sha } = adopt()
   const run = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout)
   assert.match(run.sessionId, /^copilot-\d+$/)
   assert.equal(run.startingSha, sha)
   assert.equal(readFileSync(join(workspace, ".factory/runs", run.id, "BRIEF.md"), "utf8").trim(), "Fix example/app#1")
-  const show = async () => JSON.parse((await cli("show", run.id)).stdout)
+  const show = () => read("show", run.id)
   for (let i = 0; i < 20 && !(await show()).output; i++) await wait(50)
   assert.equal((await show()).output, "Working now")
   writeFileSync(join(workspace, "finish"), "")
@@ -99,7 +99,7 @@ test("immediate kickoff records the Session, repo HEAD, live output and durable 
 })
 
 test("an interrupted launch does not report the previous Step's Session or output", async t => {
-  const { cli, configure, adopt } = fixture(t)
+  const { read, cli, configure, adopt } = fixture(t)
   const { workspace } = adopt()
   configure({ dev: { ...dev, items: [...dev.items, { kind: "step", name: "next", prompt: "/next" }] } })
   writeFileSync(join(workspace, "finish"), "hold-next")
@@ -107,19 +107,19 @@ test("an interrupted launch does not report the previous Step's Session or outpu
   const starting = join(workspace, "starting-next")
   for (let i = 0; i < 60 && !existsSync(starting); i++) await wait(50)
   assert.ok(existsSync(starting))
-  const run = JSON.parse((await cli("show", id)).stdout)
+  const run = await read("show", id)
   assert.equal(run.step, "next")
   assert.equal(run.output, "")
   assert.ok(!run.sessionId && !run.handoff)
   await cli("stop")
-  const stopped = JSON.parse((await cli("show", id)).stdout)
+  const stopped = await read("show", id)
   assert.equal(stopped.step, "next")
   assert.equal(stopped.steps[0].status, "done")
   assert.equal(stopped.steps[1].status, "failed")
 })
 
 test("fresh Steps receive the Brief, a shared contract and only permitted Workspace inputs", async t => {
-  const { cli, configure, adopt } = fixture(t)
+  const { read, cli, configure, adopt } = fixture(t)
   const { workspace } = adopt()
   const publish = "/pr Push the branch and open a pull request."
   configure({ dev: { ...dev, items: [...dev.items,
@@ -128,7 +128,7 @@ test("fresh Steps receive the Brief, a shared contract and only permitted Worksp
   ] } }, {}, "mai-code-2-flash")
   writeFileSync(join(workspace, "finish"), "")
   const { id } = JSON.parse((await cli("queue", "dev", "app#5", "--workspace", workspace)).stdout)
-  const show = async () => JSON.parse((await cli("show", id)).stdout)
+  const show = () => read("show", id)
   let run = await show()
   for (let i = 0; i < 20 && run.status === "running"; i++) {
     await wait(50)
@@ -178,7 +178,7 @@ for (const [mode, reason] of [["truncated", /Incomplete Handoff/],
   ["empty", /Incomplete Handoff/], ["fenced", /Incomplete Handoff/],
   ["blocked", null], ["failed", null]] as const)
 test(`${mode} output cannot advance the Pipeline`, async t => {
-  const { cli, adopt, configure } = fixture(t)
+  const { read, cli, adopt, configure } = fixture(t)
   configure({ dev: { ...dev, items: [...dev.items, { kind: "step", name: "next", prompt: "/next" }] } })
   const { workspace } = adopt()
   writeFileSync(join(workspace, "finish"), mode)
@@ -186,7 +186,7 @@ test(`${mode} output cannot advance the Pipeline`, async t => {
   let result = run
   for (let i = 0; i < 20 && result.status === "running"; i++) {
     await wait(50)
-    result = JSON.parse((await cli("show", run.id)).stdout)
+    result = await read("show", run.id)
   }
   assert.equal(result.status, mode === "blocked" ? "blocked" : "failed")
   if (reason) {
