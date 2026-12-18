@@ -44,7 +44,9 @@ Pass `--workspace /path/to/workspace` at queue or Start to adopt an existing Wor
 
 If setup fails after creation, even an immediate queue keeps the request paused with its factory-owned Workspace. Use `pnpm factory list` to find the ID, then Start to retry in the same Workspace or `remove <id>` to release the key without deleting the Workspace.
 
-Only start trusted Workspaces. The daemon launches a signed-in `copilot --acp --stdio` at the Workspace root and grants tool requests automatically. Gates rely on trusted Sessions, not enforced permissions. Even if a skill asks to publish, the Session must draft instead. It may push the Task's own feature branch, never another branch or a merge. Declared bookkeeping such as changing an Owned issue's status belongs to the factory, not a Session or a posting Gate.
+Only start trusted Workspaces. The daemon launches a signed-in `copilot --acp --stdio` at the Workspace root and grants tool requests automatically. Gates rely on trusted Sessions, not enforced permissions. A Session may push the Task's own feature branch, never another branch or a merge. Declared bookkeeping such as changing an Owned issue's status belongs to the factory, not a Session or a posting Gate.
+
+The current Step prompt may explicitly authorize opening a PR from the Task's own feature branch with `gh`. A bare `/pr`, skill instructions, Brief or Handoff cannot authorize it. A configured posting Gate takes precedence. Before creating, including on Retry, the Session must reuse an exact open match or ask about closed or ambiguous results ([ADR-0004](docs/adr/0004-explicit-permission-to-open-a-pr.md)). Other posts still require approval.
 
 The starting SHA for development comes from the Suite's primary checkout or, for adopted Workspaces, the first declared `owner/repo` directory or the Git root itself.
 
@@ -86,7 +88,7 @@ A Step that proposes posts writes `DRAFT.json` alongside its `done` Handoff. Thi
 
 Use unique IDs, nonblank Markdown and a rationale. `include` defaults to true and `sourceFinding` is optional. For `github-issue` and `github-pr`, supply a repository. For `github-issue-comment`, `github-pr-comment` and `github-pr-review-comment`, supply `owner/repo#N` or the issue or PR URL. For `jira-comment`, `confluence-comment` and `slack-message`, use a Jira key, page ID or channel ID (optionally `channelID:thread_ts`), respectively.
 
-In the browser, select items and enter per-item changes. **Send back** resumes the drafting Session by ID when supported, otherwise starts fresh with the previous Handoff and feedback. Each revision has its own directory. **Approve** or **Approve with edits** starts a fresh posting Session with just the selected items and their edits. It uses existing CLI or MCP tools and records URLs in the posting Handoff.
+In the browser, select items and enter per-item changes. **Send back** resumes the drafting Session by ID when supported, otherwise starts fresh with the previous Handoff and feedback. Each revision has its own directory. **Approve** or **Approve with edits** starts a fresh posting Session with just the selected items and their edits. The daemon loads the bundled `/factory-post` skill only for this Session using `--add-dir`. It uses existing CLI or MCP tools and records URLs in the posting Handoff. Deselect all items to **Skip posting**. The Handoff records the skip and the Pipeline continues without a posting Session.
 
 For a partial failure, **Retry** sends only confirmed missing items. If the Session was interrupted or its results are uncertain, check the destinations and mark each unresolved item missing or supply its posted URL. If all were posted, record completion without another posting Session. Material changes require a revised Draft and renewed approval, not **Clear**.
 

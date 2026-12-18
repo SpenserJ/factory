@@ -51,7 +51,7 @@ export function Gate({ id, generation, batch, name }: {
       onClick={() => action.mutate("reconcile")}>{count ? `Retry ${count} missing` : "Record completion"}</button>
       : <>
         <button disabled={action.isPending} onClick={() => action.mutate("approve")}>
-          {choices.some(c => c.include && c.note.trim()) ? "Approve with edits" : "Approve"} ({count})
+          {count ? `${choices.some(c => c.include && c.note.trim()) ? "Approve with edits" : "Approve"} (${count})` : "Skip posting"}
         </button>
         {batch.phase === "preview" && <button disabled={action.isPending}
           onClick={() => action.mutate("send-back")}>Send back</button>}

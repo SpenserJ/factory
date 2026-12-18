@@ -51,6 +51,7 @@ async function setup(t: TestContext) {
 test("Gate survives restart, versions send-backs, and retries only known missing posts", async t => {
   const { put, cli, id, workspace, gate, settled, preview } = await setup(t)
   assert.equal(preview.status, "waiting")
+  assert.match(preview.steps![0]!.prompt, /Draft even explicitly requested PRs/)
   await cli("stop")
   await cli("show", id)
   put("resume", true)
@@ -69,10 +70,26 @@ test("Gate survives restart, versions send-backs, and retries only known missing
   const done = await settled()
   assert.equal(done.step, "next")
   const post = done.steps![1]!
+  const { args, message } = JSON.parse(readFileSync(join(workspace, post.folder, post.name, "HANDOFF.md.received"), "utf8"))
+  assert.ok(args.includes("--add-dir"))
+  const skill = join(args[args.indexOf("--add-dir") + 1], ".github/skills/factory-post/SKILL.md")
+  assert.ok(message.includes(skill))
+  assert.match(readFileSync(skill, "utf8"), /^name: factory-post$/m)
   assert.doesNotMatch(post.prompt, /Body first/)
   assert.match(post.prompt, /Add date/)
   assert.deepEqual(post.batch?.posted, [first, second])
   assert.ok(post.handoff?.includes(first.url) && post.handoff.includes(second.url))
+})
+
+test("Skip posting records the decision and continues without a posting Session", async t => {
+  const { gate, preview } = await setup(t)
+  const done = await gate(preview, "approve", choices.map(({ id }) => ({ id, include: false })))
+  assert.equal(done.step, "next")
+  assert.equal(done.status, "done")
+  const post = done.steps![1]!
+  assert.ok(!post.sessionId)
+  assert.match(post.handoff!, /Human chose Skip posting/)
+  assert.deepEqual(post.batch?.posted, [])
 })
 
 test("unknown posts require reconciliation, not blind retry, and completion needs no posting Session", async t => {

@@ -3,6 +3,7 @@ import { client, ndJsonStream, PROTOCOL_VERSION, type ElicitationSchema, type St
 import type { Answers, Question } from "@factory/shared"
 import { spawn } from "node:child_process"
 import { Readable, Writable } from "node:stream"
+import { postingDir } from "./posts.ts"
 
 function items(schema: ElicitationSchema): Question["items"] {
   return Object.entries(schema.properties ?? {}).map(([id, field]) => {
@@ -24,8 +25,9 @@ function items(schema: ElicitationSchema): Question["items"] {
 }
 
 export async function copilot(cwd: string, update: (event: SessionNotification) => void, signal: AbortSignal,
-  ask: (message: string, items: Question["items"]) => Promise<Answers>, model?: string, resume?: string) {
+  ask: (message: string, items: Question["items"]) => Promise<Answers>, model?: string, resume?: string, posting = false) {
   const args = ["--acp", "--stdio"]
+  if (posting) args.push("--add-dir", postingDir)
   if (model) args.push("--model", model)
   const child = spawn("copilot", args, { cwd, stdio: ["pipe", "pipe", "inherit"], signal })
   const exited = new Promise<void>(resolve => child.once("close", () => resolve()))

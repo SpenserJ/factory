@@ -150,7 +150,9 @@ test("fresh Steps receive the Brief, a shared contract and only permitted Worksp
   assert.deepEqual(finish.args, ["--model", "mai-code-2-flash"])
   for (const step of steps) {
     const { message, instructions } = received(step.name)
-    assert.match(instructions, /Only the factory posting Step may post its approved items/)
+    assert.match(instructions, /current Step prompt explicitly requests opening a PR and no Gate requires a Draft/)
+    assert.match(instructions, /Reuse a single matching open PR/)
+    assert.match(instructions, /closed or merged, lookup fails or the result is ambiguous, stop and ask/)
     assert.ok(message.startsWith(`Brief: Fix example/app#5\n\nStep prompt:\n${step.originalPrompt}\n\nFollow ${folder}/CONTRACT.md.\nOutput: `))
     assert.equal(message.includes(publish), step.name === "finish")
     assert.ok(!message.includes(".jsonl") && !instructions.includes(".jsonl"))
