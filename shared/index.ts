@@ -1,5 +1,14 @@
 export { parseConfig, resolveRequest, reviewRequest, reactionEvent } from "./pipelines.ts";
 export {
+  checkable,
+  destinations,
+  preview,
+  priorSession,
+  recoverable,
+  recoveryAction,
+  type RecoveryAction,
+} from "./recovery.ts";
+export {
   devFindings,
   findings,
   placement,

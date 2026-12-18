@@ -7,6 +7,7 @@ import {
   input,
   pendingGate,
   reactionEvent,
+  recoveryAction,
   resolveRequest,
   reviewDecision,
   start,
@@ -196,6 +197,7 @@ const server = createServer(async (req, res) => {
       method === "POST" &&
       url &&
       (url.startsWith("/gate/") ||
+        url.startsWith("/recover/") ||
         url.startsWith("/findings/") ||
         url.startsWith("/answer/") ||
         url.startsWith("/start/") ||
@@ -206,6 +208,16 @@ const server = createServer(async (req, res) => {
       for await (const chunk of req) {
         body += chunk;
         if (body.length > 65536) return send(413, "Request too large");
+      }
+      if (url.startsWith("/recover/")) {
+        const run = tasks.run(url.slice(9));
+        if (!run) return send(404, "Run not found");
+        const action = recoveryAction.parse(JSON.parse(body));
+        try {
+          return send(200, await tasks.recover(run, action, active.get(run.id)));
+        } catch (error) {
+          return send(409, String(error));
+        }
       }
       if (url.startsWith("/reactions/")) {
         const run = tasks.run(url.slice(11));

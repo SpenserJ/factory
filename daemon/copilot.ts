@@ -50,6 +50,7 @@ export async function copilot(
   resume?: string,
   posting = false,
   reviewSkills = false,
+  requireResume = false,
 ) {
   const args = ["--acp", "--stdio"];
   if (posting) args.push("--add-dir", postingDir);
@@ -102,11 +103,13 @@ export async function copilot(
         sessionId = resume;
       } catch (error) {
         signal.throwIfAborted();
+        if (requireResume) throw Error(`Cannot resume Session ${resume}: ${error}`);
         console.warn("Cannot resume drafting Session, starting fresh", error);
       } finally {
         replaying = false;
       }
     }
+    if (requireResume && !sessionId) throw Error(`Cannot resume Session ${resume}: unsupported by Copilot`);
     sessionId ??= (await connection.agent.request("session/new", { cwd, mcpServers: [] }, options)).sessionId;
     return {
       sessionId,
@@ -121,7 +124,7 @@ export async function copilot(
       },
     };
   } catch (error) {
-    close();
+    await close();
     throw error;
   }
 }

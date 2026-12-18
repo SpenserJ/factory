@@ -3,7 +3,32 @@ import { existsSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { browserContext } from "./browser.ts";
-import { fixture } from "./fixture.ts";
+import { dev, fixture } from "./fixture.ts";
+
+test("Task detail previews a move during a Question and hides recovery after success", async (t) => {
+  const { cli, configure, adopt } = fixture(t);
+  const { workspace } = adopt();
+  configure({ dev: { ...dev, items: [...dev.items, { kind: "step", name: "review", prompt: "/review" }] } });
+  writeFileSync(join(workspace, "finish"), "");
+  writeFileSync(join(workspace, "ask-implement"), "");
+  await cli("queue", "dev", "app#1", "--workspace", workspace);
+  const page = await (await browserContext(t)).newPage();
+  page.setDefaultTimeout(5000);
+  await page.goto((await cli("open", "--print")).stdout.trim());
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await page.getByText("Run 1: waiting").waitFor();
+  await button("Restart Step").click();
+  await page.getByText(/Previous Sessions: copilot-/).waitFor();
+  await page.getByRole("combobox", { name: "Session" }).selectOption("resume");
+  await page.getByText(/context may be outdated/).waitFor();
+  await button("Move to Step").click();
+  await page.getByText(/Skip: implement/).waitFor();
+  await page.getByLabel("Optional instructions").fill("Check local edits");
+  await button("Confirm move").click();
+  await page.getByText("Run 1: done").waitFor();
+  await page.getByText(/implement \(skipped\).*review \(done\)/).waitFor();
+  assert.equal(await button("Restart Step").count(), 0);
+});
 
 for (const scenario of ["redirected", "dirty"]) {
   test(`recover from archive refusal: ${scenario}`, async (t) => {

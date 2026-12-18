@@ -57,6 +57,14 @@ if test "$2" = --paginate; then
   if test -f "$file"; then cat "$file"; else echo '[[]]'; fi
   exit
 fi
+if test -f late; then
+  trap '' TERM
+  mv late stalled
+  while test -f delay; do sleep 0.02; done
+  cat stalled
+  touch returned
+  exit
+fi
 echo "$*" | tr '\\n' ' ' >> calls
 echo >> calls
 while test -f hold; do sleep 0.02; done
@@ -807,6 +815,67 @@ test("restart preserves the Review target, Step cursor, override and following b
   );
   assert.equal(after.steps![1]!.attempts.length, 0);
   assert.equal(calls().length, 3);
+});
+
+test("Check now replaces a stalled poll and bypass lasts for one visit only", async (t) => {
+  const { configure, workspace, path, time, queue, reply, until, request } = setup(t);
+  configure({ dev: { ...dev, items: [...dev.items, wait, { kind: "step", name: "review", prompt: "/review" }] } });
+  writeFileSync(join(workspace, "block-review"), "");
+  writeFileSync(path("delay"), "");
+  t.after(() => rmSync(path("delay"), { force: true }));
+  reply();
+  renameSync(path("response"), path("late"));
+  reply("OPEN");
+  const { id } = await queue("app#1");
+  const first = await until(id, (r) => r.status === "wait" && existsSync(path("stalled")));
+  const recover = (run: Run, action: object) =>
+    request("POST", `/recover/${id}`, { runId: run.runId, updatedAt: run.updatedAt, ...action });
+  await recover(first, { action: "check" });
+  const waiting = await until(id, (r) => r.poll?.result === "blocked");
+  rmSync(path("delay"));
+  await t.waitFor(() => assert.ok(existsSync(path("returned"))));
+  time(60);
+  const refreshed = await until(id, (r) => r.poll?.nextCheck === epoch + 120000);
+  assert.equal(refreshed.status, "wait");
+  assert.equal(refreshed.updatedAt, waiting.updatedAt);
+  const move = { action: "move", destination: "review", mode: "fresh", note: "manual check", bypass: true };
+  await assert.rejects(recover(waiting, { ...move, bypass: false }), /Confirm Wait/);
+  await assert.rejects(recover(waiting, { ...move, note: " " }), /Confirm Wait/);
+  await recover(waiting, move);
+  const blocked = await until(id, (r) => r.status === "blocked");
+  assert.match(blocked.steps[1]!.prompt, /condition NOT verified.*manual check/);
+  await recover(blocked, { ...move, destination: "implement", note: "", bypass: false });
+  const back = await until(id, (r) => r.poll?.result === "blocked");
+  assert.equal(back.steps[1]?.status, "pending");
+  assert.equal(back.hold?.bypassReason, undefined);
+  assert.equal(back.status, "wait");
+});
+
+test("restarting the current Reaction keeps its event and returns to the same Wait", async (t) => {
+  const { queue, until, emit, time, request, workspace } = mergeWait(t);
+  const { id } = await queue("app#1");
+  await until(id, (r) => r.poll?.result === "open");
+  rmSync(join(workspace, "finish"));
+  await emit(id, "comment:10");
+  time(6);
+  const active = await until(id, (r) => !!r.hold?.active && !!r.sessionId);
+  await request("POST", `/recover/${id}`, {
+    action: "move",
+    runId: active.runId,
+    updatedAt: active.updatedAt,
+    destination: active.step,
+    mode: "fresh",
+    note: "try again",
+    bypass: false,
+  });
+  const next = await until(id, (r) => !!r.sessionId && r.sessionId !== active.sessionId);
+  assert.deepEqual(next.hold?.active, active.hold?.active);
+  assert.equal(next.steps.length, active.steps.length);
+  writeFileSync(join(workspace, "finish"), "");
+  const returned = await until(id, (r) => r.status === "wait" && r.poll?.result === "open");
+  assert.equal(returned.hold?.active, undefined);
+  assert.equal(returned.hold?.seen?.length, 1);
+  assert.equal(returned.steps.at(-1)?.attempts.length, 1);
 });
 
 test("in-flight checks do not overlap or advance a cancelled Run", async (t) => {

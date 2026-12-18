@@ -16,7 +16,7 @@ A configured definition that carries one Task to a finished outcome, such as a m
 _Avoid_: workflow (a Suite Workflow; the factory does not use them), flow
 
 **Run**:
-One pass of a Task through a Pipeline, from kickoff until it finishes, fails, or is archived.
+One pass of a Task through a Pipeline, from kickoff until it succeeds, is cancelled or archived, or is superseded by a newer Run. Skipping or revisiting Steps keeps the same Run and Workspace and does not undo work.
 _Avoid_: execution, job, Suite Run (one Suite Workflow invocation)
 
 **Brief**:
@@ -32,7 +32,7 @@ One unit of a Pipeline: one skill invocation in one Session.
 _Avoid_: stage, phase, job
 
 **Handoff**:
-A Step's closing record of its outcome, what it produced, and the decisions it made and why, read by later Steps of the same Task.
+A Step's closing record of its outcome, what it produced, and the decisions it made and why. A skipped Step has no Handoff; revisiting a Step makes its previous Handoff and those of later Steps historical rather than current.
 _Avoid_: notes, summary, handover
 
 **Session**:
@@ -48,7 +48,7 @@ A Gate where the human decides which proposed posts to publish, if any. Skipping
 _Avoid_: merge Gate, Question
 
 **Wait**:
-A point in a Pipeline where progress pauses until an outside condition holds. For a PR, that can mean waiting for an external merge or for readiness to offer a merge Gate.
+A point in a Pipeline where progress pauses for an outside condition, such as a PR merging or becoming ready for a merge Gate. A human bypass applies only to the current visit and does not mean the condition was met.
 _Avoid_: gate, hold
 
 **Reaction**:
