@@ -30,7 +30,7 @@ import { removeWorkspace } from "./workspace.ts";
 import { blockers } from "./blockers.ts";
 import { childTickets, mapRef } from "./wayfinder.ts";
 import { backoff, schedule } from "./scheduler.ts";
-import { dispatch, enqueue, inspectPr, mergeState, squash, watchedPr } from "./merge.ts";
+import { collectFailures, dispatch, enqueue, inspectPr, mergeState, squash, watchedPr } from "./merge.ts";
 import { MissingPullInputsError } from "./run-inputs.ts";
 import { collectFeedback, discussion } from "./feedback.ts";
 
@@ -148,22 +148,26 @@ export function createTasks(
           intervene(run, poll.result);
           return;
         }
-        const hold = events ? collectFeedback(run, events) : current;
+        let hold = events ? collectFeedback(run, events) : current;
         const waiting: Run = mergeGate(run) ? { ...run, status: "wait" } : run;
-        const result =
-          hold.pending?.length && typeof poll.result === "object" && !Array.isArray(poll.result) ? "open" : poll.result;
-        if (typeof result === "object" && !Array.isArray(result)) {
-          const { blockers, readiness } = result;
+        const observed = poll.result;
+        const inspection = typeof observed === "object" && !Array.isArray(observed);
+        if (inspection && hold.reactions?.some((r) => r.event === "ci-failed"))
+          hold = collectFailures(hold, observed.failures);
+        if (inspection && hold.mergeGate && !hold.active && !hold.pending?.length) {
+          const { blockers, readiness } = observed;
           const ready = !blockers.length;
           const changed = !mergeGate(run) || !isDeepStrictEqual(run.poll?.readiness, readiness);
           saveRun({
             ...run,
+            hold,
             status: ready ? "gate" : "wait",
             generation: ready && changed ? (run.generation ?? 0) + 1 : run.generation,
             poll: { ...poll, result: ready ? "open" : "blocked", blockers, readiness },
           });
           return;
         }
+        const result = inspection ? "open" : observed;
         const reaction = result === "open" && !hold.active ? dispatch(waiting, hold) : undefined;
         if (result !== "clear" && !reaction) {
           saveRun(
@@ -307,6 +311,13 @@ export function createTasks(
       records.some((r) => r.id === run.id)
     )
       return false;
+    // Producer IDs cannot prove which commit failed. A busy reaction already repolls on return.
+    if (event.event === "ci-failed") {
+      if (!hold.reactions?.some((r) => r.event === event.event)) throw Error("Reaction not configured");
+      if (!hold.active && run.poll && !run.poll.failures)
+        saveRun({ ...run, status: "wait", poll: { ...run.poll, nextCheck: Date.now() } }, "event");
+      return true;
+    }
     const next = enqueue(hold, event);
     if (next !== hold) saveRun({ ...run, status: mergeGate(run) ? "wait" : run.status, hold: next }, "event");
     return true;
