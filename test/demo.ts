@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, renameSync, writeFileSync } from "no
 import { join } from "node:path"
 import test, { type TestContext } from "node:test"
 import { setTimeout as wait } from "node:timers/promises"
-import { chromium, type Locator } from "playwright"
+import { chromium, type Locator, type Page } from "playwright"
 import { dev, fixture } from "./fixture.ts"
 
 mkdirSync("pr-media", { recursive: true })
@@ -15,6 +15,25 @@ function response(home: string, ...states: string[]) {
     nodes: states.map((state, i) => ({ state, id: String(i) })) }
   writeFileSync(join(home, "response"), "HTTP/2.0 200 OK\r\n\r\n" +
     JSON.stringify({ data: { repository: { issue: { blockedBy } } } }))
+}
+
+async function redactPaths(page: Page) {
+  await page.evaluate(() => {
+    function scrub(node: Node) {
+      if (node instanceof Text) {
+        const cleaned = node.data.replace(/\/(?:private\/)?var\/folders\/[^\s]+/g, "example/demo-workspace")
+        if (cleaned !== node.data) node.data = cleaned
+      }
+      if (node instanceof HTMLInputElement && node.name === "workspace")
+        node.value = "example/demo-workspace"
+      for (const child of node.childNodes) scrub(child)
+    }
+    new MutationObserver(records => records.forEach(record => {
+      if (record.type === "childList") record.addedNodes.forEach(scrub)
+      else scrub(record.target)
+    })).observe(document.body, { childList: true, characterData: true, subtree: true })
+    scrub(document.body)
+  })
 }
 
 async function recordBlocker(t: TestContext, name: string, ...states: string[]) {
@@ -52,7 +71,9 @@ async function recordBlocker(t: TestContext, name: string, ...states: string[]) 
     redact()
   })
   await page.getByText("example/app#42:").waitFor()
+  await redactPaths(page)
   async function shot(state: string) {
+    await redactPaths(page)
     await page.screenshot({ path: join(output, `${name}-${state}.png`), fullPage: true })
     await wait(1500)
   }
@@ -119,26 +140,16 @@ async function record(t: TestContext, name: string,
   })
   await page.goto((await cli("open", "--print")).stdout.trim())
   await page.getByRole("heading", { name: "Needs you" }).waitFor()
-  async function scrubPaths() {
-    await page.evaluate(() => {
-      for (const input of document.querySelectorAll<HTMLInputElement>('input[name="workspace"]'))
-        input.value = "example/demo-workspace"
-      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
-      let node: Node | null
-      while ((node = walker.nextNode()))
-        node.textContent = node.textContent?.replace(/\/private\/var\/folders\/[^\s]+/g, "example/demo-workspace") ?? ""
-    })
-  }
-  await scrubPaths()
+  await redactPaths(page)
   async function click(target: Locator, position?: { x: number, y: number }) {
     await target.hover({ position })
     await wait(1000)
     await target.click({ position, delay: 450 })
-    await scrubPaths()
+    await redactPaths(page)
     await wait(200)
   }
   async function shot(state: string) {
-    await scrubPaths()
+    await redactPaths(page)
     await page.screenshot({ path: join(output, `${name}-${state}.png`), fullPage: true })
     await wait(1500)
   }
