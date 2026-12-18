@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs"
 import { isAbsolute, join } from "node:path"
-import { paused, runSchema, type RequestRecord, type Run } from "@factory/shared"
+import { paused, pendingGate, runSchema, type Decision, type RequestRecord, type Run } from "@factory/shared"
 import { home } from "@factory/shared/local"
 import { failed, prepare, runDir } from "./run.ts"
 import { removeWorkspace } from "./workspace.ts"
@@ -50,7 +50,7 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
     notify()
   }
 
-  async function kickoff(record: RequestRecord | Run, path: string | null | undefined = record.workspace) {
+  async function kickoff(record: RequestRecord | Run, path: string | null | undefined = record.workspace, decision?: Decision) {
     try {
       const last = runs.get(record.id)
       if (last && path && path !== last.workspace) throw Error("Cannot replace a Task's Workspace")
@@ -67,7 +67,7 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
           record.workspace = workspace
           record.workspaceOwnership = "factory"
           save(records.includes(record) ? records : [...records, record])
-        }, last, finished)
+        }, last, finished, decision)
       try {
         saveRun(session.run)
       } catch (error) {
@@ -133,7 +133,7 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
     if (pending) return `Already paused: ${pending.id}`
     const existing = [...runs.values()].find(run => !run.archived && matches(run))
     if (existing && archiving.has(existing.workspace)) return "Workspace is being archived"
-    if (existing && !["done", "failed", "cancelled"].includes(existing.status)) return "Run in progress"
+    if (existing && (pendingGate(existing.batch) || !["done", "failed", "cancelled"].includes(existing.status))) return "Run in progress"
     if (existing && workspace && workspace !== existing.workspace) return "Cannot replace a Task's Workspace"
     const record = { id: existing?.id ?? randomUUID(), number: (existing?.number ?? 0) + 1,
       pipeline, params, key, workspace: existing?.workspace ?? workspace, workspaceOwnership: existing?.workspaceOwnership }
@@ -156,7 +156,7 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
     for (const name of readdirSync(runDir)) {
       if (!name.endsWith(".json")) continue
       const run = runSchema.parse(JSON.parse(readFileSync(join(runDir, name), "utf8")))
-      if (run.status === "running" || run.status === "waiting")
+      if (run.status === "running" || (run.status === "waiting" && run.batch?.phase !== "preview"))
         saveRun(failed(run, "Daemon restarted during Step"))
       else remember(run)
     }

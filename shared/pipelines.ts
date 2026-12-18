@@ -216,10 +216,17 @@ export function resolveRequest(config: Config, pipeline: string, args: string[])
   const repos = p.repos.map((repo, index) => workspaceRepo(render(repo), index, config.defaultOwner))
   for (const item of p.items)
     if (item.kind === "wait" && item.pr) canonical("pr", render(item.pr))
-  const barrier = p.items.find(item => item.kind === "gate" || item.kind === "wait")
-  const hold = barrier && { kind: barrier.kind, after: p.items.indexOf(barrier),
+  const barrier = p.items.find((item, i) => item.kind === "wait" ||
+    (item.kind === "gate" && p.items[i - 1]?.kind !== "step"))
+  const hold = barrier && (barrier.kind === "gate" || barrier.kind === "wait") ? {
+    kind: barrier.kind, after: p.items.slice(0, p.items.indexOf(barrier)).filter(item => item.kind === "step").length,
     label: barrier.kind === "gate" ? barrier.name : barrier.condition }
-  const steps = p.items.some(item => item.kind === "parallel") ? undefined :
-    p.items.filter(item => item.kind === "step").map(item => ({ ...item, prompt: render(item.prompt) }))
+    : undefined
+  const steps = p.items.some(item => item.kind === "parallel" || (item.kind === "gate" && item.action)) ? undefined :
+    p.items.flatMap((item, i) => {
+      const next = p.items[i + 1]
+      return item.kind === "step" ? [{ ...item, prompt: render(item.prompt),
+        gate: next?.kind === "gate" ? next.name : undefined }] : []
+    })
   return { pipeline, params, key, repos, brief: render(p.brief), steps, hold }
 }

@@ -44,7 +44,9 @@ Pass `--workspace /path/to/workspace` at queue or Start to adopt an existing Wor
 
 If setup fails after creation, even an immediate queue keeps the request paused with its factory-owned Workspace. Use `pnpm factory list` to find the ID, then Start to retry in the same Workspace or `remove <id>` to release the key without deleting the Workspace.
 
-Only start trusted Workspaces. The daemon launches a signed-in `copilot --acp --stdio` at the Workspace root and grants tool requests automatically. The contract tells Copilot not to post externally or merge unless the current Step's `prompt` explicitly requests that action. The Brief alone cannot authorize it. For example, `"/pr Push the branch and open a pull request."` authorizes publishing the PR, not merging it. These are instructions, not enforced permissions.
+Only start trusted Workspaces. The daemon launches a signed-in `copilot --acp --stdio` at the Workspace root and grants tool requests automatically. Gates rely on trusted Sessions, not enforced permissions. A Session may push the Task's own feature branch, never another branch or a merge. Declared bookkeeping such as changing an Owned issue's status belongs to the factory, not a Session or a posting Gate.
+
+The current Step prompt may explicitly authorize opening a PR from the Task's own feature branch with `gh`. A bare `/pr`, skill instructions, Brief or Handoff cannot authorize it. A configured posting Gate takes precedence. Before creating, including on Retry, the Session must reuse an exact open match or ask about closed or ambiguous results ([ADR-0004](docs/adr/0004-explicit-permission-to-open-a-pr.md)). Other posts still require approval.
 
 The starting SHA for development comes from the Suite's primary checkout or, for adopted Workspaces, the first declared `owner/repo` directory or the Git root itself.
 
@@ -65,6 +67,30 @@ If removal fails, the Task stays visible with the reason. **Keep Workspace** arc
 Each Run keeps `BRIEF.md` and a shared `CONTRACT.md` under `.factory/runs/<runId>/`. Each Step has its own `HANDOFF.md` and `TRANSCRIPT.md` under `steps/<name>/`, with separate directories for retries. **Transcripts include prompts, visible agent output and human replies.** Keep `.factory/` out of version control. Run records and raw ACP logs stay in daemon storage.
 
 Use `pnpm factory serve` for foreground operation. Otherwise the CLI starts the daemon on demand. `open --print` prints a single-use login URL valid for 60 seconds instead of launching the browser. Reopen after restart. `list` prints paused requests and Runs as JSON. `show <id>` includes current output. Stopping the daemon interrupts running Steps.
+
+## Review posts
+
+A Step that proposes posts writes `DRAFT.json` alongside its `done` Handoff. This opens one Gate for the batch, closes the Session and holds the next Step, including across daemon restarts. To require a Draft, place `{ "kind": "gate", "name": "publish" }` immediately after the drafting Step.
+
+```json
+{
+  "items": [
+    {
+      "id": "update",
+      "target": { "kind": "github-issue-comment", "locator": "example/app#42" },
+      "content": "The fix is ready for review.",
+      "why": "Notify the reporter.",
+      "include": true
+    }
+  ]
+}
+```
+
+Use unique IDs, nonblank Markdown and a rationale. `include` defaults to true and `sourceFinding` is optional. For `github-issue` and `github-pr`, supply a repository. For `github-issue-comment`, `github-pr-comment` and `github-pr-review-comment`, supply `owner/repo#N` or the issue or PR URL. For `jira-comment`, `confluence-comment` and `slack-message`, use a Jira key, page ID or channel ID (optionally `channelID:thread_ts`), respectively.
+
+In the browser, select items and enter per-item changes. **Send back** resumes the drafting Session by ID when supported, otherwise starts fresh with the previous Handoff and feedback. Each revision has its own directory. **Approve** or **Approve with edits** starts a fresh posting Session with just the selected items and their edits. The daemon loads the bundled `/factory-post` skill only for this Session using `--add-dir`. It uses existing CLI or MCP tools and records URLs in the posting Handoff. Deselect all items to **Skip posting**. The Handoff records the skip and the Pipeline continues without a posting Session.
+
+For a partial failure, **Retry** sends only confirmed missing items. If the Session was interrupted or its results are uncertain, check the destinations and mark each unresolved item missing or supply its posted URL. If all were posted, record completion without another posting Session. Material changes require a revised Draft and renewed approval, not **Clear**.
 
 ## Cancel or re-queue a Task
 
@@ -96,7 +122,7 @@ Older Runs that did not save the original prompt remain readable but cannot be r
 
 ## Configuration
 
-Kickoff supports sequential `step` items. Each starts a fresh Session using the Step's `model`, then the optional top-level `defaultModel` if the Step omits it, otherwise Copilot's default. Only a valid `done` Handoff starts the next Step. The first Gate or Wait holds the Run across restarts until cancellation. Approval and automatic Wait resolution are not implemented. Pipelines with parallel Steps can only be paused.
+Kickoff supports sequential `step` items and posting Gates. Each Step starts a fresh Session using the Step's `model`, then the optional top-level `defaultModel` if the Step omits it, otherwise Copilot's default. Only a valid `done` Handoff with no pending Gate or Wait starts the next Step. A Wait or a Gate without a preceding Step holds the Run across restarts until cancellation. Pipelines with parallel Steps or `action: merge` can only be paused.
 
 Open **Inputs** on a Step in the Task flowchart to inspect its first message, model and contract. The first message includes the Brief, assignment, output directory and references to earlier Handoffs. Consult the adjacent transcripts only for details missing from the Handoffs. `skipHandoffs` omits both references for the named Steps. Exclusions are instructions, not filesystem restrictions.
 

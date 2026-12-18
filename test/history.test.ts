@@ -66,9 +66,14 @@ for (const barrier of [{ kind: "gate", name: "post" }, { kind: "wait", condition
     const { workspace } = adopt()
     configure({ dev: { ...dev, items: [...(barrier.kind === "gate" ? dev.items : []),
       barrier, { kind: "step", name: "post", prompt: "/post" }] } })
+    if (barrier.kind === "gate") writeFileSync(join(workspace, "draft"), JSON.stringify({ items: [
+      { id: "post", target: { kind: "github-issue", locator: "example/app" }, content: "Update", why: "Report" },
+    ] }))
     writeFileSync(join(workspace, "finish"), "")
     const { id } = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout)
-    assert.equal((await settled(cli, id)).status, barrier.kind)
+    const run = await settled(cli, id)
+    if (barrier.kind === "gate") assert.equal(run.batch.phase, "preview")
+    else assert.equal(run.status, "wait")
     await cli("stop")
     await assert.rejects(cli("queue", "dev", "app#1"), /in progress/)
     await cli("cancel", id)

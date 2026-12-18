@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto"
 import { existsSync, readFileSync, unlinkSync } from "node:fs"
 import { createServer, type ServerResponse } from "node:http"
-import { input, resolveRequest, start, type Run } from "@factory/shared"
 import { pathToFileURL } from "node:url"
+import { decision, input, pendingGate, resolveRequest, start, type Run } from "@factory/shared"
 import { home, host, loadConfig, origin, port, tokenPath } from "@factory/shared/local"
 import { cancelled, show } from "./run.ts"
 import { createTasks, replace } from "./tasks.ts"
@@ -109,7 +109,7 @@ const server = createServer(async (req, res) => {
         return send(409, "Step attempt changed. Refresh and try again.")
       if (tasks.isStarting(run)) return send(409, "Run in progress")
       if (tasks.request(run.id)) return send(409, "Task already queued")
-      if (command === "cancel" && ["blocked", "gate", "wait"].includes(run.status)) {
+      if (command === "cancel" && (pendingGate(run.batch) || ["blocked", "gate", "wait"].includes(run.status))) {
         const result = cancelled(run)
         tasks.saveRun(result)
         return send(200, result)
@@ -120,17 +120,26 @@ const server = createServer(async (req, res) => {
         return send(200, await session.stop(command === "cancel"))
       }
       const clear = command === "clear"
+      if (pendingGate(run.batch)) return send(409, "Resolve the posting Gate first")
       if (run.status !== (clear ? "blocked" : "failed"))
         return send(409, clear ? "Clear requires a blocked Step" : "Retry requires a failed Step")
       return send(201, await tasks.kickoff(run))
     }
-    if (method === "POST" && url && (url.startsWith("/answer/") || url.startsWith("/start/") ||
+    if (method === "POST" && url && (url.startsWith("/gate/") || url.startsWith("/answer/") || url.startsWith("/start/") ||
         (cli && (url === "/paused" || url === "/queue")))) {
       req.setEncoding("utf8")
       let body = ""
       for await (const chunk of req) {
         body += chunk
         if (body.length > 65536) return send(413, "Request too large")
+      }
+      if (url.startsWith("/gate/")) {
+        const run = tasks.run(url.slice(6))
+        const choice = decision.parse(JSON.parse(body))
+        if (!run || !pendingGate(run.batch) ||
+            run.generation !== choice.generation || tasks.isStarting(run) || active.has(run.id))
+          return send(409, "Gate no longer pending")
+        return send(201, await tasks.kickoff(run, run.workspace, choice))
       }
       if (url.startsWith("/answer/")) {
         const [, , run, question] = url.split("/")
