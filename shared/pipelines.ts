@@ -13,6 +13,7 @@ const item = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("gate"), name, action: z.literal("merge").optional() }),
   z.strictObject({
     kind: z.literal("wait"), condition, pr: text.optional(),
+    issue: name.optional(), intervalSeconds: z.int().positive().max(Math.floor(Number.MAX_SAFE_INTEGER / 1000)).optional(),
     reactions: z.array(z.strictObject({
       event: z.enum(["ci-failed", "review-feedback"]),
       debounce: z.int().nonnegative().optional(), step,
@@ -112,6 +113,13 @@ export function parseConfig(raw: unknown) {
     const templates = [p.brief, ...p.repos]
     for (const item of p.items) {
       if (item.kind === "wait") {
+        if (item.condition === "issue-unblocked") {
+          const candidates = Object.keys(p.params).filter(k => p.params[k]!.type === "work-item" && p.params[k]!.required)
+          if (!item.issue && candidates.length === 1) item.issue = candidates[0]
+          if (!item.issue || !candidates.includes(item.issue))
+            throw Error(`${id}: issue-unblocked must identify a required work-item parameter with issue`)
+        } else if (item.issue || item.intervalSeconds !== undefined)
+          throw Error(`${id}: issue and intervalSeconds require issue-unblocked`)
         if (item.pr) {
           if (!["ci-passing", "ready-to-merge"].includes(item.condition))
             throw Error(`${id}: pr requires a PR condition`)
@@ -256,12 +264,14 @@ export function resolveRequest(config: Config, pipeline: string, args: string[])
   const repos = p.repos.map((repo, index) => workspaceRepo(render(repo), index, config.defaultOwner))
   for (const item of p.items)
     if (item.kind === "wait" && item.pr) canonical("pr", render(item.pr))
-  const barrier = p.items.find((item, i) => item.kind === "wait" ||
-    (item.kind === "gate" && p.items[i - 1]?.kind !== "step"))
-  const hold = barrier && (barrier.kind === "gate" || barrier.kind === "wait") ? {
-    kind: barrier.kind, after: p.items.slice(0, p.items.indexOf(barrier)).filter(item => item.kind === "step").length,
-    label: barrier.kind === "gate" ? barrier.name : barrier.condition }
-    : undefined
+  let after = 0
+  const [hold, ...remainingHolds] = p.items.flatMap((item, i) => {
+    if (item.kind === "step") after++
+    if (item.kind !== "wait" && !(item.kind === "gate" && p.items[i - 1]?.kind !== "step")) return []
+    return [{ kind: item.kind, after, label: item.kind === "gate" ? item.name : item.condition,
+      issue: item.kind === "wait" && item.issue ? params[item.issue] : undefined,
+      intervalSeconds: item.kind === "wait" ? item.intervalSeconds : undefined }]
+  })
   const steps = p.items.some(item => item.kind === "parallel" || (item.kind === "gate" && item.action)) ? undefined :
     p.items.flatMap((item, i) => {
       const next = p.items[i + 1]
@@ -269,5 +279,5 @@ export function resolveRequest(config: Config, pipeline: string, args: string[])
         gate: next?.kind === "gate" ? next.name : undefined }] : []
     })
   const review = Object.keys(key).find(k => p.params[k]!.type === "pr")
-  return { pipeline, params, key, reviewTarget: review && key[review], repos, brief: render(p.brief), steps, hold }
+  return { pipeline, params, key, reviewTarget: review && key[review], repos, brief: render(p.brief), steps, hold, remainingHolds }
 }

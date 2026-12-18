@@ -23,13 +23,16 @@ function notify(data = "changed") {
   for (const stream of listeners) stream.write(`data: ${data}\n\n`)
 }
 
-const tasks = createTasks(notify, shutdown.signal, (id, session, saveRun) => {
+function finish(run: Run) {
+  if (shutdown.signal.aborted) return
+  if (run.status === "done") triggers.observe(run)
+  tasks.saveRun(run)
+  if (run.activations) triggers.schedule(run)
+}
+
+const tasks = createTasks(notify, shutdown.signal, finish, (id, session) => {
   const finished = session.execute().then(run => {
-    if (!shutdown.signal.aborted) {
-      if (run.status === "done") triggers.observe(run)
-      saveRun(run)
-      if (run.activations) triggers.schedule(run)
-    }
+    finish(run)
     return run
   }).finally(() => active.delete(id))
   void finished.catch(console.error)

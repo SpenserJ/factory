@@ -5,6 +5,8 @@ import { paused, pendingGate, runSchema, type Decision, type RequestRecord, type
 import { home } from "@factory/shared/local"
 import { failed, prepare, runDir } from "./run.ts"
 import { removeWorkspace } from "./workspace.ts"
+import { blockers } from "./blockers.ts"
+import { backoff, schedule } from "./scheduler.ts"
 
 const file = join(home, "paused.json")
 
@@ -18,14 +20,52 @@ export function replace(path: string, body: string) {
   renameSync(tmp, path)
 }
 
-export function createTasks(notify: (data?: string) => void, signal: AbortSignal,
-  activate: (id: string, session: Awaited<ReturnType<typeof prepare>>, saveRun: (run: Run) => void) => void) {
+export function createTasks(notify: (data?: string) => void, signal: AbortSignal, finish: (run: Run) => void,
+  activate: (id: string, session: Awaited<ReturnType<typeof prepare>>) => void) {
   let records: RequestRecord[]
   const runs = new Map<string, Run>()
   const history = new Map<string, Run[]>()
   const starting = new Map<RequestRecord, string | undefined>()
   const isStarting = (record: RequestRecord) => [...starting.keys()].some(r => r.id === record.id)
   const archiving = new Set<string>()
+  const checks = new Map<string, AbortController>()
+
+  function watch(run: Run) {
+    checks.get(run.id)?.abort()
+    checks.delete(run.id)
+    const { hold: current, remainingHolds: later, steps } = run
+    const issue = current?.issue
+    if (run.status !== "wait" || current?.label !== "issue-unblocked" || !issue?.includes("#") ||
+        !later || !steps?.length || records.some(r => r.id === run.id && r.number > run.number)) return
+    const controller = new AbortController()
+    checks.set(run.id, controller)
+    const polling = AbortSignal.any([signal, controller.signal])
+    void schedule(polling, run.poll, current.intervalSeconds, () => blockers(issue, polling)).then(async poll => {
+      if (polling.aborted || runs.get(run.id) !== run) return
+      if (poll.result !== "clear") {
+        saveRun({ ...run, poll: { ...poll, result: poll.result } })
+        return
+      }
+      const after = current.after
+      const [hold, ...remainingHolds] = later
+      const advanced = { ...run, hold, remainingHolds, poll: undefined }
+      const next = steps[after]
+      if (hold?.after === after) saveRun({ ...advanced, status: hold.kind })
+      else if (!next) finish({ ...advanced, status: "done", handoff: steps.at(-1)!.handoff })
+      else {
+        try {
+          await kickoff({ ...advanced, step: next.name })
+        } catch (error) {
+          if (polling.aborted) return
+          const failures = (run.poll?.failures ?? 0) + 1
+          saveRun({ ...run, poll: { result: "error", error: `Cannot resume: ${error}`, failures,
+            nextCheck: backoff(current.intervalSeconds, failures) } })
+        }
+      }
+    }).catch(error => {
+      if (!polling.aborted) console.error(error)
+    })
+  }
 
   function save(next: typeof records) {
     replace(file, JSON.stringify(next))
@@ -51,6 +91,7 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
   function saveRun(run: Run) {
     persist(run)
     remember(run)
+    if (run.status === "wait" || checks.has(run.id)) watch(run)
     notify()
   }
 
@@ -83,7 +124,7 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
         records = records.filter(r => r.id !== record.id)
         try { replace(file, JSON.stringify(records)) } catch (error) { console.error(error) }
       }
-      if (session.run.status === "running") activate(record.id, session, saveRun)
+      if (session.run.status === "running") activate(record.id, session)
       return session.run
     } catch (error) {
       if (records.includes(record)) {
@@ -168,6 +209,7 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
     }
     records = existsSync(file) ? paused.parse(JSON.parse(readFileSync(file, "utf8")))
       .filter(r => r.number > (runs.get(r.id)?.number ?? 0)) : []
+    for (const run of runs.values()) watch(run)
   }
 
   function allRuns() {

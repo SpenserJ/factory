@@ -162,7 +162,11 @@ Older Runs that did not save the original prompt remain readable but cannot be r
 
 ## Configuration
 
-Kickoff supports sequential `step` items and posting Gates. Each Step starts a fresh Session using the Step's `model`, then the optional top-level `defaultModel` if the Step omits it, otherwise Copilot's default. Only a valid `done` Handoff with no pending Gate or Wait starts the next Step. A Wait or a Gate without a preceding Step holds the Run across restarts until cancellation. Pipelines with parallel Steps or `action: merge` can only be paused.
+Kickoff supports sequential `step` items, posting Gates and GitHub blocker Waits. Each Step starts a fresh Session using the Step's `model`, then the optional top-level `defaultModel` if the Step omits it, otherwise Copilot's default. Only a valid `done` Handoff with no pending Gate or Wait starts the next Step. Other Waits and Gates without a preceding Step hold the Run across restarts until cancellation. Pipelines with parallel Steps or `action: merge` can only be paused.
+
+Place `{ "kind": "wait", "condition": "issue-unblocked" }` before a Step to check native GitHub blockers with authenticated `gh`. The Wait uses the only required `work-item` parameter. If there are several, name one with `"issue": "target"`. Set `intervalSeconds` to a positive integer to override the 60-second interval.
+
+An active Run checks immediately without a Session and continues only when GitHub confirms every blocker is closed, including when there are none. Checks never overlap for a Wait. Errors double the delay up to 32 times the interval, or longer if GitHub requests it. `factory list` and `factory show` expose the target in `hold.issue` and the last result, error and next check (Unix milliseconds) in `poll`. Restart preserves the schedule and remaining plan. Paused requests never poll. Jira and older Waits saved without a target stay held; cancel and requeue an old Run to enable polling.
 
 Open **Inputs** on a Step in the Task flowchart to inspect its first message, model and contract. The first message includes the Brief, assignment, output directory and references to earlier Handoffs. Consult the adjacent transcripts only for details missing from the Handoffs. `skipHandoffs` omits both references for the named Steps. Exclusions are instructions, not filesystem restrictions.
 

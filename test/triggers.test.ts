@@ -44,6 +44,11 @@ if (args[0] === "config") {
   console.log("https"); process.exit()
 }
 fs.appendFileSync(home + "/reads", args.join(" ") + "\\n")
+if (args[1] === "graphql") {
+  const blockedBy = { totalCount: 0, pageInfo: { hasNextPage: false }, nodes: [] }
+  console.log("HTTP/2.0 200 OK\\r\\n\\r\\n" + JSON.stringify({ data: { repository: { issue: { blockedBy } } } }))
+  return
+}
 const { pages, reviews, current } = JSON.parse(fs.readFileSync(home + "/responses"))
 const path = args.at(-1).split("?")[0]
 const [, , , , number, resource] = path.split("/")
@@ -71,6 +76,21 @@ else console.log(JSON.stringify(current[number] ?? pages.flat().find(p => p.numb
   const done = (id: string) => until(() => get("show", id), run => run.status === "done")
   return { get, cli, home, enable, finish, respond, activations, start, done, until, configure }
 }
+
+test("clearing a final Wait fires the Trigger once for the original Run", async t => {
+  const { configure, finish, respond, start, activations, done, cli } = setup(t)
+  const wait = { kind: "wait", condition: "issue-unblocked" }
+  configure({ ...pipelines, dev: { ...dev, items: [...dev.items, wait] } }, {}, undefined, { next: rule })
+  respond([[]])
+  finish()
+  const run = await start()
+  await done(run.id)
+  const [activation] = await activations(1)
+  assert.equal(activation?.sourceRun, run.runId)
+  assert.equal(activation?.result, "empty")
+  await cli("stop")
+  assert.deepEqual(await activations(1), [activation])
+})
 
 test("only matching completions fire, including underway Runs but not historical successes", async t => {
   const { enable, get, finish, start, done, respond, activations, cli, until } = setup(t)

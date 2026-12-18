@@ -57,7 +57,7 @@ export function failed(run: Run, error: string): Run {
 export function cancelled(run: Run): Run {
   const steps = run.steps?.map(step => step.status === "running" || step.status === "waiting"
     ? { ...step, status: "cancelled" as const } : step)
-  return { ...run, steps, status: "cancelled", batch: undefined, questions: undefined, stalled: undefined,
+  return { ...run, steps, status: "cancelled", poll: undefined, batch: undefined, questions: undefined, stalled: undefined,
     handoff: undefined, error: undefined }
 }
 
@@ -70,7 +70,7 @@ async function initialInputs(record: RequestRecord, path: string | undefined, si
     const value = record.params[name] ?? ""
     return param.type === "pr" && value ? `https://github.com/${value.replace("#", "/pull/")}` : value
   })
-  const { repos, brief, steps: plan, key, hold, reviewTarget: pr } = resolveRequest(config, record.pipeline, args)
+  const { repos, brief, steps: plan, key, hold, remainingHolds, reviewTarget: pr } = resolveRequest(config, record.pipeline, args)
   if (JSON.stringify(key) !== JSON.stringify(record.key)) throw Error("Pipeline key changed")
   if (!plan?.length) throw Error("Kickoff requires a Pipeline of sequential Steps with at least one top-level Step")
   const { workspace, repoName } = path ? { workspace: realpathSync(path), repoName: repos[0] }
@@ -93,7 +93,7 @@ async function initialInputs(record: RequestRecord, path: string | undefined, si
   if (pr && !review) throw Error(`Missing review checkout: ${repo}`)
   const startingSha = pr && review ? await reviewHead(review, pr, signal) :
     execFileSync("git", ["rev-parse", "--verify", "HEAD"], { cwd, encoding: "utf8" }).trim()
-  return { workspace, startingSha, brief, plan, hold, pr, primaryRepo: repos[0]?.toLowerCase() }
+  return { workspace, startingSha, brief, plan, hold, remainingHolds, pr, primaryRepo: repos[0]?.toLowerCase() }
 }
 
 export async function prepare(record: RequestRecord | Run, path: string | undefined, signal: AbortSignal,
@@ -104,9 +104,11 @@ export async function prepare(record: RequestRecord | Run, path: string | undefi
   if (previous && !previous.inputs) throw Error("Cannot recover this Step: the original prompt was not saved")
   const workspaceOwnership = last ? last.workspaceOwnership ?? "adopted" : path ? "adopted" : "factory"
   const runId = previous ? previous.runId ?? previous.id : last ? randomUUID() : record.id
-  const { workspace, startingSha, brief, plan: inputsPlan, hold, pr, primaryRepo } = previous?.inputs ? {
+  const resuming = previous?.status === "wait"
+  const { workspace, startingSha, brief, plan: inputsPlan, hold, remainingHolds, pr, primaryRepo } = previous?.inputs ? {
     workspace: realpathSync(previous.workspace),
     hold: previous.hold && { ...previous.hold }, pr: previous.reviewTarget, primaryRepo: previous.primaryRepo,
+    remainingHolds: structuredClone(previous.remainingHolds ?? []),
     startingSha: previous.startingSha, brief: previous.inputs.brief,
     plan: previous.steps?.map(s => ({ ...s, prompt: s.originalPrompt })) ??
       [{ name: previous.step, prompt: previous.inputs.prompt, model: undefined, skipHandoffs: undefined, gate: undefined }],
@@ -143,9 +145,10 @@ export async function prepare(record: RequestRecord | Run, path: string | undefi
     const source = plan[start]!
     plan.splice(++start, 0, { ...source, name: `${source.name}.post`, gate: undefined })
     if (hold) hold.after++
+    for (const later of remainingHolds) later.after++
   }
-  const steps = previous?.steps?.slice(0, start) ?? []
-  for (const { name, prompt: original, model, skipHandoffs, gate, feedback: earlier } of plan.slice(start)) {
+  const steps = resuming ? structuredClone(previous.steps!) : previous?.steps?.slice(0, start) ?? []
+  for (const { name, prompt: original, model, skipHandoffs, gate, feedback: earlier } of plan.slice(steps.length)) {
     const batch = steps.length === start ? posting : undefined
     const prompt = batch ? postingPrompt(batch) : original
     const retry = name === previous?.step ? previous : undefined
@@ -209,7 +212,7 @@ export async function prepare(record: RequestRecord | Run, path: string | undefi
     return session
   }
   function snapshot(step: RunStep): Run {
-    return { id: record.id, number: record.number, runId, hold, priorInputs,
+    return { id: record.id, number: record.number, runId, hold, remainingHolds, priorInputs,
       pipeline: record.pipeline, params: record.params, key: record.key, primaryRepo, reviewTarget: pr,
       workspace, workspaceOwnership, startingSha, contract, inputs: { brief, prompt: step.originalPrompt }, steps: structuredClone(steps),
       generation, folder: step.folder, attempts: step.attempts,
@@ -279,7 +282,8 @@ export async function prepare(record: RequestRecord | Run, path: string | undefi
     return { ...snapshot(step), status: hold!.kind, handoff: undefined }
   }
   const allConfirmed = posting && !remaining(posting).length
-  let session = hold?.after === 0 || allConfirmed ? undefined : await launch(current)
+  // Persist the transition out of a Wait before launching its Session.
+  let session = hold?.after === 0 || allConfirmed || resuming ? undefined : await launch(current)
   return {
     run: hold?.after === 0 ? held(current) : snapshot(current), close: () => session?.close(),
     stop(cancel = false) {
@@ -292,7 +296,7 @@ export async function prepare(record: RequestRecord | Run, path: string | undefi
     async execute(): Promise<Run> {
       for (let i = start; ; i++) {
         try {
-          if (i !== start) session = await launch(current)
+          if (i !== start || resuming) session = await launch(current)
           if (hold?.after === 0) return held(current)
           if (!session) {
             const dir = join(workspace, directory(current))
@@ -307,7 +311,7 @@ export async function prepare(record: RequestRecord | Run, path: string | undefi
             current.batch = { ...posting!, phase: "complete" }
             current.status = "done"
           } else try {
-            if (i !== start) publish(snapshot(current))
+            if (i !== start || resuming) publish(snapshot(current))
             clock = activityClock(stalled => publish({ ...snapshot(current), stalled }))
             Object.assign(current, await complete(current, session))
           } finally {
