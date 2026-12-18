@@ -98,14 +98,16 @@ const triggers = cli
   .command("triggers")
   .description("List Triggers and Activations")
   .action(() => print(api("GET", "/triggers")));
-for (const action of ["cancel", "retry"]) {
+for (const [action, description] of Object.entries({
+  cancel: "Cancel a pending or failed Activation",
+  retry: "Retry failed selections or failed items in an Activation",
+  confirm: "Confirm uncertain assignment by item ID",
+  reject: "Reject uncertain ownership by item ID without changing GitHub",
+  release: "Release a verified unstarted Claim by item ID",
+})) {
   triggers
     .command(`${action} <id>`)
-    .description(
-      action === "cancel"
-        ? "Cancel a pending or failed Activation"
-        : "Retry failed selections or failed items in an Activation",
-    )
+    .description(description)
     .action((id) => print(api("POST", `/triggers/${encodeURIComponent(id)}/${action}`)));
 }
 cli

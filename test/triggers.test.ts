@@ -61,6 +61,43 @@ if (args[1] === "graphql") {
 const { pages, reviews, current } = JSON.parse(fs.readFileSync(home + "/responses"))
 const path = args.at(-1).split("?")[0]
 const [, , , , number, resource] = path.split("/")
+if (path === "repos/example/app/issues" || path.startsWith("repos/example/app/issues/")) {
+  const send = (data, status = 200) => console.log("HTTP/2.0 " + status + "\\r\\n\\r\\n" + JSON.stringify(data))
+  if (!number) {
+    if (!args.includes("--paginate")) process.exit(1)
+    for (const page of pages) send(page)
+    return
+  }
+  const file = home + "/assigned-" + number
+  const item = { ...pages.flat().find(p => p.number == number), ...current[number] }
+  if (fs.existsSync(file)) item.assignees = JSON.parse(fs.readFileSync(file))
+  if (resource === "assignees") {
+    if (!args.includes("assignees[]=me")) process.exit(1)
+    const add = args.includes("POST")
+    if (!add && !args.includes("DELETE")) process.exit(1)
+    if (add && item.rejectStatus) {
+      send({}, item.rejectStatus)
+      console.error("gh: rejected (HTTP " + item.rejectStatus + ")")
+      process.exitCode = 1
+      return
+    }
+    if (item.throttled) {
+      console.log("HTTP/2.0 429\\r\\nRetry-After: 300\\r\\n\\r\\n{}")
+      process.exitCode = 1
+      return
+    }
+    if (add && item.race) item.assignees.push({ login: "other" })
+    item.assignees = add ? [...item.assignees, { login: "Me" }] : item.assignees.filter(u => u.login !== "Me")
+    fs.writeFileSync(file, JSON.stringify(item.assignees))
+    if (item.interrupt) setTimeout(() => process.exit(1), 30000)
+    else if (add && item.offline) process.exit(1)
+    else send(item, add ? 201 : 200)
+  } else if (item.unavailable && fs.existsSync(file)) {
+    send({}, 503)
+    process.exitCode = 1
+  } else send(item)
+  return
+}
 if (args[0] !== "api" || args.includes("-X")) process.exit(1)
 if (args.includes("--include") && fs.existsSync(home + "/failure")) {
   console.log(fs.readFileSync(home + "/failure", "utf8"))
@@ -126,6 +163,247 @@ else console.log(JSON.stringify(current[number] ?? pages.flat().find(p => p.numb
 
 const waiting = { ...rule, selection: "wait-for-one" };
 const epoch = 1800000000000;
+
+const implementation = {
+  source: rule.source,
+  repo: "Example/App",
+  target: { pipeline: "dev", issue: "issue" },
+};
+const leaf = (number: number) => ({
+  number,
+  repository_url: "https://api.github.com/repos/Example/App",
+  state: "open",
+  created_at: new Date(epoch + number * 1000).toISOString(),
+  labels: [{ name: "ready-for-agent" }],
+  assignees: [],
+  issue_dependencies_summary: { blocked_by: 0, total_blocked_by: 1 },
+  sub_issues_summary: { total: 0 },
+});
+
+test("competing issue searches share a listing, skip non-leaves, reservations and stale assignments", async (t) => {
+  const { configure, start, get, finish, respond, activations, home } = setup(t);
+  const next = { ...implementation, selection: "wait-for-one" };
+  configure({ dev, other: dev }, {}, undefined, { first: next, second: next });
+  const paused = await get("queue", "--paused", "dev", "app#2");
+  await get("queue", "--paused", "other", "app#13");
+  respond(
+    [
+      [leaf(14), { ...leaf(13), parent_issue_url: "https://api.github.com/repos/Example/App/issues/42" }],
+      [
+        leaf(1),
+        leaf(2),
+        { ...leaf(3), labels: ["ready-for-agent", "Spec"] },
+        { ...leaf(4), sub_issues_summary: { total: 1, completed: 0 } },
+        { ...leaf(5), sub_issues_summary: { total: 2, completed: 2 } },
+        { ...leaf(6), sub_issues_summary: undefined },
+        { ...leaf(7), issue_dependencies_summary: {} },
+        { ...leaf(8), issue_dependencies_summary: { blocked_by: 1 } },
+        { ...leaf(9), assignees: [{ login: "me" }] },
+        leaf(10),
+        leaf(11),
+        leaf(12),
+      ],
+    ],
+    {},
+    {
+      10: { sub_issues_summary: { total: 1 } },
+      11: { assignees: [{ login: "someone" }] },
+      12: { labels: ["ready-for-agent", "spec"] },
+    },
+  );
+  finish();
+  await start();
+  const list = await activations(2);
+  assert.deepEqual(
+    list.map((a) => a.selection),
+    [13, 14],
+  );
+  for (const a of list) {
+    assert.equal(a.result, "accepted");
+    assert.equal(a.items?.[0]?.claim?.state, "verified");
+    assert.equal((await get("show", a.task!)).params.issue, `example/app#${a.selection}`);
+  }
+  assert.ok((await get("list")).some((task: { id: string }) => task.id === paused.id));
+  const reads = readFileSync(join(home, "reads"), "utf8");
+  assert.equal(reads.match(/issues\?/g)?.length, 1);
+  assert.equal(reads.match(/-X POST/g)?.length, 2);
+});
+
+test("empty wait, unknown counts and verified transient failures survive restart without substituting", async (t) => {
+  const { start, inspect, enable, time, respond, cli, file, activations } = searches(t);
+  enable({ next: { ...implementation, label: "go", selection: "wait-for-one" } });
+  await start();
+  await inspect(([a]) => a?.poll?.result === "empty");
+  const issue = { ...leaf(2), labels: ["go"] };
+  respond([[{ ...issue, sub_issues_summary: {} }]]);
+  time(60);
+  await inspect(([a]) => a?.poll?.result === "error");
+  respond([[issue]], {}, { 2: { unavailable: true } });
+  time(180);
+  await inspect(([a]) => a?.items?.[0]?.nextCheck === epoch + 300000);
+  await cli("stop");
+  respond([[issue, { ...leaf(3), labels: ["go"] }]]);
+  time(300);
+  const [a] = await activations(1);
+  assert.equal(a?.selection, 2);
+  assert.equal(a.result, "accepted");
+  assert.equal(readFileSync(file("reads"), "utf8").match(/-X POST/g)?.length, 1);
+  await assert.rejects(cli("triggers", "release", a.id), /unavailable/);
+});
+
+test("malformed issue listings and rechecks back off before assigning", async (t) => {
+  const { start, inspect, enable, time, respond, file, activations } = searches(t);
+  enable({ next: { ...implementation, selection: "wait-for-one" } });
+  respond([[{}]]);
+  await start();
+  await inspect(([a]) => a?.poll?.result === "error" && a.poll.nextCheck === epoch + 120000);
+  respond([[leaf(2)]], {}, { 2: { labels: null } });
+  time(120);
+  await inspect(([a]) => a?.items?.[0]?.nextCheck === epoch + 240000);
+  assert.doesNotMatch(readFileSync(file("reads"), "utf8"), /-X POST/);
+  respond([[leaf(2)]]);
+  time(240);
+  const [a] = await activations(1);
+  assert.equal(a?.result, "accepted");
+});
+
+test("a rejected assignment can retry without resolving ownership, unlike a co-assignee race", async (t) => {
+  const { start, finish, enable, respond, cli, home, activations, get } = setup(t);
+  enable({ next: { ...implementation, take: 2 } });
+  const pages = [[leaf(2), leaf(3)]];
+  respond(pages, {}, { 2: { rejectStatus: 422 }, 3: { race: true } });
+  finish();
+  await start();
+  const [a] = await activations(1);
+  const [rejected, raced] = a!.items!;
+  assert.equal(rejected?.claim, undefined);
+  assert.match(rejected?.error ?? "", /422/);
+  assert.equal(raced?.claim?.state, "uncertain");
+  await assert.rejects(cli("triggers", "release", raced.id), /Invalid action/);
+  await assert.rejects(cli("triggers", "confirm", raced.id), /Expected only/);
+  await get("triggers", "reject", raced.id);
+  assert.deepEqual(JSON.parse(readFileSync(join(home, "assigned-3"), "utf8")), [{ login: "other" }, { login: "Me" }]);
+  respond(pages);
+  await get("triggers", "retry", a!.id);
+  const [retried] = await activations(1);
+  assert.deepEqual(
+    retried?.items?.map((i) => i.result),
+    ["accepted", "skipped"],
+  );
+  assert.doesNotMatch(readFileSync(join(home, "reads"), "utf8"), /-X DELETE/);
+});
+
+test("removal during assignment preserves the cancellation and ownership error", async (t) => {
+  const { start, finish, enable, respond, home, until, get } = setup(t);
+  enable({ next: implementation });
+  respond([[leaf(2)]], {}, { 2: { interrupt: true } });
+  finish();
+  await start();
+  await until(async () => existsSync(join(home, "assigned-2")), Boolean);
+  enable({});
+  const item = await until(
+    async () => (await get("triggers")).activations[0].items[0],
+    (item) => item.claim.state === "uncertain",
+  );
+  assert.equal(item.result, "skipped");
+  assert.match(item.error, /Trigger disabled or removed; Confirm or reject assignment:/);
+});
+
+test("interrupted assignment requires confirmation; rejection never writes and neither item is replaced", async (t) => {
+  const { start, finish, enable, respond, cli, home, until, activations, get } = setup(t);
+  enable({ next: { ...implementation, take: 2 } });
+  const pages = [[leaf(2), leaf(3), leaf(4)]];
+  respond(pages, {}, { 2: { interrupt: true }, 3: { offline: true } });
+  finish();
+  await start();
+  await until(async () => existsSync(join(home, "assigned-2")), Boolean);
+  await cli("stop");
+  const [a] = await activations(1);
+  const [first, second] = a!.items!;
+  assert.equal(first?.claim?.state, "uncertain");
+  assert.equal(second?.claim?.state, "uncertain");
+  await assert.rejects(cli("triggers", "retry", a!.id), /ownership/);
+  await get("triggers", "reject", second.id);
+  await get("triggers", "confirm", first.id);
+  const [resolved] = await activations(1);
+  assert.deepEqual(
+    resolved?.items?.map((i) => i.result),
+    ["accepted", "skipped"],
+  );
+  assert.equal((await get("list")).length, 2);
+  assert.equal(readFileSync(join(home, "reads"), "utf8").match(/-X /g)?.length, 2);
+});
+
+test("a throttled assignment retries only that batch item and rechecks ownership", async (t) => {
+  const { start, inspect, enable, respond, time, file, activations } = searches(t);
+  enable({ next: { ...implementation, take: 2 } });
+  const pages = [[leaf(2), leaf(3), leaf(4)]];
+  respond(pages, {}, { 2: { throttled: true } });
+  await start();
+  await inspect(([a]) => a?.items?.[0]?.nextCheck === epoch + 300000 && a.items[1]?.result === "accepted");
+  respond(pages, {}, { 2: { assignees: [{ login: "me" }] } });
+  time(300);
+  const [a] = await activations(1);
+  assert.deepEqual(
+    a?.items?.map((i) => [i.selection, i.result]),
+    [
+      [2, "skipped"],
+      [3, "accepted"],
+    ],
+  );
+  assert.equal(readFileSync(file("reads"), "utf8").match(/-X POST/g)?.length, 2);
+});
+
+test("take all retains verified failures for retry and targeted release after removal", async (t) => {
+  const { start, finish, enable, respond, home, activations, get, cli } = setup(t);
+  enable({ next: { ...implementation, take: "all" } });
+  respond([[leaf(2), leaf(3)]], {}, { 3: { offline: true } });
+  writeFileSync(join(home, "fail-create"), "");
+  finish();
+  await start();
+  const [a] = await activations(1);
+  const [first, second] = a!.items!;
+  assert.equal(first?.claim?.state, "verified");
+  assert.match(first.error!, /clone refused/);
+  unlinkSync(join(home, "fail-create"));
+  await get("triggers", "retry", a!.id);
+  const [retried] = await activations(1);
+  assert.equal(retried?.items?.[0]?.task, first.id);
+  enable({});
+  assert.equal((await get("triggers")).activations[0].result, "cancelled");
+  await get("triggers", "confirm", second!.id);
+  enable({ next: implementation });
+  await cli("stop");
+  const file = join(home, "assigned-3");
+  writeFileSync(file, JSON.stringify([{ login: "Me" }, { login: "other" }]));
+  const released = await get("triggers", "release", second!.id);
+  assert.equal(released.items[1].claim.state, "released");
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), [{ login: "other" }]);
+  assert.equal((await get("list")).length, 2);
+});
+
+test("interrupted dev kickoff reconciles the accepted paused Task without another assignment", async (t) => {
+  const { start, finish, enable, respond, home, activations, get, cli, until } = setup(t);
+  enable({ next: implementation });
+  respond([[leaf(2), leaf(3)]]);
+  writeFileSync(join(home, "hold-create-session"), "");
+  finish();
+  await start();
+  const pending = await until<{ id: string } | undefined>(
+    async () =>
+      (await get("list")).find((task: { params: { issue: string } }) => task.params.issue === "example/app#2"),
+    Boolean,
+  );
+  assert.ok(pending);
+  assert.equal((await get("triggers")).activations[0].result, "pending");
+  await cli("stop");
+  const [a] = await activations(1);
+  assert.equal(a?.result, "accepted");
+  assert.equal(a.task, pending.id);
+  assert.equal((await get("list")).length, 2);
+  assert.equal(readFileSync(join(home, "reads"), "utf8").match(/-X POST/g)?.length, 1);
+  await assert.rejects(cli("triggers", "release", a.id), /unavailable/);
+});
 
 function searches(t: TestContext) {
   const context = setup(t);
@@ -742,6 +1020,9 @@ test("one invalid rule rejects the whole configuration before queueing", async (
     { source: { pipeline: "missing" } },
     { source: { pipeline: "dev", inputs: { unknown: "x" } } },
     { target: { ...rule.target, pr: "style" } },
+    { ...implementation, target: { pipeline: "dev", issue: "note" } },
+    { ...implementation, target: { ...implementation.target, inputs: { issue: "app#1" } } },
+    { label: "ready" },
     { target: { ...rule.target, inputs: {} } },
     { target: { ...rule.target, inputs: { scope: "all", change: url(1) } } },
     { repo: "not a repository" },
@@ -750,7 +1031,10 @@ test("one invalid rule rejects the whole configuration before queueing", async (
     { selection: "wait-for-one", intervalSeconds: -1 },
   ]) {
     enable({ next: rule, invalid: { ...rule, ...invalid } });
-    await assert.rejects(cli("queue", "--paused", "dev", "app#1"), /unknown|selected PR|Missing parameter|invalid/i);
+    await assert.rejects(
+      cli("queue", "--paused", "dev", "app#1"),
+      /unknown|selected PR|selected issue|label requires|Missing parameter|invalid/i,
+    );
   }
   configure({ dev, review: { ...pipelines.review, key: ["scope"] } }, {}, undefined, { next: rule });
   await assert.rejects(cli("queue", "--paused", "dev", "app#1"), /keyed pr/);

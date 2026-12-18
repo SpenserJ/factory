@@ -29,6 +29,13 @@ const recovery = {
 const activationItem = z.strictObject({
   id: z.uuid(),
   selection: z.int().positive(),
+  claim: z
+    .strictObject({
+      login: z.string().min(1),
+      key: z.record(z.string(), z.string()),
+      state: z.enum(["assigning", "uncertain", "verified", "releasing", "released", "rejected"]),
+    })
+    .optional(),
   result: z.enum(["pending", "skipped", "accepted", "failed"]),
   task: z.uuid().optional(),
   ...recovery,

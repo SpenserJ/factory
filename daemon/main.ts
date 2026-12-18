@@ -135,9 +135,9 @@ const server = createServer(async (req, res) => {
     if (method === "GET" && url === "/paused") return send(200, tasks.paused());
     if (method === "GET" && url === "/tasks") return send(200, tasks.list());
     if (cli && method === "GET" && url === "/triggers") return send(200, triggers.list());
-    const activation = url?.match(/^\/triggers\/([^/]+)\/(cancel|retry)$/);
+    const activation = url?.match(/^\/triggers\/([^/]+)\/(cancel|retry|confirm|reject|release)$/);
     if (cli && method === "POST" && activation) {
-      const result = triggers.change(activation[1]!, activation[2]!);
+      const result = await triggers.change(activation[1]!, activation[2]!);
       return typeof result === "string" ? send(409, result) : send(200, result);
     }
     if (method === "GET" && url?.startsWith("/runs/")) {

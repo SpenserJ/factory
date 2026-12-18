@@ -88,6 +88,7 @@ mkdirSync(root, { recursive: true });
 mkdirSync(join(root, ".workflows"));
 writeFileSync(join(root, ".workflows/workspace.json"), JSON.stringify({ defaultOwner: "example" }));
 if (existsSync(join(home, "reject"))) writeFileSync(join(root, "reject"), "");
+if (existsSync(join(home, "hold-create-session"))) writeFileSync(join(root, "hold-next"), "");
 cpSync(join(seed, "example/app"), join(root, "app"), { recursive: true });
 const entries = [{ name: "app", role: writable ? "feature" : "context", ref: writable ? args[3] : "main" }];
 for (let i = writable ? 4 : 2; i < args.length && args[i] !== "--json"; i += 2) {

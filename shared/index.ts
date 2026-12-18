@@ -1,4 +1,4 @@
-export { parseConfig, resolveRequest, reviewRequest, reactionEvent } from "./pipelines.ts";
+export { parseConfig, resolveRequest, triggerRequest, reactionEvent } from "./pipelines.ts";
 export {
   devFindings,
   findings,
