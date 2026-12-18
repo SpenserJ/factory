@@ -54,7 +54,7 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
         )
           continue;
         run.activations ??= [];
-        run.activations.push({ id: randomUUID(), trigger, rule, sourceRun: run.runId ?? run.id, result: "pending" });
+        run.activations.push({ id: randomUUID(), trigger, rule, sourceRun: run.runId, result: "pending" });
       }
     } catch (error) {
       run.triggerError = message(error);
@@ -159,9 +159,7 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
     return {
       triggers: loadConfig().triggers,
       activations: runs.flatMap((run) => run.activations ?? []),
-      errors: runs
-        .filter((run) => run.triggerError)
-        .map((run) => ({ sourceRun: run.runId ?? run.id, error: run.triggerError })),
+      errors: runs.filter((run) => run.triggerError).map((run) => ({ sourceRun: run.runId, error: run.triggerError })),
     };
   }
   return { observe, schedule, list };

@@ -145,7 +145,7 @@ const server = createServer(async (req, res) => {
       const [, id, expectedRunId, action, refusal] = archive;
       const run = tasks.run(id!);
       if (!run) return send(404, "Run not found");
-      if (expectedRunId !== (run.runId ?? run.id)) return send(409, "Run changed. Refresh and try again.");
+      if (expectedRunId !== run.runId) return send(409, "Run changed. Refresh and try again.");
       const conflict = await tasks.archive(run, action!, refusal);
       return conflict ? send(409, conflict) : send(200, tasks.run(run.id));
     }

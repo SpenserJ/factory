@@ -617,7 +617,7 @@ export function createTasks(
     allRuns,
     saveActivations(run: Run) {
       const latest = runs.get(run.id);
-      persist(latest?.number === run.number ? latest : run);
+      persist(latest?.runId === run.runId ? latest : run);
     },
     reservations: () => [...starting.keys(), ...records, ...allRuns()],
     restore,

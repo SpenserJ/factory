@@ -63,7 +63,8 @@ const { pages, reviews, current } = JSON.parse(fs.readFileSync(home + "/response
 const path = args.at(-1).split("?")[0]
 const [, , , , number, resource] = path.split("/")
 if (args[0] !== "api" || args.includes("-X")) process.exit(1)
-if (path === "user") console.log('{"login":"Me"}')
+if (path === "user" && fs.existsSync(home + "/hold-scan")) setTimeout(() => process.exit(1), 30000)
+else if (path === "user") console.log('{"login":"Me"}')
 else if (!path.startsWith("repos/other/lib/pulls")) process.exit(1)
 else if (!number) console.log(JSON.stringify(pages))
 else if (resource === "reviews") console.log(JSON.stringify(reviews[number] ?? [[]]))
@@ -141,6 +142,73 @@ test("only matching completions fire, including underway Runs but not historical
   await cli("stop");
   assert.equal((await get("show", failed.id)).status, "failed");
   assert.deepEqual(await activations(1), [a]);
+});
+
+test("restart resumes each matching rule for each successful re-run of one Task", async (t) => {
+  const { home, enable, finish, start, done, respond, get, until, cli, activations } = setup(t);
+  enable({});
+  finish();
+  const { id, workspace } = await start();
+  await done(id);
+  unlinkSync(join(workspace, "finish"));
+  const first = await start();
+  enable({ a: rule, b: rule });
+  respond([[pull(1), pull(2)]]);
+  const hold = join(home, "hold-scan");
+  writeFileSync(hold, "");
+  finish();
+  await done(id);
+
+  finish("failed");
+  await start();
+  await until(
+    () => get("show", id),
+    (run) => run.status === "failed",
+  );
+  unlinkSync(join(workspace, "finish"));
+  await start();
+  assert.equal((await get("cancel", id)).status, "cancelled");
+  finish();
+  const last = await start();
+  await done(id);
+  assert.equal(last.id, id);
+  assert.equal(last.number, 5);
+  assert.notEqual(first.runId, last.runId);
+  const pending: Activation[] = (await get("triggers")).activations;
+  assert.equal(pending.length, 4);
+  assert.ok(pending.every((a) => a.result === "pending"));
+  for (const run of [first, last]) {
+    assert.deepEqual(
+      pending
+        .filter((a) => a.sourceRun === run.runId)
+        .map((a) => a.trigger)
+        .sort(),
+      ["a", "b"],
+    );
+  }
+
+  await cli("stop");
+  unlinkSync(hold);
+  const settled = await activations(4);
+  const identities = (list: Activation[]) =>
+    new Map(list.map(({ id, sourceRun, trigger }) => [id, { sourceRun, trigger }]));
+  assert.equal(identities(pending).size, 4);
+  assert.deepEqual(identities(settled), identities(pending));
+  assert.deepEqual(settled.map((a) => a.result).sort(), ["accepted", "accepted", "empty", "empty"]);
+  await cli("stop");
+  assert.deepEqual((await get("triggers")).activations, settled);
+  const tasks = await get("list");
+  assert.equal(tasks.length, 3);
+  const source = tasks.find((task: { id: string }) => task.id === id);
+  assert.equal(source.runId, last.runId);
+  assert.equal(source.history.find((run: { number: number }) => run.number === first.number)?.runId, first.runId);
+  assert.deepEqual(
+    tasks
+      .filter((task: { id: string }) => task.id !== id)
+      .map((task: { params: { change: string } }) => task.params.change)
+      .sort(),
+    ["other/lib#1", "other/lib#2"],
+  );
 });
 
 test("overlapping rules skip reserved PRs and submitted reviews across pages, never requeue after failure", async (t) => {
