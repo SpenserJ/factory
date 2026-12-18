@@ -50,7 +50,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       if (questions) {
         assert.match(message, /not both/)
         unlinkSync(questions)
-      } else assert.match(message, /Incomplete Handoff|FINDINGS.json|Missing decisions|duplicate decision/)
+      } else assert.match(message, /Incomplete Handoff|FINDINGS.json|Missing decisions|duplicate decision|Draft exactly one github-pr/)
       send({ method: "session/update", params: { sessionId, update: {
         sessionUpdate: "agent_message_chunk", content: { type: "text", text: `Repair ${++repairs}` },
       } } })
@@ -102,13 +102,15 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (mode === "exit") process.exit(1)
     if ((assignment === "/implement" || assignment.startsWith("/wayfinder ")) && existsSync("draft"))
       writeFileSync(`${dir}/DRAFT.json`, readFileSync("draft"))
+    if (/^\/pr(\s|$)/.test(assignment) && existsSync("pr-draft"))
+      writeFileSync(`${dir}/DRAFT.json`, readFileSync("pr-draft", "utf8").replace("TASK_ID", contract.split("/")[2]))
     if (existsSync("dev-reviews") && ["/my-code-review", "/code-review"].includes(assignment)) {
       const name = assignment.slice(1)
       while (!existsSync(name)) await wait(25)
       writeFileSync(`${dir}/FINDINGS.json`, readFileSync(name))
     } else if (assignment === "/oas-review" || assignment === "/my-code-review")
       writeFileSync(`${dir}/FINDINGS.json`, readFileSync("findings"))
-    if (assignment === "/factory-post") {
+    if (assignment === "/factory-post" || (assignment.startsWith("/pr ") && existsSync("report"))) {
       const report = JSON.parse(readFileSync("report", "utf8"))
       if (report.status === "blocked") writeFileSync(`${dir}/DRAFT.json`, readFileSync("draft"))
       writeFileSync(handoff, `---\n${JSON.stringify(report)}\n---\n## Produced\nPosts\n## Decisions and why\nApproved\n## Open items\nNone\n`)

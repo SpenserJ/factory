@@ -4,17 +4,35 @@ import { existsSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { promisify } from "node:util"
-import type { RequestRecord, Run } from "@factory/shared"
+import type { Kickoff, RequestRecord, Run } from "@factory/shared"
 import { loadConfig } from "@factory/shared/local"
 
 const execute = promisify(execFile)
 
+async function pull(repo: string, number: string, signal: AbortSignal) {
+  const { stdout } = await execute("gh", ["api", "--hostname", "github.com", `repos/${repo}/pulls/${number}`],
+    { signal, timeout: 60000 })
+  return JSON.parse(stdout)
+}
+
+export async function verifyTaskPr(task: Kickoff, url: unknown, signal: AbortSignal, base?: string) {
+  if (typeof url !== "string") throw Error("Expected a PR URL")
+  const match = /^https:\/\/github\.com\/([\w-]+\/[\w.-]+)\/pull\/([1-9]\d*)\/?$/.exec(url)
+  const repo = task.primaryRepo
+  if (!repo || !match || match[1]!.toLowerCase() !== repo || task.reviewTarget || task.wayfinder)
+    throw Error("Expected a GitHub pull request URL for the Task's primary repository")
+  const pr = await pull(repo, match[2]!, signal)
+  if (pr?.state !== "open" || pr.base?.repo?.full_name?.toLowerCase() !== repo ||
+      pr.head?.repo?.full_name?.toLowerCase() !== repo || pr.head.ref !== `factory/${task.id}` ||
+      (base && pr.base.ref !== base))
+    throw Error(`Expected an open ${repo} PR from factory/${task.id}${base ? ` to ${base}` : ""}`)
+  return url
+}
+
 export async function checkPulls(pulls: Set<string>, signal: AbortSignal) {
   for (const pr of pulls) {
     const [repo, number] = pr.split("#")
-    const { stdout } = await execute("gh", ["api", "--hostname", "github.com", `repos/${repo}/pulls/${number}`],
-      { signal, timeout: 60000 })
-    const head = JSON.parse(stdout)?.head?.repo?.full_name
+    const head = (await pull(repo!, number!, signal))?.head?.repo?.full_name
     if (typeof head !== "string" || head.toLowerCase() !== repo)
       throw Error(`Refusing fork or unverifiable PR: ${pr}`)
   }
