@@ -166,7 +166,10 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (mode === "hold-next") writeFileSync("hold-next", "");
     if (mode === "exit") process.exit(1);
     if (
-      (assignment === "/implement" || assignment === "/factory-pr-respond" || assignment.startsWith("/wayfinder ")) &&
+      (assignment === "/implement" ||
+        assignment === "/draft-review" ||
+        assignment === "/factory-pr-respond" ||
+        assignment.startsWith("/wayfinder ")) &&
       existsSync("draft")
     )
       writeFileSync(`${dir}/DRAFT.json`, readFileSync("draft"));

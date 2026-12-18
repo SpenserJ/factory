@@ -18,9 +18,9 @@ const finding = {
   draftComment: "Keep legacy_code in the request schema to preserve existing clients.",
 };
 
-async function start(t: TestContext, name: string) {
-  const { read, cli, configure, suite } = fixture(t);
-  suite();
+async function start(t: TestContext, name: string, review?: "changes" | "clean") {
+  const { read, cli, configure, suite, home } = fixture(t);
+  const { sha } = suite();
   configure({
     review: {
       params: { pr: { type: "pr" } },
@@ -29,23 +29,57 @@ async function start(t: TestContext, name: string) {
       items: [
         { kind: "step", name: "inspect", prompt: "/oas-review" },
         { kind: "gate", name: "triage", action: "findings" },
+        ...(review
+          ? [
+              { kind: "step", name: "compose", prompt: "/draft-review" },
+              { kind: "gate", name: "publish", action: "submit-review" },
+            ]
+          : []),
       ],
     },
   });
   const { id, workspace } = JSON.parse((await cli("queue", "review", pr)).stdout);
   const put = (file: string, value: unknown) => writeFileSync(join(workspace, file), JSON.stringify(value));
-  put("findings", [finding]);
+  put("findings", review === "clean" ? [] : [finding]);
+  if (review) {
+    put(
+      "draft",
+      review === "clean"
+        ? { event: "APPROVE", body: "The new optional field preserves existing clients.", why: "No breaking changes." }
+        : {
+            event: "COMMENT",
+            body: "One compatibility issue remains in the request schema.",
+            why: "Confirm client usage.",
+          },
+    );
+    const side = { repo: { full_name: "other/lib" } };
+    const pull = { number: 42, state: "open", base: side, head: { ...side, sha } };
+    writeFileSync(
+      join(home, "gh"),
+      `#!/bin/sh
+case "$4" in
+  user) echo '{"id":7}' ;;
+  repos/other/lib/pulls/42) echo '${JSON.stringify(pull)}' ;;
+  repos/other/lib/pulls/42/reviews/42) echo '{"id":42,"user":{"id":7},"commit_id":"${sha}","state":"CHANGES_REQUESTED"}' ;;
+  *) exit 1 ;;
+esac
+`,
+    );
+  }
   put("resume", true);
-  put("finish", "");
   put("report", {
     status: "done",
     produced: [],
-    posted: [{ id: finding.id, url: `${pr}#discussion_r42` }],
+    posted: review
+      ? [{ id: "review", url: `${pr}#pullrequestreview-42` }]
+      : [{ id: finding.id, url: `${pr}#discussion_r42` }],
     missing: [],
   });
+  put("finish", "");
   const { page, click, shot } = await record(t, name);
   await page.goto((await cli("open", "--print")).stdout.trim());
-  await page.getByText("Review Findings").waitFor();
+  if (review === "clean") await page.getByLabel("Review action").waitFor();
+  else await page.getByText("Review Findings").waitFor();
   return {
     page,
     click,
@@ -55,6 +89,38 @@ async function start(t: TestContext, name: string) {
     put,
   };
 }
+
+test("change the recommended verdict and submit one review", async (t) => {
+  const { page, click, shot, show } = await start(t, "submit-review", "changes");
+  await shot("triage");
+  await click(page.getByRole("button", { name: "Draft review (1 kept)" }));
+  const action = page.getByLabel("Review action");
+  assert.equal(await action.inputValue(), "COMMENT");
+  await page.getByText(finding.draftComment, { exact: true }).waitFor();
+  await shot("draft");
+  await action.selectOption("REQUEST_CHANGES");
+  const submit = page.getByRole("button", { name: "Submit review: Request changes" });
+  await submit.scrollIntoViewIfNeeded();
+  await shot("verdict");
+  await click(submit);
+  await page.getByText("Run 1: done").waitFor();
+  assert.deepEqual((await show()).batch.posted, [{ id: "review", url: `${pr}#pullrequestreview-42` }]);
+  await shot("submitted");
+});
+
+test("skip a clean review without posting the recommended approval", async (t) => {
+  const { page, click, shot, show } = await start(t, "skip-review", "clean");
+  await page.getByRole("button", { name: "Submit review: Approve" }).waitFor();
+  await shot("approval");
+  await click(page.getByLabel("Include", { exact: true }));
+  const skip = page.getByRole("button", { name: "Skip posting" });
+  await skip.waitFor();
+  await shot("excluded");
+  await click(skip);
+  await page.getByText("Run 1: done").waitFor();
+  assert.deepEqual((await show()).batch.posted, []);
+  await shot("skipped");
+});
 
 test("refine a Finding, approve its Draft separately and complete the review", async (t) => {
   const { page, click, shot, show, put } = await start(t, "findings-review");

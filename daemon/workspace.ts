@@ -4,18 +4,46 @@ import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import type { Kickoff, RequestRecord, Run } from "@factory/shared";
+import type { Batch, Kickoff, RequestRecord, Run } from "@factory/shared";
 import { loadConfig } from "@factory/shared/local";
 import { z } from "zod";
 
 const execute = promisify(execFile);
 
-async function pull(repo: string, number: string, signal: AbortSignal) {
-  const { stdout } = await execute("gh", ["api", "--hostname", "github.com", `repos/${repo}/pulls/${number}`], {
+async function github(path: string, signal: AbortSignal) {
+  const { stdout } = await execute("gh", ["api", "--hostname", "github.com", path], {
     signal,
     timeout: 60000,
   });
   return JSON.parse(stdout);
+}
+
+function pull(repo: string, number: string, signal: AbortSignal) {
+  return github(`repos/${repo}/pulls/${number}`, signal);
+}
+
+export async function verifyReviewReceipt(batch: Batch, signal: AbortSignal) {
+  const item = batch.items[0];
+  const receipt = batch.posted[0];
+  if (!item?.review || !receipt) return;
+  const match = /^https:\/\/github\.com\/([\w-]+\/[\w.-]+)\/pull\/([1-9]\d*)#pullrequestreview-([1-9]\d*)$/i.exec(
+    receipt.url,
+  );
+  if (!match || `${match[1]!.toLowerCase()}#${match[2]}` !== item.target.locator)
+    throw Error("Expected the submitted review permalink on the reviewed PR");
+  const [viewer, review] = await Promise.all([
+    github("user", signal),
+    github(`repos/${match[1]}/pulls/${match[2]}/reviews/${match[3]}`, signal),
+  ]);
+  const states = { APPROVE: "APPROVED", REQUEST_CHANGES: "CHANGES_REQUESTED", COMMENT: "COMMENTED" };
+  if (
+    !viewer?.id ||
+    review?.user?.id !== viewer.id ||
+    String(review.id) !== match[3] ||
+    review.commit_id !== item.commit ||
+    review.state !== states[item.review.event]
+  )
+    throw Error("Cannot confirm the approved reviewer, commit and verdict on GitHub");
 }
 
 export async function verifyTaskPr(task: Kickoff, url: unknown, signal: AbortSignal, base?: string) {
@@ -45,14 +73,17 @@ export function sameRepository(pr: z.infer<typeof pullIdentity>, repo: string) {
   return pr.base.repo.full_name === repo && pr.head.repo.full_name === repo;
 }
 
-export async function checkPulls(pulls: Iterable<string>, signal: AbortSignal) {
+export async function checkPulls(
+  pulls: Iterable<string>,
+  signal: AbortSignal,
+  review?: { target: { locator: string }; commit?: string },
+) {
   for (const pr of pulls) {
     const [repo, number] = pr.split("#");
-    const result = pullIdentity.safeParse(
-      await pull(repo!, number!, signal).catch((error) => {
-        throw new PullVerificationError(`Cannot verify ${pr}: ${error.message}`, { cause: error });
-      }),
-    );
+    const data = await pull(repo!, number!, signal).catch((error) => {
+      throw new PullVerificationError(`Cannot verify ${pr}: ${error.message}`, { cause: error });
+    });
+    const result = pullIdentity.safeParse(data);
     const reason = !result.success
       ? "missing or invalid number, base or head"
       : String(result.data.number) !== number
@@ -61,6 +92,8 @@ export async function checkPulls(pulls: Iterable<string>, signal: AbortSignal) {
           ? "base or head repository mismatch"
           : undefined;
     if (reason) throw new PullVerificationError(`Refusing fork or unverifiable PR: ${pr} (${reason})`);
+    if (review?.target.locator === pr && (data.state !== "open" || !review.commit || data.head.sha !== review.commit))
+      throw new PullVerificationError(`PR ${pr} closed or changed since review. Start a new Run.`);
   }
 }
 

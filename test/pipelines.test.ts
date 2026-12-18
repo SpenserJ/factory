@@ -1,6 +1,26 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { parseConfig, resolveRequest } from "../shared/pipelines.ts";
 import { dev, fixture } from "./fixture.ts";
+
+test("only the keyed review PR can supply the primary repository", () => {
+  const review = {
+    params: { change: { type: "pr" }, dep: { type: "pr" } },
+    key: ["change"],
+    brief: "Review {{.change}}",
+    items: [{ kind: "step", name: "inspect", prompt: "Review" }],
+  };
+  const resolve = (repos: string[]) =>
+    resolveRequest(parseConfig({ pipelines: { review: { ...review, repos } } }), "review", [
+      "https://github.com/Other/Lib/pull/42/",
+      "https://github.com/example/app/pull/1",
+    ]);
+  const request = resolve(["{{.change}}", "{{.dep}}"]);
+  assert.deepEqual(request.repos, ["other/lib", "https://github.com/example/app/pull/1"]);
+  assert.equal(request.reviewTarget, "other/lib#42");
+  assert.equal(request.brief, "Review https://github.com/Other/Lib/pull/42/");
+  assert.throws(() => resolve(["{{.dep}}"]), /primary repository cannot be a PR/);
+});
 
 test("a review key cannot contain multiple PRs or an optional target", async (t) => {
   const { cli, configure } = fixture(t);

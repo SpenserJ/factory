@@ -14,8 +14,18 @@ import {
   type Run,
   type RunStep,
 } from "@factory/shared";
-import { decide, postingPrompt, prPrompt, prProposal, readBatch, remaining, taskPrReceipt } from "./posts.ts";
-import { checkPulls, PullVerificationError, verifyTaskPr } from "./workspace.ts";
+import {
+  decide,
+  postingPrompt,
+  prPrompt,
+  prProposal,
+  readBatch,
+  remaining,
+  reviewBatch,
+  reviewPromptForDraft,
+  taskPrReceipt,
+} from "./posts.ts";
+import { checkPulls, PullVerificationError, verifyReviewReceipt, verifyTaskPr } from "./workspace.ts";
 import { runDir } from "@factory/shared/local";
 import { copilot } from "./copilot.ts";
 import { pendingQuestions } from "./questions.ts";
@@ -163,6 +173,7 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
   const source = previous?.steps.find((s) => s.name === previous.step.replace(/\.post$/, ""));
   const postsPr = posting && source && !source.review && draftsPr(source.originalPrompt);
   if (postsPr && posting.posted.length) prUrl = await taskPrReceipt(kickoff, posting, signal);
+  if (posting && decision?.action === "reconcile") await verifyReviewReceipt(posting, signal);
   if (posting && previous?.batch?.phase === "preview") {
     const source = plan[start]!;
     plan.splice(++start, 0, {
@@ -170,6 +181,7 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
       name: `${source.name}.post`,
       gate: undefined,
       review: undefined,
+      draftReview: undefined,
       reviewRole: undefined,
     });
     if (hold) hold.after++;
@@ -178,9 +190,17 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
   if (plan[start]?.reviewRole === "review") start = plan.findIndex((s) => s.reviewRole === "review");
   const rebuild = inserting || previous?.steps.some((s) => s.status === "cancelled");
   const steps = resuming && !rebuild ? structuredClone(previous.steps) : (previous?.steps.slice(0, start) ?? []);
-  for (const { name, prompt: original, model, skipHandoffs, gate, review, feedback: earlier, reviewRole } of plan.slice(
-    steps.length,
-  )) {
+  for (const {
+    name,
+    prompt: original,
+    model,
+    skipHandoffs,
+    gate,
+    review,
+    draftReview,
+    feedback: earlier,
+    reviewRole,
+  } of plan.slice(steps.length)) {
     const batch = steps.length === start ? posting : undefined;
     const prompt = batch
       ? postingPrompt(batch) + (kickoff.wayfinder ? `\n${planningPost(kickoff, batch)}` : "")
@@ -276,6 +296,7 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
       name,
       model,
       review,
+      draftReview,
       reviewRole,
       gate: requiredGate,
       feedback,
@@ -335,7 +356,9 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
     if (active) publish(snapshot(active));
   }
   async function launch(step: RunStep) {
-    await checkPulls(kickoff.pulls, sessionSignal);
+    const review = step.batch && remaining(step.batch).find((item) => item.review);
+    await checkPulls(kickoff.pulls, sessionSignal, review);
+    if (step.draftReview) step.prompt += `\n${reviewPromptForDraft(steps[steps.indexOf(step) - 1]!)}`;
     let turn = "";
     const transcript: { role: string; text: string }[] = [];
     let clock: ReturnType<typeof activityClock> | undefined;
@@ -396,7 +419,9 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
           else stalled.delete(step);
           refresh();
         });
-        Object.assign(step, await complete());
+        const result = await complete();
+        if (result.batch) await verifyReviewReceipt(result.batch, sessionSignal);
+        Object.assign(step, result);
       } finally {
         clock?.pause();
         pending.delete(step);
@@ -438,7 +463,10 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
                 findings: items.sort((a, b) => a.rank - b.rank),
               };
             }
-            const batch = readBatch(step, join(workspace, directory(step)), result.status, result.header);
+            const batch =
+              step.draftReview && result.status === "done"
+                ? reviewBatch(kickoff, steps[steps.indexOf(step) - 1]!, dir)
+                : readBatch(step, dir, result.status, result.header);
             if (result.status === "done" && reaction && responds(step.name, step.originalPrompt))
               validateFeedback(reaction.ids, result.decisions, hold.pr!, batch);
             if (batch && (draftsPr(step.originalPrompt) || (postsPr && step.batch))) {

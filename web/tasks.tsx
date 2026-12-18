@@ -249,6 +249,7 @@ function Card({ item, single, now }: { item: ReturnType<typeof classify>; single
                 id={run.id}
                 generation={generation}
                 findings={run.findings}
+                draftReview={steps[index + 1]?.draftReview}
                 selections={run.selections}
               />
             </>

@@ -8,7 +8,7 @@ export {
   type Finding,
   type Selections,
 } from "./findings.ts";
-export { draft, decision, pendingGate, results, type Batch, type Decision } from "./posts.ts";
+export { draft, decision, pendingGate, results, reviewDraft, type Batch, type Decision } from "./posts.ts";
 export { answers, formatReply, questionsFile, type Answers, type Question } from "./questions.ts";
 export {
   input,

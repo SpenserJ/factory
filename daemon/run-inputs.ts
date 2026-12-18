@@ -15,7 +15,7 @@ import { checkPulls, createWorkspace, reviewComments, reviewHead } from "./works
 
 type Plan = Pick<
   RunStep,
-  "name" | "prompt" | "model" | "skipHandoffs" | "gate" | "feedback" | "review" | "reviewRole"
+  "name" | "prompt" | "model" | "skipHandoffs" | "gate" | "feedback" | "review" | "draftReview" | "reviewRole"
 >[];
 
 export class MissingPullInputsError extends Error {}
