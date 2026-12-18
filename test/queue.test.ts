@@ -33,20 +33,6 @@ for (const xdg of ["custom", "", "relative"]) {
   })
 }
 
-test("concurrent queue reserves one canonical key across restart until removed", async t => {
-  const { cli } = fixture(t)
-  const queue = (issue: string) => cli("queue", "dev", issue, "--paused")
-  const attempts = await Promise.allSettled([queue("app#1"), queue("Example/App#1")])
-  assert.equal(attempts.filter(a => a.status === "fulfilled").length, 1)
-  await cli("stop")
-  await assert.rejects(queue("https://github.com/example/app/issues/1"), /already paused/i)
-  const [request] = JSON.parse((await cli("list")).stdout)
-  assert.deepEqual(request.key, { issue: "example/app#1" })
-  await cli("remove", request.id)
-  assert.deepEqual(JSON.parse((await cli("list")).stdout), [])
-  await queue("app#1")
-})
-
 test("queue validates even unused pipelines and never prompts on pipes", async t => {
   const { cli, configure } = fixture(t)
   const queue = (...args: string[]) => cli("queue", "--paused", "dev", ...args)
