@@ -163,7 +163,8 @@ test("GitHub feedback survives restart, a posting Gate, a second round and exter
     }),
   );
   time(5);
-  const gate = await until(id, (r) => r.batch?.phase === "preview");
+  // Let the Gate's first poll schedule its successor before advancing the clock.
+  const gate = await until(id, (r) => r.batch?.phase === "preview" && !!r.poll);
   assert.match(gate.steps[1]!.prompt, /factory-pr-respond\/SKILL.md/);
   const snapshot = JSON.parse(readFileSync(join(workspace, ".factory/runs", gate.runId, "respond.1.json"), "utf8"));
   assert.deepEqual(snapshot["inline:4"], reply);
