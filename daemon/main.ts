@@ -192,6 +192,7 @@ const server = createServer(async (req, res) => {
 
 server.listen(port, "127.0.0.1", () => {
   tasks.restore()
+  if (process.connected) process.disconnect()
   for (const run of tasks.allRuns()) if (run.activations) triggers.schedule(run)
   replace(tokenPath, token)
   process.once("SIGINT", stop)

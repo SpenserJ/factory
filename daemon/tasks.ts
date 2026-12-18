@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs"
 import { isAbsolute, join } from "node:path"
-import { needs, paused, pendingGate, runSchema, type Decision, type RequestRecord, type Run } from "@factory/shared"
-import { home } from "@factory/shared/local"
-import { failed, prepare, runDir } from "./run.ts"
+import { needs, paused, pendingGate, restoreRun, serializeRun, type Decision, type RequestRecord, type Run } from "@factory/shared"
+import { home, runDir } from "@factory/shared/local"
+import { failed, prepare } from "./run.ts"
 import { removeWorkspace } from "./workspace.ts"
 import { blockers } from "./blockers.ts"
 import { backoff, schedule } from "./scheduler.ts"
@@ -91,7 +91,7 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
   }
 
   function persist(run: Run) {
-    replace(join(runDir, `${run.runId ?? run.id}.json`), JSON.stringify(run))
+    replace(join(runDir, `${run.runId}.json`), serializeRun(run))
   }
 
   function saveRun(run: Run) {
@@ -216,7 +216,13 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
     for (const name of readdirSync(runDir)) {
       if (!name.endsWith(".json")) continue
       const path = join(runDir, name)
-      const run = runSchema.parse(JSON.parse(readFileSync(path, "utf8")))
+      const run = restoreRun(readFileSync(path, "utf8"))
+      if (!run) {
+        const warning = `Skipping invalid or incompatible Run: ${path}`
+        if (process.send && process.connected) process.send(warning)
+        else console.warn(warning)
+        continue
+      }
       if (!run.updatedAt) stamp(run, Math.floor(statSync(path).mtimeMs))
       if (run.status === "running" || (run.status === "waiting" && run.batch?.phase !== "preview"))
         saveRun(failed(run, "Daemon restarted during Step"))

@@ -176,7 +176,7 @@ The browser and `show <id>` flag a running Session after 15 minutes without agen
 
 Use **Stop Step** (`factory stop-step <id>`) to stop just that Session. **Retry** (`factory retry <id>`) starts a fresh Session for a failed Step with its original inputs and failure reason. **Clear** (`factory clear <id>`) starts a fresh Session after you resolve a blocker and includes the blocked Handoff. Both keep the same Run and Workspace edits. Each attempt has its own output folder and log. There is no manual retry limit.
 
-Older Runs that did not save the original prompt remain readable but cannot be retried or cleared.
+On startup the daemon warns and skips malformed or incompatible Run records, including the older flat format. It leaves the files untouched. Skipped Runs are absent from history and do not prevent the same Task from being queued again.
 
 ## Configuration
 

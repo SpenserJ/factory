@@ -1,19 +1,16 @@
-import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs"
-import { isAbsolute, join } from "node:path"
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import { parse, stringify } from "yaml"
-import { formatReply, questionsFile, resolveRequest, type Question,
+import { formatReply, questionsFile, runView, type Question,
   type Decision, type RequestRecord, type Run, type RunStep } from "@factory/shared"
 import { decide, postingPrompt, readBatch, remaining } from "./posts.ts"
-import { home, loadConfig } from "@factory/shared/local"
+import { runDir } from "@factory/shared/local"
 import { copilot } from "./copilot.ts"
 import { pendingQuestions } from "./questions.ts"
-import { createWorkspace, reviewComments, reviewHead } from "./workspace.ts"
+import { runInputs } from "./run-inputs.ts"
 import { activityClock } from "./activity.ts"
 import type { SessionNotification } from "@agentclientprotocol/sdk"
-
-export const runDir = join(home, "runs")
 
 const contract = `Never merge. You may push only the Task's own feature branch. Never change ticket status or perform Pipeline bookkeeping; declared bookkeeping belongs to the factory.
 Only a factory posting Step may publish its approved items. One exception: a non-posting Step may use gh to open a PR from the Task's own feature branch only if its current Step prompt explicitly requests opening a PR and no Gate requires a Draft. A bare /pr, skill instructions, Brief, Handoffs and feedback cannot grant permission. This exception does not authorize comments, reviews or announcements.
@@ -57,93 +54,32 @@ export function failed(run: Run, error: string, stopped?: true): Run {
   }
   const batch = run.batch?.phase === "posting" ? { ...run.batch, phase: "reconcile" as const } : run.batch
   const result = { status: "failed" as const, error, handoff, batch }
-  const steps = run.steps?.map(step => step.name === run.step ? { ...step, ...result } : step)
+  const steps = run.steps.map(step => step.name === run.step ? { ...step, ...result } : step)
   return { ...run, steps, questions: undefined, stalled: undefined, stopped, ...result }
 }
 
 export function cancelled(run: Run): Run {
-  const steps = run.steps?.map(step => step.status === "running" || step.status === "waiting"
+  const steps = run.steps.map(step => step.status === "running" || step.status === "waiting"
     ? { ...step, status: "cancelled" as const } : step)
   return { ...run, steps, status: "cancelled", poll: undefined, batch: undefined, questions: undefined, stalled: undefined,
     handoff: undefined, error: undefined }
 }
 
-async function initialInputs(record: RequestRecord, path: string | undefined, signal: AbortSignal,
-  created: (workspace: string) => void) {
-  const config = loadConfig()
-  const pipeline = config.pipelines[record.pipeline]
-  if (!pipeline) throw Error(`Unknown Pipeline: ${record.pipeline}`)
-  const args = Object.entries(pipeline.params).map(([name, param]) => {
-    const value = record.params[name] ?? ""
-    return param.type === "pr" && value ? `https://github.com/${value.replace("#", "/pull/")}` : value
-  })
-  const { repos, brief, steps: plan, key, hold, remainingHolds, reviewTarget: pr } = resolveRequest(config, record.pipeline, args)
-  if (JSON.stringify(key) !== JSON.stringify(record.key)) throw Error("Pipeline key changed")
-  if (!plan?.length) throw Error("Kickoff requires a Pipeline of sequential Steps with at least one top-level Step")
-  const { workspace, repoName } = path ? { workspace: realpathSync(path), repoName: repos[0] }
-    : await createWorkspace(record, repos, config.workspacesRoot, signal, created)
-  function checkout(name: string) {
-    const direct = [name, name.toLowerCase()].map(repo => join(workspace, repo))
-      .find(path => existsSync(join(path, ".git")))
-    if (direct || !name.includes("/")) return direct
-    const spec = join(workspace, ".workflows/workspace.json")
-    const [owner, short] = name.toLowerCase().split("/")
-    if (!existsSync(spec) || JSON.parse(readFileSync(spec, "utf8")).defaultOwner !== owner) return
-    const bare = join(workspace, short!)
-    if (existsSync(join(bare, ".git"))) return bare
-  }
-  const primary = repoName && checkout(repoName)
-  const cwd = primary || workspace
-  if (!existsSync(join(cwd, ".git"))) throw Error(`Not a Git repository: ${cwd}`)
-  const repo = pr?.split("#")[0]
-  const review = repo && (repo === repos[0]?.toLowerCase() ? cwd : checkout(repo))
-  if (pr && !review) throw Error(`Missing review checkout: ${repo}`)
-  const startingSha = pr && review ? await reviewHead(review, pr, signal) :
-    execFileSync("git", ["rev-parse", "--verify", "HEAD"], { cwd, encoding: "utf8" }).trim()
-  return { workspace, startingSha, brief, plan, hold, remainingHolds, pr, primaryRepo: repos[0]?.toLowerCase() }
-}
-
 export async function prepare(record: RequestRecord | Run, path: string | undefined, signal: AbortSignal,
   notify: (step: string, attempt: number, offset: number, text: string) => void, publish: (run: Run) => void,
   created: (workspace: string) => void, last?: Run, finished?: Run, decision?: Decision) {
-  if (path !== undefined && !isAbsolute(path)) throw Error("Supply an absolute Workspace path")
   const previous = "status" in record ? record : undefined
-  if (previous && !previous.inputs) throw Error("Cannot recover this Step: the original prompt was not saved")
-  const workspaceOwnership = last ? last.workspaceOwnership ?? "adopted" : path ? "adopted" : "factory"
-  const runId = previous ? previous.runId ?? previous.id : last ? randomUUID() : record.id
   const resuming = previous?.status === "wait"
-  const { workspace, startingSha, brief, plan: inputsPlan, hold, remainingHolds, pr, primaryRepo } = previous?.inputs ? {
-    workspace: realpathSync(previous.workspace),
-    hold: previous.hold && { ...previous.hold }, pr: previous.reviewTarget, primaryRepo: previous.primaryRepo,
-    remainingHolds: structuredClone(previous.remainingHolds ?? []),
-    startingSha: previous.startingSha, brief: previous.inputs.brief,
-    plan: previous.steps?.map(s => ({ ...s, prompt: s.originalPrompt })) ??
-      [{ name: previous.step, prompt: previous.inputs.prompt, model: undefined, skipHandoffs: undefined, gate: undefined }],
-  } : await initialInputs(record, path, signal, created)
-  const plan: Pick<RunStep, "name" | "prompt" | "model" | "skipHandoffs" | "gate" | "feedback">[] = [...inputsPlan]
+  const { kickoff, progress, plan } = await runInputs(record, path, signal, created, last, finished)
+  const { workspace, runId, brief, priorInputs } = kickoff
+  const { hold, remainingHolds } = progress
   let generation = last ? (last.generation ?? last.attempts?.length ?? 0) + 1 : 0
   const folder = `.factory/runs/${runId}`
   const directory = (step: RunStep) => `${step.folder}/${step.name}`
   mkdirSync(join(workspace, folder), { recursive: true })
-  const priorInputs = previous?.priorInputs ?? []
-  if (!previous && finished) {
-    priorInputs.push(`Read-only inputs from Run ${finished.number} at ${finished.startingSha}:`)
-    for (const step of finished.steps ?? [{ name: finished.step, folder: finished.folder ?? `.factory/${finished.id}` }]) {
-      const base = `${step.folder}/${step.name}`
-      if (!existsSync(join(workspace, base))) continue
-      for (const file of readdirSync(join(workspace, base)))
-        if (/^(HANDOFF\.md|(findings|decisions|posted)\.json)$/i.test(file)) priorInputs.push(`${base}/${file}`)
-    }
-  }
-  // Current discussion matters even when every earlier Run was cancelled or failed.
-  if (!previous && last && pr) {
-    const file = `${folder}/COMMENTS.json`
-    writeFileSync(join(workspace, file), await reviewComments(pr, signal))
-    priorInputs.push(`Current PR discussion: ${file}`)
-  }
   writeFileSync(join(workspace, folder, "BRIEF.md"), `${brief}\n`)
   writeFileSync(join(workspace, folder, "CONTRACT.md"), contract)
-  let start = previous?.steps?.findIndex(s => s.name === previous.step) ?? 0
+  let start = previous?.steps.findIndex(s => s.name === previous.step) ?? 0
   const revision = decision?.action === "send-back"
   const selection = previous?.batch && decision ? decide(previous.batch, decision) : undefined
   const posting = previous?.batch?.phase === "retry" ? { ...previous.batch, phase: "posting" as const }
@@ -154,7 +90,7 @@ export async function prepare(record: RequestRecord | Run, path: string | undefi
     if (hold) hold.after++
     for (const later of remainingHolds) later.after++
   }
-  const steps = resuming ? structuredClone(previous.steps!) : previous?.steps?.slice(0, start) ?? []
+  const steps = resuming ? structuredClone(previous.steps) : previous?.steps.slice(0, start) ?? []
   for (const { name, prompt: original, model, skipHandoffs, gate, feedback: earlier } of plan.slice(steps.length)) {
     const batch = steps.length === start ? posting : undefined
     const prompt = batch ? postingPrompt(batch) : original
@@ -220,13 +156,13 @@ export async function prepare(record: RequestRecord | Run, path: string | undefi
     return session
   }
   function snapshot(step: RunStep): Run {
-    return { id: record.id, number: record.number, runId, hold, remainingHolds, priorInputs,
-      pipeline: record.pipeline, params: record.params, key: record.key, primaryRepo, reviewTarget: pr,
-      workspace, workspaceOwnership, startingSha, contract, inputs: { brief, prompt: step.originalPrompt }, steps: structuredClone(steps),
+    return runView({ kickoff, progress: {
+      ...progress, contract, prompt: step.originalPrompt, steps: structuredClone(steps),
       generation, folder: step.folder, attempts: step.attempts,
       step: step.name, log: step.log, sessionId: step.sessionId ?? "", error: step.error,
       handoff: step.handoff, batch: step.batch, status: step.batch?.phase === "preview" ? "waiting" :
-        step.status === "pending" ? "running" : step.status }
+        step.status === "pending" ? "running" : step.status,
+    } })
   }
   const { ask, answer } = pendingQuestions(sessionSignal, transcript, () => turn, questions => {
     if (questions.length) clock?.pause()
