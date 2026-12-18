@@ -1,11 +1,16 @@
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs"
+import { isAbsolute, join } from "node:path"
 import { paused, runSchema, type RequestRecord, type Run } from "@factory/shared"
 import { home } from "@factory/shared/local"
 import { failed, prepare, runDir } from "./run.ts"
+import { removeWorkspace } from "./workspace.ts"
 
 const file = join(home, "paused.json")
+
+function contains(root: string, path?: string) {
+  return path === root || path?.startsWith(`${root}/`)
+}
 
 export function replace(path: string, body: string) {
   const tmp = `${path}.${randomUUID()}`
@@ -18,8 +23,9 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
   let records: RequestRecord[]
   const runs = new Map<string, Run>()
   const history = new Map<string, Run[]>()
-  const starting = new Set<RequestRecord>()
-  const isStarting = (record: RequestRecord) => [...starting].some(r => r.id === record.id)
+  const starting = new Map<RequestRecord, string | undefined>()
+  const isStarting = (record: RequestRecord) => [...starting.keys()].some(r => r.id === record.id)
+  const archiving = new Set<string>()
 
   function save(next: typeof records) {
     replace(file, JSON.stringify(next))
@@ -45,10 +51,14 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
   }
 
   async function kickoff(record: RequestRecord | Run, path: string | null | undefined = record.workspace) {
-    starting.add(record)
     try {
       const last = runs.get(record.id)
       if (last && path && path !== last.workspace) throw Error("Cannot replace a Task's Workspace")
+      const target = last?.workspace ?? path
+      const workspace = target && isAbsolute(target) ? realpathSync(target) : undefined
+      if (workspace && [...archiving].some(root => contains(root, workspace)))
+        throw Error("Workspace is being archived")
+      starting.set(record, workspace)
       const owned = !last && record.workspaceOwnership === "factory" && path === record.workspace
       const finished = last?.status === "done" ? last : history.get(record.id)?.find(r => r.status === "done")
       const session = await prepare(record, last?.workspace ?? (owned ? undefined : path ?? undefined), signal,
@@ -82,12 +92,47 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
     }
   }
 
+  async function archive(run: Run, action: string, refusal?: string) {
+    if (run.status !== "done" || run.archived || archiving.has(run.workspace) ||
+        isStarting(run) || records.some(r => r.id === run.id) ||
+        (action === "confirm" ? !!run.archiveRefusal : !refusal || refusal !== run.archiveRefusal?.id) ||
+        (action === "delete" && !run.archiveRefusal?.canForce))
+      return "Archive unavailable. Refresh and try again."
+    archiving.add(run.workspace)
+    try {
+      if (action === "cancel") {
+        saveRun({ ...run, archiveRefusal: undefined })
+        return
+      }
+      if (run.workspaceOwnership === "factory" && action !== "keep") {
+        let failure
+        try {
+          if ([...starting.values()].some(path => contains(run.workspace, path)) ||
+              [...records, ...runs.values()].some(other => other.id !== run.id && !("archived" in other && other.archived) &&
+                contains(run.workspace, other.workspace)))
+            throw Error("Another Task uses this Workspace")
+          failure = await removeWorkspace(run, action === "delete", signal)
+        } catch (error) {
+          failure = { message: error instanceof Error ? error.message : String(error), canForce: false }
+        }
+        if (failure) {
+          saveRun({ ...run, archiveRefusal: { id: randomUUID(), ...failure } })
+          return
+        }
+      }
+      saveRun({ ...run, archived: true, archiveRefusal: undefined })
+    } finally {
+      archiving.delete(run.workspace)
+    }
+  }
+
   function queue({ pipeline, params, key, workspace }: Omit<RequestRecord, "id" | "number">, pause: boolean) {
     const matches = (r: RequestRecord) => r.pipeline === pipeline && JSON.stringify(r.key) === JSON.stringify(key)
-    if ([...starting].some(matches)) return "Run in progress"
+    if ([...starting.keys()].some(matches)) return "Run in progress"
     const pending = records.find(matches)
     if (pending) return `Already paused: ${pending.id}`
-    const existing = [...runs.values()].find(matches)
+    const existing = [...runs.values()].find(run => !run.archived && matches(run))
+    if (existing && archiving.has(existing.workspace)) return "Workspace is being archived"
     if (existing && !["done", "failed", "cancelled"].includes(existing.status)) return "Run in progress"
     if (existing && workspace && workspace !== existing.workspace) return "Cannot replace a Task's Workspace"
     const record = { id: existing?.id ?? randomUUID(), number: (existing?.number ?? 0) + 1,
@@ -98,7 +143,7 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
   }
 
   function remove(id: string) {
-    if ([...starting].some(r => r.id === id)) return "starting"
+    if ([...starting.keys()].some(r => r.id === id)) return "starting"
     const next = records.filter(r => r.id !== id)
     if (next.length !== records.length) {
       save(next)
@@ -120,10 +165,10 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
   }
 
   return {
-    restore, queue, remove, kickoff, saveRun, isStarting,
+    restore, queue, remove, kickoff, archive, saveRun, isStarting,
     paused: () => records,
     list: () => [
-      ...[...runs.values()].filter(run => !records.some(r => r.id === run.id))
+      ...[...runs.values()].filter(run => !run.archived && !records.some(r => r.id === run.id))
         .map(run => ({ ...run, history: history.get(run.id) ?? [] })),
       ...records.map(record => {
         const last = runs.get(record.id)

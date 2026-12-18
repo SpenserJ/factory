@@ -28,6 +28,10 @@ export const runSchema = request.extend(attempt.shape).extend({
   runId: z.uuid().optional(),
   priorInputs: z.array(z.string()).optional(),
   hold: z.strictObject({ kind: z.enum(["gate", "wait"]), label: z.string(), after: z.int() }).optional(),
+  archived: z.boolean().optional(),
+  archiveRefusal: z.strictObject({
+    id: z.uuid(), message: z.string(), canForce: z.boolean(), reason: z.string().optional(),
+  }).optional(),
   workspace: z.string(), startingSha: z.string(), step: z.string(),
   contract: z.string().optional(),
   steps: z.array(runStep).optional(), generation: z.int().optional(),

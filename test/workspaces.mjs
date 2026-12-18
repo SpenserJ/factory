@@ -17,6 +17,23 @@ if (command === "add") {
 assert.equal(process.env.WORKFLOWS_WORKSPACES_ROOT, dir)
 const modern = ["reject", "skip", "ready"].some(file => existsSync(join(home, file)))
 if (arg === "--json" && args.includes("--help")) process.exit(modern ? 0 : 1)
+if (command === "remove") {
+  const root = arg
+  assert.ok(catalog.some(w => w.root === root))
+  assert.deepEqual(args.slice(0, 2), ["--yes", "--json"])
+  writeFileSync(join(home, "removal"), JSON.stringify(args), { flag: "a" })
+  if (existsSync(join(root, "stray")) && !args.includes("--force")) {
+    console.log(JSON.stringify({ error: { message: "Undeclared content: stray", reason: "undeclared-content" } }))
+    process.exit(1)
+  }
+  if (existsSync(join(root, "dirty")) && !args.includes("--force")) {
+    console.log(JSON.stringify({ error: { message: "Uncommitted edits in app", reason: "dirty-worktree" } }))
+    process.exit(1)
+  }
+  rmSync(root, { recursive: true })
+  console.log(JSON.stringify({ root }))
+  process.exit()
+}
 function report(workspace, changed) {
   writeFileSync(state, JSON.stringify(catalog))
   if (args.at(-1) === "--json") console.log(JSON.stringify({ workspace, changed }))
