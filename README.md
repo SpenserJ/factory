@@ -252,7 +252,11 @@ With `gh` authenticated on github.com, the daemon scans oldest first across all 
 
 `pnpm factory triggers` prints configured rules and Activations as JSON. Match `sourceRun` to `runId` on the Task or in its `history` in `list`. For archived Tasks, use `show <task-id>` instead. Each successful re-run gets a new `sourceRun` even though the Task ID stays the same. Failed and cancelled Runs do not fire.
 
-Combine `rule.repo` and `selection` (PR number) to identify the PR. `pending` work resumes after restart. An `empty` scan ends immediately; a selection that loses eligibility on recheck is `skipped`, not replaced. Removing a rule also skips its pending Activations, with an `error` saying so. Read failures report `failed` and `error`. An `accepted` Activation links to `task`, even if setup leaves a paused request or its Run later fails. Inspect it with `list` or `show <id>`.
+Set `"take": 5` alongside `repo` to queue up to five eligible PRs per successful Run, or `"take": "all"` for every eligible PR. Omit `take` for one. Numeric limits must be positive integers. Each scan selects oldest first across all pages, finishes even if fewer qualify, and returns `empty` if none qualify. A failed eligibility read holds selection until recovery rather than allowing newer PRs to jump ahead.
+
+After selection, `items` records each Activation item's PR number (`selection`), `result`, any `error` and the accepted `task` ID. Single-item rules also expose `selection` and `task` on the Activation. Each item is rechecked independently. A lost eligibility check or removed rule skips work without replacement. Accepted Tasks never replay, even if setup leaves a paused request or a Run fails. Inspect them with `list` or `show <id>`.
+
+Transient errors remain `pending` and retry with backoff at `nextCheck` (Unix milliseconds), including after restart. Use `pnpm factory triggers retry <activation-id>` to retry a `failed` scan or just the `failed` items, even while others await automatic retry. The Activation stays `pending` while any item is pending, then reports `failed` if any failures remain, `accepted` if at least one Task was accepted, or `skipped` if all were skipped.
 
 ## Preview a branch
 

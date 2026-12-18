@@ -49,6 +49,7 @@ const literals = z.record(name, text).default({});
 export const trigger = z.strictObject({
   source: z.strictObject({ pipeline: name, repo: text.optional(), inputs: literals }),
   repo: text,
+  take: z.union([z.int().positive(), z.literal("all")]).optional(),
   target: z.strictObject({ pipeline: name, pr: name, inputs: literals }),
 });
 type Trigger = z.infer<typeof trigger>;

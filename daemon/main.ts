@@ -135,6 +135,11 @@ const server = createServer(async (req, res) => {
     if (method === "GET" && url === "/paused") return send(200, tasks.paused());
     if (method === "GET" && url === "/tasks") return send(200, tasks.list());
     if (cli && method === "GET" && url === "/triggers") return send(200, triggers.list());
+    const retryActivation = url?.match(/^\/triggers\/([^/]+)\/retry$/);
+    if (cli && method === "POST" && retryActivation) {
+      const activation = triggers.retry(retryActivation[1]!);
+      return activation ? send(200, activation) : send(409, "No failed work for this Activation");
+    }
     if (method === "GET" && url?.startsWith("/runs/")) {
       const run = tasks.run(url.slice(6));
       if (run) return send(200, { ...show(run), history: tasks.history(run.id) });

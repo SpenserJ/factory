@@ -20,14 +20,27 @@ const request = z.strictObject({
   reviewTarget: z.string().optional(),
   pulls: z.array(z.string().regex(/^[\w-]+\/[\w.-]+#[1-9]\d*$/)).optional(),
 });
+const recovery = {
+  error: z.string().optional(),
+  failures: z.int().positive().optional(),
+  nextCheck: z.int().optional(),
+};
+const activationItem = z.strictObject({
+  id: z.uuid(),
+  selection: z.int().positive(),
+  result: z.enum(["pending", "skipped", "accepted", "failed"]),
+  task: z.uuid().optional(),
+  ...recovery,
+});
 const activation = z.strictObject({
   id: z.uuid(),
   trigger: z.string(),
   sourceRun: z.uuid(),
   rule: trigger,
+  items: z.array(activationItem).optional(),
   selection: z.int().positive().optional(),
   task: z.uuid().optional(),
-  error: z.string().optional(),
+  ...recovery,
   result: z.enum(["pending", "empty", "skipped", "accepted", "failed"]),
 });
 export type Activation = z.infer<typeof activation>;
