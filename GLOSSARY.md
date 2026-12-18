@@ -40,6 +40,10 @@ _Avoid_: chat, run (a Run is a Task's pass through a Pipeline)
 A point between Steps where a Pipeline cannot continue until the human decides, such as approving a post or merging.
 _Avoid_: checkpoint, approval, wait
 
+**Posting Gate**:
+A Gate where the human decides which proposed posts to publish, if any. Skipping all posts lets the Pipeline continue without publishing.
+_Avoid_: merge Gate, Question
+
 **Wait**:
 A point between Steps where a Pipeline pauses until an outside condition holds, such as a wayfinder map having no open tickets.
 _Avoid_: gate, hold
