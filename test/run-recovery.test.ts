@@ -1,0 +1,107 @@
+import assert from "node:assert/strict"
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { setTimeout as wait } from "node:timers/promises"
+import { join } from "node:path"
+import test from "node:test"
+import { dev, fixture } from "./fixture.ts"
+
+test("older Runs remain readable but never retry using current configuration", async t => {
+  const { cli, adopt, home } = fixture(t)
+  const { workspace, sha } = adopt()
+  const id = crypto.randomUUID()
+  const log = join(home, "runs", `${id}.jsonl`)
+  mkdirSync(join(home, "runs"))
+  writeFileSync(log, "")
+  writeFileSync(join(home, "runs", `${id}.json`), JSON.stringify({
+    id, workspace, log, startingSha: sha, status: "failed", sessionId: "old", step: "implement",
+    pipeline: "dev", params: { issue: "example/app#1" }, key: { issue: "example/app#1" },
+  }))
+  assert.equal(JSON.parse((await cli("show", id)).stdout).sessionId, "old")
+  await assert.rejects(cli("retry", id), /original prompt/)
+})
+
+test("Retry after restart and process loss keeps each attempt and the original inputs", async t => {
+  const { cli, adopt, configure } = fixture(t)
+  const { workspace } = adopt()
+  const { id } = JSON.parse((await cli("queue", "dev", "app#2", "--workspace", workspace)).stdout)
+  assert.equal(JSON.parse((await cli("show", id)).stdout).workspaceOwnership, "adopted")
+  const show = async () => JSON.parse((await cli("show", id)).stdout)
+  for (let i = 0; i < 20 && !(await show()).output; i++) await wait(50)
+  await cli("stop")
+  const first = await show()
+  assert.match(first.handoff, /Daemon restarted/)
+  configure({})
+  writeFileSync(join(workspace, "edit"), "keep me")
+  writeFileSync(join(workspace, "finish"), "exit")
+  writeFileSync(join(workspace, "retry"), first.error)
+  await cli("retry", id)
+  for (let i = 0; i < 20 && (await show()).status === "running"; i++) await wait(50)
+  const second = await show()
+  assert.equal(second.status, "failed")
+  assert.equal(second.output, "Working now")
+  assert.notEqual(second.sessionId, first.sessionId)
+  writeFileSync(join(workspace, "retry"), second.error)
+  writeFileSync(join(workspace, "finish"), "")
+  await cli("retry", id)
+  for (let i = 0; i < 20 && (await show()).status === "running"; i++) await wait(50)
+  const done = await show()
+  assert.equal(done.status, "done")
+  assert.deepEqual(done.attempts.map((a: typeof first) => a.log), [first.log, second.log])
+  assert.equal(done.attempts[0].handoff, first.handoff)
+  assert.equal(readFileSync(join(workspace, "edit"), "utf8"), "keep me")
+  await assert.rejects(cli("retry", id), /failed/i)
+})
+
+test("Stop Step interrupts a pending Question without stopping the daemon", async t => {
+  const { cli, adopt } = fixture(t)
+  const { workspace } = adopt()
+  writeFileSync(join(workspace, "finish"), "idle")
+  const { id } = JSON.parse((await cli("queue", "dev", "app#2", "--workspace", workspace)).stdout)
+  const show = async () => JSON.parse((await cli("show", id)).stdout)
+  for (let i = 0; i < 20 && (await show()).status === "running"; i++) await wait(50)
+  assert.equal((await show()).status, "waiting")
+  await cli("stop-step", id)
+  const result = await show()
+  assert.equal(result.status, "failed")
+  assert.match(result.error, /stopped/i)
+  assert.equal(result.questions, undefined)
+  await assert.rejects(cli("stop-step", id), /not running/i)
+})
+
+test("Clear resumes the blocked Step and passes its successful attempt to the next Step", async t => {
+  const { cli, adopt, configure } = fixture(t)
+  const { workspace } = adopt()
+  configure({ dev: { ...dev, items: [...dev.items,
+    { kind: "step", name: "review", prompt: "/review", model: "sonnet", skipHandoffs: ["implement"] },
+    { kind: "step", name: "finish", prompt: "/finish" },
+  ] } })
+  writeFileSync(join(workspace, "finish"), "")
+  writeFileSync(join(workspace, "block-review"), "")
+  const { id } = JSON.parse((await cli("queue", "dev", "app#8", "--workspace", workspace)).stdout)
+  async function settled() {
+    for (let i = 0; i < 20; i++) {
+      const run = JSON.parse((await cli("show", id)).stdout)
+      if (run.status !== "running") return run
+      await wait(50)
+    }
+    assert.fail("Pipeline did not settle")
+  }
+  const blocked = await settled()
+  assert.equal(blocked.step, "review")
+  assert.equal(blocked.status, "blocked")
+  await cli("stop")
+  configure({})
+  renameSync(join(workspace, "block-review"), join(workspace, "cleared"))
+  await cli("clear", id)
+  const done = await settled()
+  assert.equal(done.status, "done")
+  const [implement, review, finish] = done.steps
+  assert.equal(implement.sessionId, blocked.steps[0].sessionId)
+  assert.equal(review.attempts[0].log, blocked.log)
+  assert.equal(review.output, "Read blocked Handoff")
+  assert.equal(review.model, "sonnet")
+  assert.ok(!review.prompt.includes(`${implement.folder}/implement/`))
+  assert.ok(!finish.prompt.includes(`${blocked.folder}/review/`))
+  assert.ok(finish.prompt.includes(`${review.folder}/review/HANDOFF.md`))
+  assert.ok(finish.prompt.includes(`${review.folder}/review/TRANSCRIPT.md`))
+})

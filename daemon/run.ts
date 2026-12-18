@@ -3,10 +3,11 @@ import { randomUUID } from "node:crypto"
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs"
 import { isAbsolute, join } from "node:path"
 import { parse } from "yaml"
-import { answers, formatReply, questionsFile, resolveRequest, type Answers, type Question,
+import { formatReply, questionsFile, resolveRequest, type Question,
   type RequestRecord, type Run, type RunStep } from "@factory/shared"
 import { home, loadConfig } from "@factory/shared/local"
 import { copilot } from "./copilot.ts"
+import { pendingQuestions } from "./questions.ts"
 import { createWorkspace } from "./workspace.ts"
 import { activityClock } from "./activity.ts"
 import type { SessionNotification } from "@agentclientprotocol/sdk"
@@ -147,22 +148,12 @@ export async function prepare(record: RequestRecord | Run, path: string | undefi
       step: step.name, log: step.log, sessionId: step.sessionId ?? "", error: step.error,
       handoff: step.handoff, status: step.status === "pending" ? "running" : step.status }
   }
-  const pending = new Map<string, { question: Question, resolve: (reply: Answers) => void }>()
-  function refresh() {
-    const questions = [...pending.values()].map(p => p.question)
+  const { ask, answer } = pendingQuestions(sessionSignal, transcript, () => turn, questions => {
     if (questions.length) clock?.pause()
     else clock?.reply()
     current.status = questions.length ? "waiting" : "running"
     publish({ ...snapshot(current), questions: questions.length ? questions : undefined })
-  }
-  function ask(message: string, items: Question["items"]) {
-    const question = { id: randomUUID(), message, items }
-    if (message !== turn) transcript.push({ role: "Question", text: message })
-    return new Promise<Answers>(resolve => {
-      pending.set(question.id, { question, resolve })
-      refresh()
-    })
-  }
+  })
   async function complete(step: RunStep, session: Awaited<ReturnType<typeof copilot>>) {
     const questions = `${directory(step)}/QUESTIONS.json`
     const file = join(workspace, questions)
@@ -214,21 +205,7 @@ export async function prepare(record: RequestRecord | Run, path: string | undefi
       controller.abort()
       return session.close()
     },
-    answer(id: string, body: unknown) {
-      if (sessionSignal.aborted) return false
-      const entry = pending.get(id)
-      if (!entry) return false
-      const reply = answers.parse(body)
-      const fields = entry.question.items.length ? entry.question.items : [{ id: "reply", multiSelect: false }]
-      if (Object.keys(reply).length !== fields.length || fields.some(field =>
-        !Object.hasOwn(reply, field.id) || Array.isArray(reply[field.id]) !== !!field.multiSelect))
-        throw Error("Answer each Question item")
-      pending.delete(id)
-      transcript.push({ role: "Human", text: formatReply(entry.question.items, reply) })
-      refresh()
-      entry.resolve(reply)
-      return true
-    },
+    answer,
     async execute(): Promise<Run> {
       for (let i = start; ; i++) {
         try {
