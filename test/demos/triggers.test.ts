@@ -7,7 +7,7 @@ import { record } from "./record.ts"
 
 function response(home: string, ...states: string[]) {
   const blockedBy = { totalCount: states.length, pageInfo: { hasNextPage: false },
-    nodes: states.map((state, i) => ({ state, id: String(i) })) }
+    nodes: states.map((state, i) => ({ state, id: String(i), number: i + 1, repository: { nameWithOwner: "example/lib" } })) }
   writeFileSync(join(home, "response"), "HTTP/2.0 200 OK\r\n\r\n" +
     JSON.stringify({ data: { repository: { issue: { blockedBy } } } }))
 }

@@ -37,7 +37,7 @@ test ! -f fail
 `, { mode: 0o700 })
   function reply(...states: string[]) {
     const blockedBy = { totalCount: states.length, pageInfo: { hasNextPage: false },
-      nodes: states.map((state, i) => ({ state, id: String(i) })) }
+      nodes: states.map((state, i) => ({ state, id: String(i), number: i + 1, repository: { nameWithOwner: "example/lib" } })) }
     writeFileSync(path("response"), "HTTP/2.0 200 OK\r\n\r\n" +
       JSON.stringify({ data: { repository: { issue: { blockedBy } } } }))
   }
@@ -64,10 +64,11 @@ test("only confirmed native closure starts the waiting Run, never a paused reque
   const { id } = await queue("app#1")
   const blocked = await until(id, run => run.poll?.result === "blocked")
   assert.equal(blocked.poll?.nextCheck, epoch + 60000)
+  assert.deepEqual(blocked.poll?.blockers, ["example/lib#2"])
   assert.match(calls()[0]!, /blockedBy.*owner=example.*repo=app.*number=1/)
   reply("UNKNOWN")
   time(60)
-  await until(id, run => run.poll?.result === "unknown")
+  assert.equal((await until(id, run => run.poll?.result === "unknown")).poll?.blockers, undefined)
   writeFileSync(path("fail"), "")
   writeFileSync(path("response"), "HTTP/2.0 429 Too Many Requests\r\nRetry-After: 300\r\n\r\n{}")
   time(120)
@@ -174,14 +175,15 @@ test("Jira resumes only after every blocker is Done and leaves paused requests a
   const { cli, queue, calls, until, path, time, workspace } = setup(t)
   const paused = JSON.parse((await cli("queue", "--paused", "dev", "ABC-2")).stdout)
   const type = { inward: "is blocked by", outward: "blocks" }
-  const blocker = (key?: string) => ({ type, inwardIssue: { fields: { status: { name: "Closed", statusCategory: { key } } } } })
+  const blocker = (key?: string, issue = "ABC-3") => ({ type, inwardIssue: { key: issue, fields: { status: { name: "Closed", statusCategory: { key } } } } })
   function reply(issuelinks?: object[]) {
     writeFileSync(path("jira"), JSON.stringify({ key: "ABC-1", fields: { issuelinks } }))
   }
-  reply([blocker("done"), blocker("indeterminate")])
+  reply([blocker("done", "ABC-4"), blocker("indeterminate"), blocker("new", "ABC-5")])
   const { id, runId } = await queue("ABC-1")
   const held = await until(id, run => run.poll?.result === "blocked")
   assert.equal(held.hold?.issue, "ABC-1")
+  assert.deepEqual(held.poll?.blockers, ["ABC-3", "ABC-5"])
   assert.equal(held.sessionId, "")
   reply([blocker()])
   time(60)

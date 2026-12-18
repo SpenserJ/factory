@@ -44,7 +44,9 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
     void schedule(polling, run.poll, current.intervalSeconds, () => blockers(issue, polling)).then(async poll => {
       if (polling.aborted || runs.get(run.id) !== run) return
       if (poll.result !== "clear") {
-        saveRun({ ...run, poll: { ...poll, result: poll.result } })
+        saveRun({ ...run, poll: Array.isArray(poll.result)
+          ? { ...poll, result: "blocked", blockers: poll.result }
+          : { ...poll, result: poll.result } })
         return
       }
       const after = current.after

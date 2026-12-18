@@ -21,11 +21,11 @@ for (const scenario of [
     function response(states: string[]) {
       if (scenario.jira) {
         const issuelinks = states.map(key => ({ type: { inward: "is blocked by" },
-          inwardIssue: { fields: { status: { statusCategory: { key } } } } }))
+          inwardIssue: { key: "LIB-17", fields: { status: { statusCategory: { key } } } } }))
         return writeFileSync(join(home, "response"), JSON.stringify({ key: issue, fields: { issuelinks } }))
       }
       const blockedBy = { totalCount: states.length, pageInfo: { hasNextPage: false },
-        nodes: states.map((state, i) => ({ state, id: String(i) })) }
+        nodes: states.map((state, i) => ({ state, id: String(i), number: i + 17, repository: { nameWithOwner: "example/lib" } })) }
       writeFileSync(join(home, "response"), "HTTP/2.0 200 OK\r\n\r\n" +
         JSON.stringify({ data: { repository: { issue: { blockedBy } } } }))
     }
@@ -34,7 +34,9 @@ for (const scenario of [
     const show = async () => JSON.parse((await cli("show", id)).stdout)
     const { page, shot } = await record(t, scenario.name)
     await page.goto((await cli("open", "--print")).stdout.trim())
-    await page.getByText(`${issue}: ${scenario.result}.`).waitFor()
+    const detail = scenario.result === "unknown" ? "Could not verify all blockers" :
+      `Waiting on ${scenario.jira ? "LIB-17" : "example/lib#17"}`
+    await page.getByText(`${issue}: ${scenario.result}. ${detail}.`).waitFor()
     const held = await show()
     assert.equal(held.status, "wait")
     assert.equal(held.sessionId, "")

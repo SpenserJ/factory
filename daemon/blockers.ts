@@ -6,7 +6,7 @@ const execute = promisify(execFile)
 const query = `query($owner:String!, $repo:String!, $number:Int!) {
   repository(owner:$owner, name:$repo) {
     issue(number:$number) {
-      blockedBy(first:100) { totalCount pageInfo { hasNextPage } nodes { id state } }
+      blockedBy(first:100) { totalCount pageInfo { hasNextPage } nodes { id state number repository { nameWithOwner } } }
     }
   }
 }`
@@ -25,7 +25,7 @@ async function jiraBlockers(issue: string, signal: AbortSignal) {
   const item = JSON.parse(stdout)
   const links = item?.fields?.issuelinks
   if (item?.key !== issue || !Array.isArray(links)) return "unknown"
-  let blocked = false
+  const remaining: string[] = []
   for (const link of links) {
     const inward = link?.inwardIssue
     const outward = link?.outwardIssue
@@ -36,10 +36,12 @@ async function jiraBlockers(issue: string, signal: AbortSignal) {
     if (typeof label !== "string" || !label.trim()) return "unknown"
     if (label.trim().toLowerCase() !== "is blocked by") continue
     const category = linked.fields?.status?.statusCategory?.key
-    if (category === "new" || category === "indeterminate") blocked = true
-    else if (category !== "done") return "unknown"
+    if (category === "done") continue
+    if (category !== "new" && category !== "indeterminate") return "unknown"
+    if (typeof linked.key !== "string" || !linked.key.trim()) return "unknown"
+    remaining.push(linked.key)
   }
-  return blocked ? "blocked" : "clear"
+  return remaining.length ? remaining : "clear"
 }
 
 export async function blockers(issue: string, signal: AbortSignal) {
@@ -61,5 +63,11 @@ export async function blockers(issue: string, signal: AbortSignal) {
   if (!Array.isArray(nodes) || connection.pageInfo?.hasNextPage !== false ||
       connection.totalCount !== nodes.length || new Set(nodes.map(node => node?.id)).size !== nodes.length ||
       nodes.some(node => !node?.id || !["CLOSED", "OPEN"].includes(node.state))) return "unknown"
-  return nodes.some(node => node.state === "OPEN") ? "blocked" : "clear"
+  const remaining: string[] = []
+  for (const node of nodes) {
+    if (node.state === "CLOSED") continue
+    if (!node.repository?.nameWithOwner || !Number.isSafeInteger(node.number) || node.number < 1) return "unknown"
+    remaining.push(`${node.repository.nameWithOwner}#${node.number}`)
+  }
+  return remaining.length ? remaining : "clear"
 }

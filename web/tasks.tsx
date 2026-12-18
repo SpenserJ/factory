@@ -76,7 +76,10 @@ function Card({ item, single, now }: { item: ReturnType<typeof classify>, single
     {run?.stalled && <p role="alert">No Session activity for 15 minutes. The Step is still running.</p>}
     {run?.error && <span role="alert">{run.error}</span>}
     {run?.status === "wait" && run.poll && <p>
-      {run.hold?.issue}: {run.poll.error ?? run.poll.result}. Next check: {new Date(run.poll.nextCheck).toLocaleString()}
+      {run.hold?.issue}: {run.poll.error ?? run.poll.result}.{" "}
+      {run.poll.blockers && <>Waiting on {run.poll.blockers.join(", ")}. </>}
+      {run.poll.result === "unknown" && <>Could not verify all blockers. </>}
+      Next check: {new Date(run.poll.nextCheck).toLocaleString()}
     </p>}
     <div className={kind && !compact ? "decision" : "actions"}>
       {kind && !compact && run && <section>
