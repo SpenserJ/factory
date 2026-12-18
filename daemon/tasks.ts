@@ -485,7 +485,7 @@ export function createTasks(
         },
       }));
     let batch: Batch | undefined;
-    if (items.length) {
+    if (items.length && !run.steps[index + 1]?.draftReview) {
       const proposed = draft.parse({ items });
       replace(join(dir, "DRAFT.json"), JSON.stringify(proposed));
       batch = { ...proposed, phase: "preview", posted: [] };

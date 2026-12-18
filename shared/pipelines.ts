@@ -26,7 +26,7 @@ export const reaction = z.strictObject({
 const item = z.discriminatedUnion("kind", [
   step,
   z.strictObject({ kind: z.literal("parallel"), steps: z.array(step).min(2) }),
-  z.strictObject({ kind: z.literal("gate"), name, action: z.enum(["merge", "findings"]).optional() }),
+  z.strictObject({ kind: z.literal("gate"), name, action: z.enum(["merge", "findings", "submit-review"]).optional() }),
   z.strictObject({
     kind: z.literal("wait"),
     condition,
@@ -183,6 +183,13 @@ Read the live GitHub map, linked decisions and ticket. Verify native parentage a
         throw Error(`${id}: ready-to-merge must be immediately followed by a merge Gate`);
       if (item.kind === "gate" && item.action === "findings" && (!targets.length || p.items[i - 1]?.kind !== "step"))
         throw Error(`${id}: a findings Gate requires a keyed PR and an immediately preceding Step`);
+      const triage = p.items[i - 2];
+      if (
+        item.kind === "gate" &&
+        item.action === "submit-review" &&
+        !(previous?.kind === "step" && triage?.kind === "gate" && triage.action === "findings")
+      )
+        throw Error(`${id}: submit-review requires a findings Gate followed by a drafting Step`);
       if (item.kind === "wait") {
         if (item.condition === "issue-unblocked") {
           const candidates = Object.keys(p.params).filter(
@@ -317,9 +324,10 @@ function canonical(type: z.infer<typeof param>["type"], value: string, owner?: s
   throw Error(`Invalid ${type}: ${value}`);
 }
 
-function workspaceRepo(value: string, index: number, owner?: string) {
+function workspaceRepo(value: string, index: number, owner?: string, reviewTarget?: string) {
   if (!/^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\//i.test(value)) return repoPath(value, owner);
   const pr = canonical("pr", value);
+  if (!index && pr === reviewTarget) return pr.slice(0, pr.indexOf("#"));
   if (!index) throw Error("The primary repository cannot be a PR");
   return `https://github.com/${pr.replace("#", "/pull/")}`;
 }
@@ -352,7 +360,9 @@ export function resolveRequest(config: Config, pipeline: string, args: string[])
       return values[field] ?? "";
     });
   };
-  const repos = p.repos.map((repo, index) => workspaceRepo(render(repo), index, config.defaultOwner));
+  const review = Object.keys(key).find((k) => p.params[k]!.type === "pr");
+  const reviewTarget = review && key[review];
+  const repos = p.repos.map((repo, index) => workspaceRepo(render(repo), index, config.defaultOwner, reviewTarget));
   const pulls = new Set(entries.flatMap(([k, param]) => (param.type === "pr" && params[k] ? [params[k]] : [])));
   for (const repo of repos) if (repo.startsWith("https://")) pulls.add(canonical("pr", repo));
   const wayfinder: "chart" | "ticket" | undefined =
@@ -412,6 +422,7 @@ export function resolveRequest(config: Config, pipeline: string, args: string[])
           ...s,
           prompt: render(s.prompt),
           review: next?.kind === "gate" && next.action === "findings" ? true : undefined,
+          draftReview: next?.kind === "gate" && next.action === "submit-review" ? true : undefined,
           reviewRole:
             item.kind === "parallel" ? ("review" as const) : item === address ? ("address" as const) : undefined,
           skipHandoffs:
@@ -419,13 +430,12 @@ export function resolveRequest(config: Config, pipeline: string, args: string[])
           gate: next?.kind === "gate" ? next.name : undefined,
         }));
       });
-  const review = Object.keys(key).find((k) => p.params[k]!.type === "pr");
   const progress = { hold, remainingHolds };
   return {
     pipeline,
     params,
     key,
-    reviewTarget: review && key[review],
+    reviewTarget,
     pulls,
     repos,
     brief: render(p.brief),

@@ -7,11 +7,13 @@ export function FindingsGate({
   id,
   generation,
   findings,
+  draftReview,
   selections,
 }: {
   id: string;
   generation: number;
   findings: Finding[];
+  draftReview?: boolean;
   selections?: Selections;
 }) {
   const [choices, setChoices] = useState(() =>
@@ -82,12 +84,20 @@ export function FindingsGate({
         </>
       )}
       <button type="button" disabled={action.isPending} onClick={() => action.mutate()}>
-        {reply ? "Ask or refine" : count ? `Draft ${count} kept` : "Continue without posting"}
+        {reply
+          ? "Ask or refine"
+          : draftReview
+            ? `Draft review (${count} kept)`
+            : count
+              ? `Draft ${count} kept`
+              : "Continue without posting"}
       </button>
       {action.error && <p role="alert">{action.error.message}</p>}
     </div>
   );
 }
+
+const verdicts = { APPROVE: "Approve", REQUEST_CHANGES: "Request changes", COMMENT: "Comment" };
 
 export function Gate({ id, generation, batch, name }: { id: string; generation: number; batch: Batch; name?: string }) {
   const reconcile = batch.phase === "reconcile";
@@ -95,17 +105,24 @@ export function Gate({ id, generation, batch, name }: { id: string; generation: 
     (item) => !reconcile || (item.include && !batch.posted.some((p) => p.id === item.id)),
   );
   const [choices, setChoices] = useState(() =>
-    items.map(({ id, include, note }) => ({ id, include, note: note ?? "", result: "", url: "" })),
+    items.map(({ id, include, note, review }) => ({
+      id,
+      include,
+      event: review?.event,
+      note: note ?? "",
+      result: "",
+      url: "",
+    })),
   );
   const action = useMutation({
     mutationFn: (action: Decision["action"]) =>
       request(`/gate/${id}`, "POST", {
         generation,
         action,
-        items: choices.map(({ id, include, note, result, url }) =>
+        items: choices.map(({ id, include, note, result, url, event }) =>
           reconcile
             ? { id, include: result === "missing", url: result === "posted" ? url : undefined }
-            : { id, include, note },
+            : { id, include, note, event },
         ),
       }),
     onSettled: refresh,
@@ -131,7 +148,39 @@ export function Gate({ id, generation, batch, name }: { id: string; generation: 
               {item.id}: {item.target.kind} at {item.target.locator}
             </legend>
             {item.location && <code>{placement(item.location)}</code>}
+            {item.review && (
+              <>
+                <p>
+                  Reviewed commit: <code>{item.commit}</code>
+                </p>
+                <p>
+                  {reconcile ? "Submitted verdict" : "Recommended verdict"}: {verdicts[item.review.event]}
+                </p>
+                {!reconcile && (
+                  <label>
+                    Review action{" "}
+                    <select
+                      value={choice.event}
+                      onChange={(e) => edit({ event: e.target.value as keyof typeof verdicts })}
+                    >
+                      {Object.entries(verdicts).map(([event, label]) => (
+                        <option key={event} value={event}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                <h4>Review body</h4>
+              </>
+            )}
             <pre>{item.content}</pre>
+            {item.review?.comments.map((comment, index) => (
+              <div key={index}>
+                <code>{placement({ ...comment, startLine: comment.start_line })}</code>
+                <pre>{comment.body}</pre>
+              </div>
+            ))}
             <p>Why: {item.why}</p>
             {reconcile ? (
               <>
@@ -180,9 +229,11 @@ export function Gate({ id, generation, batch, name }: { id: string; generation: 
       ) : (
         <>
           <button type="button" disabled={action.isPending} onClick={() => action.mutate("approve")}>
-            {count
-              ? `${choices.some((c) => c.include && c.note.trim()) ? "Approve with edits" : "Approve"} (${count})`
-              : "Skip posting"}
+            {count && choices[0]?.event
+              ? `Submit review: ${verdicts[choices[0].event]}`
+              : count
+                ? `${choices.some((c) => c.include && c.note.trim()) ? "Approve with edits" : "Approve"} (${count})`
+                : "Skip posting"}
           </button>
           {batch.phase === "preview" && (
             <button type="button" disabled={action.isPending} onClick={() => action.mutate("send-back")}>

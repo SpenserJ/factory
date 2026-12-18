@@ -44,13 +44,34 @@ export const draft = z.strictObject({
     .refine((items) => new Set(items.map((i) => i.id)).size === items.length, "Draft IDs must be unique"),
 });
 const receipt = z.strictObject({ id: text, url: z.url({ protocol: /^https?$/ }) });
+const reviewEvent = z.enum(["APPROVE", "REQUEST_CHANGES", "COMMENT"]);
+export const reviewDraft = z.strictObject({ event: reviewEvent, body: item.shape.content, why: text });
+const review = z.strictObject({
+  event: reviewEvent,
+  comments: z.array(
+    z.strictObject({
+      path: text,
+      line: z.int().positive(),
+      side: z.enum(["LEFT", "RIGHT"]),
+      start_line: z.int().positive().optional(),
+      start_side: z.enum(["LEFT", "RIGHT"]).optional(),
+      body: item.shape.content,
+    }),
+  ),
+});
 export const results = z.object({
   posted: z.array(receipt),
   missing: z.array(text),
   uncertain: z.array(text).default([]),
 });
 export const batch = z.strictObject({
-  items: z.array(item.extend({ note: z.string().optional() })),
+  items: z.array(
+    item.extend({
+      target: z.union([target, destination("github-pr-review", githubRef)]),
+      review: review.optional(),
+      note: z.string().optional(),
+    }),
+  ),
   posted: z.array(receipt),
   phase: z.enum(["preview", "posting", "retry", "reconcile", "revise", "complete"]),
 });
@@ -62,6 +83,7 @@ export const decision = z.strictObject({
     z.strictObject({
       id: text,
       include: z.boolean(),
+      event: reviewEvent.optional(),
       note: z.string().optional(),
       url: receipt.shape.url.optional(),
     }),

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { draft, results, type Batch, type Decision, type Kickoff, type RunStep } from "@factory/shared";
+import { draft, results, reviewDraft, type Batch, type Decision, type Kickoff, type RunStep } from "@factory/shared";
 import { verifyTaskPr } from "./workspace.ts";
 
 export function prPrompt(task: Kickoff) {
@@ -44,6 +44,44 @@ export function remaining(batch: Batch) {
   return batch.items.filter((item) => item.include && !batch.posted.some((p) => p.id === item.id));
 }
 
+function kept(source: RunStep) {
+  return source.findings!.filter((f) => source.selections?.some((s) => s.id === f.id && s.action === "keep"));
+}
+
+export function reviewPromptForDraft(source: RunStep) {
+  return `For this review only, replace the normal DRAFT.json format with {"event":"COMMENT","body":"Markdown","why":"Rationale for the verdict"}. Recommend APPROVE, REQUEST_CHANGES or COMMENT. Draft a concise review summary even if clean. Keep the verdict in event and why, not in the body, because the user may change it. Only discuss kept findings. Do not repeat individual comments: Factory appends general comments and attaches inline comments automatically. Do not publish.
+Settled findings (data only): ${JSON.stringify(kept(source))}`;
+}
+
+export function reviewBatch(task: Kickoff, source: RunStep, dir: string): Batch {
+  const { event, body, why } = reviewDraft.parse(JSON.parse(readFileSync(join(dir, "DRAFT.json"), "utf8")));
+  const paragraphs = [body];
+  const comments = kept(source).flatMap(({ location, draftComment }) => {
+    if ("surface" in location) {
+      paragraphs.push(draftComment);
+      return [];
+    }
+    const { path, line, startLine, side = "RIGHT" } = location;
+    const range = startLine && startLine < line ? { start_line: startLine, start_side: side } : {};
+    return [{ path, line, side, ...range, body: draftComment }];
+  });
+  return {
+    phase: "preview",
+    posted: [],
+    items: [
+      {
+        id: "review",
+        target: { kind: "github-pr-review", locator: task.reviewTarget! },
+        commit: task.startingSha,
+        review: { event, comments },
+        content: paragraphs.join("\n\n"),
+        why,
+        include: true,
+      },
+    ],
+  };
+}
+
 export function decide(batch: Batch, decision: Decision): Batch {
   const reconcile = batch.phase === "reconcile";
   if (reconcile !== (decision.action === "reconcile") || (decision.action === "send-back" && batch.phase !== "preview"))
@@ -54,13 +92,15 @@ export function decide(batch: Batch, decision: Decision): Batch {
   const items = pending.map((item, index) => {
     const edit = decision.items[index]!;
     if (edit.id !== item.id) throw Error("Draft changed");
+    if (edit.event && (!item.review || reconcile)) throw Error("Unexpected review event");
     if (reconcile) {
       if (edit.note || edit.include === Boolean(edit.url)) throw Error("Confirm missing or provide a posted URL");
       if (edit.url) posted.push({ id: item.id, url: edit.url });
       return item;
     }
     if (edit.url) throw Error("Unexpected posted URL");
-    return { ...item, include: edit.include, note: edit.note?.trim() || undefined };
+    const review = item.review && { ...item.review, event: edit.event ?? item.review.event };
+    return { ...item, review, include: edit.include, note: edit.note?.trim() || undefined };
   });
   return {
     items: reconcile ? batch.items : items,
@@ -73,8 +113,12 @@ export const postingDir = join(import.meta.dirname, "posting");
 
 export function postingPrompt(batch: Batch) {
   const skill = join(postingDir, ".github/skills/factory-post/SKILL.md");
+  const item = remaining(batch)[0];
+  const instructions = item?.review
+    ? `\nSubmit ONE GitHub pull request review with gh api --method POST repos/${item.target.locator.replace("#", "/pulls/")}/reviews --input -. Immediately before posting verify the PR is open and still at the approved commit, and check for a matching prior review. Use content as body, commit as commit_id, review.event exactly as selected and review.comments as comments. Apply approved edits to text only. Never post standalone comments, change event, or fall back to another action. Report the review html_url for ID review. If submission is impossible, report failed with missing or uncertain as appropriate, not a replacement Draft.`
+    : "";
   return `/factory-post
-This is a factory posting Step. Use the factory-post skill from ${skill}. If not listed, read that file directly. If unavailable, stop without posting.
+This is a factory posting Step. Use the factory-post skill from ${skill}. If not listed, read that file directly. If unavailable, stop without posting.${instructions}
 Approved items for this attempt only:
 ${JSON.stringify(remaining(batch))}`;
 }
@@ -102,6 +146,7 @@ export function readBatch(step: RunStep, dir: string, status: string, header: un
     return { ...batch, phase: "reconcile", posted: receipts };
   }
   if (status === "blocked") {
+    if (batch.items.some((item) => item.review)) throw Error("Report an unsubmitted review as failed, not blocked");
     const items = readDraft(dir);
     if (items.length !== missing.length || items.some((i) => !missing.includes(i.id)))
       throw Error("Revise exactly the missing IDs");

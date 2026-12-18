@@ -48,6 +48,7 @@ function setup(t: TestContext, prompt = "/oas-review", following: object[] = [])
     const { id, workspace }: Run = JSON.parse((await queue()).stdout);
     const put = (file: string, value: unknown) => writeFileSync(join(workspace, file), JSON.stringify(value));
     put("findings", items);
+    put("draft", { event: "COMMENT", body: "Reviewed the API.", why: "No blockers." });
     put("resume", true);
     put("finish", "");
     const page = await (await browserContext(t)).newPage();
@@ -178,7 +179,112 @@ test("dropping the last Finding advances to the next Step without re-running rev
   assert.deepEqual(run.steps[0]!.selections, [{ id: "F1", action: "drop" }]);
 });
 
+const submitReview = [
+  { kind: "step", name: "compose", prompt: "/draft-review" },
+  { kind: "gate", name: "publish", action: "submit-review" },
+];
+
+const receipt = { id: "review", url: `${pr}#pullrequestreview-1` };
+const submitted = { status: "done", produced: [], posted: [receipt], missing: [] };
+
+function stubReview(home: string, run: Run, state: string, overrides = {}) {
+  const side = { repo: { full_name: "other/lib" } };
+  const pull = { number: 42, state: "open", base: side, head: { ...side, sha: run.startingSha } };
+  const review = { id: 1, user: { id: 7 }, commit_id: run.startingSha, state, ...overrides };
+  writeFileSync(
+    join(home, "gh"),
+    `#!/bin/sh
+case "$4" in
+  user) echo '{"id":7}' ;;
+  repos/other/lib/pulls/42) echo '${JSON.stringify(pull)}' ;;
+  repos/other/lib/pulls/42/reviews/1) echo '${JSON.stringify(review)}' ;;
+  *) exit 1 ;;
+esac
+`,
+  );
+}
+
+test("settled findings become one review with an overridable verdict and pinned inline comments", async (t) => {
+  const { home, start, cli } = setup(t, "/oas-review", submitReview);
+  const draftComment = "    first line\n    second line\n";
+  const { page, show, put, open } = await start([
+    { ...first, draftComment },
+    second,
+    { ...second, id: "F3", draftComment: "Dropped" },
+  ]);
+  await page.getByRole("group", { name: /^F2:/ }).getByLabel("Keep").check();
+  put("draft", { event: "COMMENT", body: "    example", why: "No blockers." });
+  await page.getByRole("button", { name: "Draft review (2 kept)" }).click();
+  await page.getByLabel("Review action").waitFor();
+  const preview = await show();
+  const item = preview.batch!.items[0]!;
+  assert.equal(item.content, "    example\n\nRename this.");
+  assert.equal(item.commit, preview.startingSha);
+  assert.deepEqual(item.review?.comments, [
+    { path: "api.yaml", line: 10, start_line: 8, side: "LEFT", start_side: "LEFT", body: draftComment },
+  ]);
+  assert.doesNotMatch(preview.steps[1]!.prompt, /Dropped/);
+  await cli("stop");
+  await open();
+  assert.deepEqual((await show()).batch?.items[0], item);
+  await page.getByLabel("Review action").selectOption("REQUEST_CHANGES");
+  const submit = page.getByRole("button", { name: "Submit review: Request changes" });
+  await submit.click();
+  await page
+    .getByRole("alert")
+    .filter({ hasText: /closed or changed/ })
+    .waitFor();
+  stubReview(home, preview, "CHANGES_REQUESTED");
+  put("report", submitted);
+  await submit.click();
+  await page.getByText("Run 1: done").waitFor();
+  const done = await show();
+  assert.equal(done.batch?.posted.length, 1);
+  assert.match(done.steps[2]!.prompt, /"event":"REQUEST_CHANGES"/);
+  assert.match(done.steps[2]!.prompt, /repos\/other\/lib\/pulls\/42\/reviews/);
+});
+
+test("a mismatched review needs a verified receipt before reconciliation can complete", async (t) => {
+  const { home, start } = setup(t, "/oas-review", submitReview);
+  const { page, show, put } = await start([]);
+  const submit = page.getByRole("button", { name: "Submit review: Comment" });
+  await submit.waitFor();
+  stubReview(home, await show(), "APPROVED");
+  put("report", submitted);
+  await submit.click();
+  await page.getByText(/Confirm uncertain posts/).waitFor();
+  const run = await show();
+  assert.equal(run.batch?.phase, "reconcile");
+  assert.deepEqual(run.batch.posted, []);
+  const reconcile = () =>
+    page.request.post(new URL(`/gate/${run.id}`, page.url()).href, {
+      data: { generation: run.generation, action: "reconcile", items: [{ ...receipt, include: false }] },
+    });
+  for (const mismatch of [{ user: { id: 8 } }, { commit_id: "b".repeat(40) }, { id: 2 }]) {
+    stubReview(home, run, "COMMENTED", mismatch);
+    assert.equal((await reconcile()).status(), 400);
+  }
+  stubReview(home, run, "COMMENTED");
+  assert.equal((await reconcile()).status(), 201);
+  await page.getByText("Run 1: done").waitFor();
+  assert.deepEqual((await show()).batch?.posted, [receipt]);
+});
+
 for (const items of [[], [second]]) {
+  test(`draft a review when ${items.length ? "all findings are dropped" : "clean"}`, async (t) => {
+    const { page, show } = await setup(t, "/oas-review", submitReview).start(items);
+    if (items.length) await page.getByRole("button", { name: "Draft review (0 kept)" }).click();
+    await page.getByLabel("Review action").selectOption("APPROVE");
+    await page.getByRole("button", { name: "Submit review: Approve" }).waitFor();
+    const item = (await show()).batch!.items[0]!;
+    assert.equal(item.content, "Reviewed the API.");
+    assert.deepEqual(item.review?.comments, []);
+    await page.getByLabel("Include", { exact: true }).uncheck();
+    await page.getByRole("button", { name: "Skip posting" }).click();
+    await page.getByText("Run 1: done").waitFor();
+    assert.deepEqual((await show()).batch?.posted, []);
+  });
+
   test(`no posts when ${items.length ? "all Findings are dropped" : "the review is clean"}`, async (t) => {
     const { page, show } = await setup(t, "/my-code-review").start(items);
     if (items.length) await page.getByRole("button", { name: "Continue without posting" }).click();

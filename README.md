@@ -85,7 +85,7 @@ Choose **Enable alerts** to allow browser notifications. Keep a connected page o
 
 Use `pnpm factory queue dev 'workflows#9'` to start immediately. Otherwise, creation waits until Start. Install the Suite's `workspaces` CLI with support for `WORKFLOWS_WORKSPACES_ROOT` and `list --json` on the daemon's PATH. Set `workspacesRoot` in the factory config to override `~/src/factory-workspaces`.
 
-The first `repos` entry must be a repository. The factory gives it a writable `factory/<id>` branch except in the built-in Wayfinder Pipelines. Later entries can be read-only repositories or GitHub PR URLs, including templates such as `["SpenserJ/workflows", "SpenserJ/factory", "{{.pr}}"]` with a `pr` parameter from another repo. If the Suite skips a requested PR, setup fails before launch. A Session can run `workspaces add <owner/repo>` at the Workspace root.
+The first `repos` entry must be a repository or a template resolving to the keyed Review target. The factory gives the primary repository a writable `factory/<id>` branch except in the built-in Wayfinder Pipelines. Later entries can be read-only repositories or GitHub PR URLs, including templates such as `["SpenserJ/workflows", "SpenserJ/factory", "{{.pr}}"]` with a `pr` parameter from another repo. If the Suite skips a requested PR, setup fails before launch. A Session can run `workspaces add <owner/repo>` at the Workspace root.
 
 Pass `--workspace /path/to/workspace` at queue or Start to adopt an existing Workspace. In the browser, leave the path blank to create a Workspace or supply an absolute path to adopt one. Review Tasks update the PR checkout even in adopted Workspaces.
 
@@ -117,13 +117,13 @@ Use `pnpm factory serve` for foreground operation. Otherwise the CLI starts the 
 
 ## Queue a Peer review
 
-Add this entry inside `pipelines` in `~/.config/factory/config.json` (or the config directory above). Use the PR's base repository in `repos`. Choose `/my-code-review` for code or `/oas-review` for OpenAPI in the Step prompt. Install the chosen skill in Copilot's normal environment and authenticate `gh` for github.com.
+Add this entry inside `pipelines` in `~/.config/factory/config.json` (or the config directory above). As the first `repos` entry, `{{.pr}}` selects the keyed Review target's base repository. In prompts it remains the PR URL. Choose `/my-code-review` for code or `/oas-review` for OpenAPI in the Step prompt. Install the chosen skill in Copilot's normal environment and authenticate `gh` for github.com.
 
 ```json
 {
   "review": {
     "params": { "pr": { "type": "pr" } },
-    "repos": ["SpenserJ/workflows"],
+    "repos": ["{{.pr}}"],
     "brief": "Review {{.pr}}",
     "items": [
       { "kind": "step", "name": "inspect", "prompt": "/my-code-review {{.pr}}" },
@@ -142,6 +142,21 @@ The `findings` action requires a keyed PR and goes immediately after the review 
 Choose **Keep** or **Drop** for each Finding, initially set to its recommendation. Entering **Ask or refine** notes sends all questions together when you submit the preview. The factory resumes the review Session when possible, otherwise starts fresh with the earlier files and feedback. Review the refreshed Findings and repeat as needed.
 
 **Draft** records the decisions and copies only kept `draftComment` text into a separate posting Gate. Line locations produce inline comments anchored to the reviewed commit; surfaces produce PR comments. Nothing posts until you approve. **Send back** reopens the review. If you drop everything, **Continue without posting** skips the Draft and posting Session.
+
+### Submit one GitHub review
+
+To group the comments into one review instead, append these two items immediately after the `findings` Gate:
+
+```json
+[
+  { "kind": "step", "name": "compose", "prompt": "Summarize the review and recommend a verdict." },
+  { "kind": "gate", "name": "publish", "action": "submit-review" }
+]
+```
+
+Once decisions are settled, `compose` drafts a body even for a clean review or when you drop everything. Its `DRAFT.json` uses `{"event":"COMMENT","body":"Review summary","why":"Reason for the recommendation"}` instead of an item list. Factory appends kept general comments to the body and attaches kept line comments to the reviewed commit. The rationale stays private.
+
+Choose **Approve**, **Request changes** or **Comment** before submitting. The agent's recommendation is preselected. Send the draft back for revision or uncheck **Include** to skip. Submission requires an open PR at the reviewed SHA and records one review permalink. If the head changed, skip posting and requeue the PR.
 
 ## Review posts
 
@@ -328,7 +343,7 @@ Use `{{.name}}` for params and Pipeline `vars`, and `{{template "name" .}}` for 
 
 - `step`: `name` (unique even ignoring case), `prompt`, optional `model` and `skipHandoffs` naming earlier Steps with their exact spelling.
 - `parallel`: `steps` containing two or more Steps.
-- `gate`: `name`, optional `action` of `merge`.
+- `gate`: `name`, optional `action` of `merge`, `findings` or `submit-review`.
 - `wait`: `condition` of `map-clear`, `issue-unblocked`, `merged`, `ci-passing` or `ready-to-merge`. PR conditions accept a `pr` reference. `merged` and `ready-to-merge` run reactions. Each declares an `event` (`ci-failed` or `review-feedback`), a `step` and optional nonnegative integer `debounce` in seconds.
 
 ## Pull request checks
