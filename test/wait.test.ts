@@ -444,6 +444,20 @@ test("stopping the daemon during approval keeps the Merge Gate for restart", asy
   assert.equal(calls().length, 2);
 });
 
+test("a CI notification repolls a ready Merge Gate without withdrawing it", async (t) => {
+  const { queue, until, emit, readiness } = readyWait(t);
+  const { id } = await queue("app#1");
+  const ready = await until(id, (r) => r.status === "gate");
+  await emit(id, "check:1", "ci-failed");
+  const kept = await until(id, () => true);
+  assert.equal(kept.status, "gate");
+  assert.equal(kept.generation, ready.generation);
+  readiness(head, false, true);
+  await emit(id, "check:2", "ci-failed");
+  const repair = await until(id, (r) => r.step === "repair.1");
+  assert.ok(repair.steps[1]!.prompt.includes(`${head}:test`));
+});
+
 test("merge Wait debounces across restart, serializes arrivals and keeps numbered Handoffs", async (t) => {
   const { cli, workspace, queue, until, time, emit, state, configure, readiness } = mergeWait(t);
   const { id } = await queue("app#1");

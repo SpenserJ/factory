@@ -315,7 +315,7 @@ export function createTasks(
     if (event.event === "ci-failed") {
       if (!hold.reactions?.some((r) => r.event === event.event)) throw Error("Reaction not configured");
       if (!hold.active && run.poll && !run.poll.failures)
-        saveRun({ ...run, status: "wait", poll: { ...run.poll, nextCheck: Date.now() } }, "event");
+        saveRun({ ...run, poll: { ...run.poll, nextCheck: Date.now() } }, "event");
       return true;
     }
     const next = enqueue(hold, event);
