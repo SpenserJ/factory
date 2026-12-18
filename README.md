@@ -76,6 +76,32 @@ Each Run keeps `BRIEF.md` and a shared `CONTRACT.md` under `.factory/runs/<runId
 
 Use `pnpm factory serve` for foreground operation. Otherwise the CLI starts the daemon on demand. `open --print` prints a single-use login URL valid for 60 seconds instead of launching the browser. Reopen after restart. `list` prints paused requests and Runs as JSON. `show <id>` includes current output. Stopping the daemon interrupts running Steps.
 
+## Queue a Peer review
+
+Add this entry inside `pipelines` in `~/.config/factory/config.json` (or the config directory above). Use the PR's base repository in `repos`. Choose `/my-code-review` for code or `/oas-review` for OpenAPI in the Step prompt. Install the chosen skill in Copilot's normal environment and authenticate `gh` for github.com.
+
+```json
+{
+  "review": {
+    "params": { "pr": { "type": "pr" } },
+    "repos": ["SpenserJ/workflows"],
+    "brief": "Review {{.pr}}",
+    "items": [
+      { "kind": "step", "name": "inspect", "prompt": "/my-code-review {{.pr}}" },
+      { "kind": "gate", "name": "triage", "action": "findings" }
+    ]
+  }
+}
+```
+
+Run `pnpm factory queue review https://github.com/SpenserJ/workflows/pull/123` with a real PR URL, then `pnpm factory open`. The factory refuses forks everywhere, with no opt-in or trust bypass. It checks PR parameters and PR checkouts against GitHub before setup, including when saving and starting paused requests. Missing or unverifiable head repositories stop the request. This does not sandbox Sessions or verify other files in an adopted Workspace.
+
+The `findings` action requires a keyed PR and goes immediately after the review Step. Without it, the usual Draft behavior applies. The Step writes `FINDINGS.json` as an array using the schema in the Run contract. The factory validates it, asks for up to two repairs, then shows Findings in rank order. A clean review continues automatically.
+
+Choose **Keep** or **Drop** for each Finding, initially set to its recommendation. Entering **Ask or refine** notes sends all questions together when you submit the preview. The factory resumes the review Session when possible, otherwise starts fresh with the earlier files and feedback. Review the refreshed Findings and repeat as needed.
+
+**Draft** records the decisions and copies only kept `draftComment` text into a separate posting Gate. Line locations produce inline comments anchored to the reviewed commit; surfaces produce PR comments. Nothing posts until you approve. **Send back** reopens the review. If you drop everything, **Continue without posting** skips the Draft and posting Session.
+
 ## Review posts
 
 A Step that proposes posts writes `DRAFT.json` alongside its `done` Handoff. This opens one Gate for the batch, closes the Session and holds the next Step, including across daemon restarts. To require a Draft, place `{ "kind": "gate", "name": "publish" }` immediately after the drafting Step.

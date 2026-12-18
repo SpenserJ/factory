@@ -9,6 +9,17 @@ import { loadConfig } from "@factory/shared/local"
 
 const execute = promisify(execFile)
 
+export async function checkPulls(pulls: Set<string>, signal: AbortSignal) {
+  for (const pr of pulls) {
+    const [repo, number] = pr.split("#")
+    const { stdout } = await execute("gh", ["api", "--hostname", "github.com", `repos/${repo}/pulls/${number}`],
+      { signal, timeout: 60000 })
+    const head = JSON.parse(stdout)?.head?.repo?.full_name
+    if (typeof head !== "string" || head.toLowerCase() !== repo)
+      throw Error(`Refusing fork or unverifiable PR: ${pr}`)
+  }
+}
+
 export async function reviewHead(cwd: string, pr: string, signal: AbortSignal) {
   const [repo, number] = pr.split("#")
   const git = async (...args: string[]) => (await execute("git", args, { cwd, signal })).stdout.trim()

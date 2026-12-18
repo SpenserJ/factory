@@ -2,6 +2,7 @@ import { z } from "zod"
 import { question } from "./questions.ts"
 import { batch, pendingGate } from "./posts.ts"
 import { trigger } from "./pipelines.ts"
+import { findings, selections } from "./findings.ts"
 
 const workspace = z.string().trim().min(1).optional()
 export const start = z.strictObject({ workspace: workspace.nullable() })
@@ -27,8 +28,10 @@ const attempt = z.strictObject({
   status, log: z.string(),
   handoff: z.string().optional(),
   batch: batch.optional(),
+  findings: findings.optional(), selections: selections.optional(),
 })
 const runStep = attempt.extend({
+  review: z.boolean().optional(),
   gate: z.string().optional(), feedback: z.string().optional(),
   name: z.string(), prompt: z.string(), originalPrompt: z.string(), model: z.string().optional(),
   skipHandoffs: z.array(z.string()).optional(), contract: z.string().optional(), folder: z.string(),
@@ -118,5 +121,5 @@ export function needs(run: Run) {
     run.status === "failed" ? "Failure" : run.status === "blocked" ? "Blocked" : undefined
   if (!kind) return []
   return [{ id: `${run.number}:${run.generation ?? 0}:${kind}:${gate?.phase ?? ""}`,
-    kind, count: gate?.items.length || 1 }] as const
+    kind, count: gate?.items.length || run.findings?.length || 1 }] as const
 }

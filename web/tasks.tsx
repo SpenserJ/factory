@@ -4,7 +4,7 @@ import { useMutation, useQuery } from "@tanstack/react-query"
 import { needs, pendingGate, type RequestRecord, type Run } from "@factory/shared"
 import { queryKey, refresh, request } from "./client.ts"
 import { Alerts } from "./alerts.tsx"
-import { Gate } from "./gate.tsx"
+import { FindingsGate, Gate } from "./gate.tsx"
 import { QuestionCard } from "./questions.tsx"
 import { Flowchart } from "./pipeline.tsx"
 import { ArchiveControls, AttemptHistory, RecoveryControls } from "./recovery.tsx"
@@ -103,6 +103,11 @@ function Card({ item, single, now }: { item: ReturnType<typeof classify>, single
         {!run ? <Controls task={task} /> : run.status === "done" ? <ArchiveControls run={run} /> :
           <RecoveryControls run={run} generation={generation} />}
         {run?.questions?.map(question => <QuestionCard key={question.id} run={run.id} question={question} />)}
+        {run?.status === "gate" && !!run.findings?.length && <>
+          {run.selections && <pre>{run.handoff}</pre>}
+          <FindingsGate key={generation} id={run.id} generation={generation}
+            findings={run.findings} selections={run.selections} />
+        </>}
         {run && gate && <Gate key={generation} id={run.id} generation={generation} batch={gate} name={current?.gate} />}
       </section>
     </div>

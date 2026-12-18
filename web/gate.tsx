@@ -1,7 +1,51 @@
 import { useState } from "react"
 import { useMutation } from "@tanstack/react-query"
-import type { Batch, Decision } from "@factory/shared"
+import { placement, reviewReply, type Batch, type Decision, type Finding, type Selections } from "@factory/shared"
 import { refresh, request } from "./client.ts"
+
+export function FindingsGate({ id, generation, findings, selections }: {
+  id: string, generation: number, findings: Finding[], selections?: Selections
+}) {
+  const [choices, setChoices] = useState(() => findings.map(f => {
+    const earlier = selections?.find(s => s.id === f.id)
+    return { id: f.id, keep: (earlier && earlier.action !== "ask" ? earlier.action : f.recommendation.action) === "keep", note: "" }
+  }))
+  const items: Selections = choices.map(({ id, keep, note }) => note.trim()
+    ? { id, action: "ask", note } : { id, action: keep ? "keep" : "drop" })
+  const reply = reviewReply(items)
+  const count = choices.filter(c => c.keep).length
+  const action = useMutation({
+    mutationFn: () => request(`/findings/${id}`, "POST", { generation, items }),
+    onSettled: refresh,
+  })
+  return <div className="question">
+    <h3>Review Findings</h3>
+    {findings.map((f, i) => {
+      const choice = choices[i]!
+      const edit = (change: Partial<typeof choice>) =>
+        setChoices(old => old.map((c, j) => j === i ? { ...c, ...change } : c))
+      return <fieldset key={f.id} disabled={action.isPending}>
+        <legend>{f.id}: {f.severity} · {f.title}</legend>
+        <code>{placement(f.location)}</code> · {f.category}
+        {f.priorUrl && <p><a href={f.priorUrl}>Previous comment</a></p>}
+        <pre>{f.body}</pre>
+        <p>Recommendation: {f.recommendation.action}. {f.recommendation.reason}</p>
+        <pre>{f.draftComment}</pre>
+        {["Keep", "Drop"].map(label => <label key={label}>
+          <input type="radio" name={`${id}-${f.id}`} disabled={!!choice.note.trim()}
+            checked={!choice.note.trim() && choice.keep === (label === "Keep")}
+            onChange={() => edit({ keep: label === "Keep" })} />{label}
+        </label>)}
+        <label>Ask or refine<textarea value={choice.note} onChange={e => edit({ note: e.target.value })} /></label>
+      </fieldset>
+    })}
+    {reply && <><h4>Preview reply</h4><pre>{reply}</pre></>}
+    <button disabled={action.isPending} onClick={() => action.mutate()}>
+      {reply ? "Ask or refine" : count ? `Draft ${count} kept` : "Continue without posting"}
+    </button>
+    {action.error && <p role="alert">{action.error.message}</p>}
+  </div>
+}
 
 export function Gate({ id, generation, batch, name }: {
   id: string, generation: number, batch: Batch, name?: string
@@ -29,6 +73,7 @@ export function Gate({ id, generation, batch, name }: {
         setChoices(old => old.map((c, j) => j === i ? { ...c, ...change } : c))
       return <fieldset key={item.id} disabled={action.isPending}>
         <legend>{item.id}: {item.target.kind} at {item.target.locator}</legend>
+        {item.location && <code>{placement(item.location)}</code>}
         <pre>{item.content}</pre>
         <p>Why: {item.why}</p>
         {reconcile ? <>

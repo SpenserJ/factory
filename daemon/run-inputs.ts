@@ -4,15 +4,16 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFi
 import { isAbsolute, join } from "node:path"
 import { recoverInputs, resolveRequest, type Kickoff, type RequestRecord, type Run, type RunStep } from "@factory/shared"
 import { loadConfig, runDir } from "@factory/shared/local"
-import { createWorkspace, reviewComments, reviewHead } from "./workspace.ts"
+import { checkPulls, createWorkspace, reviewComments, reviewHead } from "./workspace.ts"
 
-type Plan = Pick<RunStep, "name" | "prompt" | "model" | "skipHandoffs" | "gate" | "feedback">[]
+type Plan = Pick<RunStep, "name" | "prompt" | "model" | "skipHandoffs" | "gate" | "feedback" | "review">[]
 
 export async function runInputs(record: RequestRecord | Run, path: string | undefined, signal: AbortSignal,
   created: (workspace: string) => void, last?: Run, finished?: Run) {
   if (path !== undefined && !isAbsolute(path)) throw Error("Supply an absolute Workspace path")
   if ("status" in record) {
     const { kickoff, progress } = recoverInputs(record)
+    if (kickoff.reviewTarget) await checkPulls(new Set([kickoff.reviewTarget]), signal)
     kickoff.workspace = realpathSync(kickoff.workspace)
     const plan: Plan = record.steps.map(s => ({ ...s, prompt: s.originalPrompt }))
     return { kickoff, progress, plan }
@@ -29,6 +30,7 @@ export async function runInputs(record: RequestRecord | Run, path: string | unde
   const { repos, steps, reviewTarget, brief, key } = resolved
   if (JSON.stringify(key) !== JSON.stringify(record.key)) throw Error("Pipeline key changed")
   if (!steps?.length) throw Error("Kickoff requires a Pipeline of sequential Steps with at least one top-level Step")
+  await checkPulls(resolved.pulls, signal)
   const { workspace, repoName } = path ? { workspace: realpathSync(path), repoName: repos[0] }
     : await createWorkspace(record, repos, config.workspacesRoot, signal, created)
   function checkout(name: string) {

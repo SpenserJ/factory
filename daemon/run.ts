@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { parse, stringify } from "yaml"
-import { formatReply, questionsFile, runView, type Question,
+import { findings, formatReply, questionsFile, reviewReply, runView, type Question,
   type Decision, type RequestRecord, type Run, type RunStep } from "@factory/shared"
 import { decide, postingPrompt, readBatch, remaining } from "./posts.ts"
 import { runDir } from "@factory/shared/local"
@@ -20,6 +20,9 @@ Locators: github-issue and github-pr use owner/repo; github-pr-review-comment, g
 Read only the listed Handoffs. Consult their transcripts only for missing detail.
 Use the output directory in your prompt for these files:
 
+- For a Findings Gate only, override interactive walkthroughs and posting instructions. Use normal review mode, never CI mode. Write FINDINGS.json as an array (empty if none) and list every Finding in the Handoff. Example:
+  [{"id":"F1","severity":"High","rank":1,"category":"correctness","title":"Short title","location":{"path":"src/app.ts","line":12,"side":"RIGHT"},"body":"Why it matters","recommendation":{"action":"keep","reason":"Why keep or drop"},"draftComment":"Exact proposed Markdown"}]
+  Use stable unique F-number IDs, the skill's severity, rank 1 (highest) to 3, keep or drop, and optional priorUrl for repeats. Use positive lines, optional startLine and LEFT or RIGHT side, or {"surface":"API"} instead of a line location. Do not write DRAFT.json or publish.
 - Ask Questions with the native tool. If unavailable, write QUESTIONS.json, print the same numbered items and end the turn without a Handoff.
   Example: {"items":[{"id":"target","prompt":"Environment","options":[{"id":"stage","label":"Staging"}],"recommended":{"answer":"stage","reason":"Isolated"}}]}
   Only unique id and prompt are required per item. For multiSelect use an array of recommended answers. Always allow free text.
@@ -69,7 +72,7 @@ export async function prepare(record: RequestRecord | Run, path: string | undefi
   notify: (step: string, attempt: number, offset: number, text: string) => void, publish: (run: Run) => void,
   created: (workspace: string) => void, last?: Run, finished?: Run, decision?: Decision) {
   const previous = "status" in record ? record : undefined
-  const resuming = previous?.status === "wait"
+  const resuming = previous?.status === "wait" || (previous?.status === "gate" && !previous.findings)
   const { kickoff, progress, plan } = await runInputs(record, path, signal, created, last, finished)
   const { workspace, runId, brief, priorInputs } = kickoff
   const { hold, remainingHolds } = progress
@@ -80,25 +83,27 @@ export async function prepare(record: RequestRecord | Run, path: string | undefi
   writeFileSync(join(workspace, folder, "BRIEF.md"), `${brief}\n`)
   writeFileSync(join(workspace, folder, "CONTRACT.md"), contract)
   let start = previous?.steps.findIndex(s => s.name === previous.step) ?? 0
-  const revision = decision?.action === "send-back"
+  const refining = previous?.status === "gate" && previous.findings
+  const revision = decision?.action === "send-back" || !!refining
   const selection = previous?.batch && decision ? decide(previous.batch, decision) : undefined
   const posting = previous?.batch?.phase === "retry" ? { ...previous.batch, phase: "posting" as const }
     : revision ? undefined : selection
   if (posting && previous?.batch?.phase === "preview") {
     const source = plan[start]!
-    plan.splice(++start, 0, { ...source, name: `${source.name}.post`, gate: undefined })
+    plan.splice(++start, 0, { ...source, name: `${source.name}.post`, gate: undefined, review: undefined })
     if (hold) hold.after++
     for (const later of remainingHolds) later.after++
   }
   const steps = resuming ? structuredClone(previous.steps) : previous?.steps.slice(0, start) ?? []
-  for (const { name, prompt: original, model, skipHandoffs, gate, feedback: earlier } of plan.slice(steps.length)) {
+  for (const { name, prompt: original, model, skipHandoffs, gate, review, feedback: earlier } of plan.slice(steps.length)) {
     const batch = steps.length === start ? posting : undefined
     const prompt = batch ? postingPrompt(batch) : original
     const retry = name === previous?.step ? previous : undefined
     const attempts = [...retry?.attempts ?? []]
     if (retry) {
       const { sessionId, error, folder, status, log, handoff } = retry
-      attempts.push({ sessionId, error, folder, status, log, handoff, batch: retry.batch })
+      attempts.push({ sessionId, error, folder, status, log, handoff, batch: retry.batch,
+        findings: retry.findings, selections: retry.selections })
     }
     const suffix = retry ? `/${randomUUID()}` : ""
     const parent = `${folder}/steps${suffix}`
@@ -109,16 +114,20 @@ export async function prepare(record: RequestRecord | Run, path: string | undefi
     let message = [`Brief: ${brief}`, `\nStep prompt:\n${prompt}`,
       `\nFollow ${folder}/CONTRACT.md.`, `Output: ${dir}`, ...inputs, ...history].join("\n")
     const requiredGate = gate ?? (retry && revision ? "posts" : undefined)
-    if (requiredGate) message += `\nGate ${requiredGate} requires DRAFT.json with a done Handoff. Draft even explicitly requested PRs. Do not publish.`
+    if (review) message += `\nFindings Gate ${gate}: review ${kickoff.reviewTarget} at ${kickoff.startingSha}. Return FINDINGS.json with a done Handoff, not a Draft. Never post.`
+    else if (requiredGate) message += `\nGate ${requiredGate} requires DRAFT.json with a done Handoff. Draft even explicitly requested PRs. Do not publish.`
     else if (!batch) message += "\nThis is not a posting Step. Draft all posts except PR creation explicitly permitted by the contract."
     // Send-back feedback must survive a failed or blocked revision attempt, so it is kept on the Step.
-    const feedback = retry && revision ? `Revise DRAFT.json and write a new Handoff in the new output directory. Preserve earlier versions. Human selections and notes:\n${JSON.stringify(selection?.items)}\nPrevious Handoff:\n${retry.handoff}`
+    const feedback = retry && revision && review ?
+      `Answer each note in a new Handoff and rewrite the complete FINDINGS.json in the new output directory. Preserve earlier versions and IDs. Read ${retry.folder}/${name}/FINDINGS.json.\nPrevious Handoff:\n${retry.handoff}\nHuman notes:\n${refining ? reviewReply(retry.selections!) : JSON.stringify(selection?.items)}`
+      : retry && revision ? `Revise DRAFT.json and write a new Handoff in the new output directory. Preserve earlier versions. Human selections and notes:\n${JSON.stringify(selection?.items)}\nPrevious Handoff:\n${retry.handoff}`
       : retry && !batch ? earlier : undefined
     if (feedback) message += `\n${feedback}`
     if (retry && batch) message += `\nPrior results are not permission to repost. Only process the listed IDs.`
     else if (retry && !revision && retry.status === "blocked") message += `\nBlocker cleared. Previous Handoff:\n${retry.handoff}`
     else if (retry && !revision) message += `\nPrevious attempt failed: ${retry.error ?? retry.handoff}`
-    steps.push({ name, model, gate: requiredGate, feedback, batch, skipHandoffs, originalPrompt: prompt, prompt: message, folder: parent, attempts,
+    steps.push({ name, model, review, gate: requiredGate, feedback, batch, skipHandoffs, originalPrompt: prompt, prompt: message, folder: parent, attempts,
+      selections: review ? retry?.selections : undefined,
       status: "pending", log: join(runDir, `${runId}.${name}${suffix.replace("/", "-")}.jsonl`) })
   }
   let current = steps[start]!
@@ -160,7 +169,8 @@ export async function prepare(record: RequestRecord | Run, path: string | undefi
       ...progress, contract, prompt: step.originalPrompt, steps: structuredClone(steps),
       generation, folder: step.folder, attempts: step.attempts,
       step: step.name, log: step.log, sessionId: step.sessionId ?? "", error: step.error,
-      handoff: step.handoff, batch: step.batch, status: step.batch?.phase === "preview" ? "waiting" :
+      handoff: step.handoff, batch: step.batch, findings: step.findings, selections: step.selections,
+      status: step.batch?.phase === "preview" ? "waiting" :
         step.status === "pending" ? "running" : step.status,
     } })
   }
@@ -185,6 +195,12 @@ export async function prepare(record: RequestRecord | Run, path: string | undefi
         try {
           if (existsSync(file)) throw Error("Write either a Handoff or Questions, not both. Remove the other file.")
           const result = readHandoff(join(workspace, handoff))
+          if (step.review && result.status === "done") {
+            const dir = join(workspace, directory(step))
+            if (existsSync(join(dir, "DRAFT.json"))) throw Error("Remove DRAFT.json. Return Findings only.")
+            const items = findings.parse(JSON.parse(readFileSync(join(dir, "FINDINGS.json"), "utf8")))
+            return { status: result.status, handoff: result.handoff, findings: items.sort((a, b) => a.rank - b.rank) }
+          }
           const batch = readBatch(step, join(workspace, directory(step)), result.status, result.header)
           if (batch?.phase === "complete") {
             const produced = [...new Set([...result.header.produced, ...batch.posted.map(p => p.url)])]
@@ -195,7 +211,7 @@ export async function prepare(record: RequestRecord | Run, path: string | undefi
           return { status: result.status, handoff: result.handoff, batch }
         } catch (error) {
           if (repairs++ >= 2) throw error
-          message = `Repair ${handoff} or its Draft and end the turn. Do not repeat any external writes. Validation error: ${error}`
+          message = `Repair ${handoff} or its ${step.review ? "FINDINGS.json" : "Draft"} and end the turn. Do not repeat any external writes. Validation error: ${error}`
           transcript.push({ role: "Prompt", text: message })
           continue
         }
@@ -270,6 +286,7 @@ export async function prepare(record: RequestRecord | Run, path: string | undefi
           return controller.signal.aborted ? failed(snapshot(current), "Step stopped by user", true)
             : failed(snapshot(current), `Copilot Session failed: ${error}`)
         }
+        if (current.findings?.length) return { ...snapshot(current), status: "gate" }
         if (current.batch?.phase === "preview") return snapshot(current)
         if (current.status === "done" && hold?.after === i + 1) return held(current)
         const next = steps[i + 1]
