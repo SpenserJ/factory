@@ -6,7 +6,7 @@ Guidance for agents working on `SpenserJ/factory`. See `README.md` for what the 
 
 ### Feature PRs
 
-Lead the PR description with what changes for the user and why it helps. Before the demos, show how to use the feature and what result to expect. For new configuration options, include a minimal working example in the description, name the file and where the settings belong, explain defaults and what happens if omitted, and show how to verify the result.
+When opening or updating a feature PR, use the [PR template](.github/pull_request_template.md) even when supplying the body through `gh` or a skill.
 
 Before opening or updating a feature PR here, follow [PR demos](docs/agents/pr-demos.md) to capture and attach feature-specific screenshots and videos. Use `pnpm dev` for manual previews and `pnpm dev stop` to stop only that checkout's daemon. Reserve `pnpm factory` and `pnpm build` for the active instance.
 
