@@ -44,6 +44,22 @@ _Avoid_: checkpoint, approval, wait
 A point between Steps where a Pipeline pauses until an outside condition holds, such as a wayfinder map having no open tickets.
 _Avoid_: gate, hold
 
+**Trigger**:
+A standing rule that can initiate zero or more Tasks outside a Pipeline, for example when a Run succeeds or a scheduled time arrives.
+_Avoid_: Wait, reaction
+
+**Activation**:
+One occurrence of a Trigger. An Activation can wait for one eligible item or take up to a limit or all eligible items available now.
+_Avoid_: Run
+
+**Pool**:
+A source of eligible work for a Trigger, such as unblocked issues to implement or open PRs awaiting Peer review. The Pool determines whether selection requires a Claim.
+_Avoid_: queue
+
+**Claim**:
+An explicit reservation of work for a Task, such as assigning an implementation issue to yourself. Selecting a PR for Peer review does not require a Claim.
+_Avoid_: lock
+
 **Question**:
 A Session waiting mid-Step for the human's answer, such as a grilling question.
 _Avoid_: prompt, gate, notification
