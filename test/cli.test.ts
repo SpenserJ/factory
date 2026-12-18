@@ -1,8 +1,30 @@
 import assert from "node:assert/strict"
+import { spawn } from "node:child_process"
+import { once } from "node:events"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
 import test from "node:test"
-import { fixture } from "./fixture.ts"
+import { fixture, preview } from "./fixture.ts"
+
+test("preview help leaves startup to serve and first open seeds only once", { timeout: 30000 }, async t => {
+  const { cli, cwd, script } = preview(t)
+  await cli("--help")
+  assert.ok(!existsSync(join(cwd, ".factory-dev/token")))
+  const child = spawn(process.execPath, [script, "serve"], { cwd, signal: t.signal })
+  const exited = once(child, "exit")
+  const [message] = await Promise.race([once(child.stdout, "data"), exited])
+  assert.match(String(message), /Listening on/)
+  assert.deepEqual(JSON.parse((await cli("list")).stdout), [])
+  await cli("stop")
+  assert.equal((await exited)[0], 0)
+  await cli("open", "--print")
+  const [task] = JSON.parse((await cli("list")).stdout)
+  assert.equal(task.params.issue, "example/app#1")
+  await cli("remove", task.id)
+  await cli("stop")
+  await cli("open", "--print")
+  assert.deepEqual(JSON.parse((await cli("list")).stdout), [])
+})
 
 test("usage errors identify the problem and show relevant help before accessing daemon state", async t => {
   const { cli, env, home } = fixture(t)

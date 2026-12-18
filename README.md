@@ -76,6 +76,16 @@ Steps receive read-only references to the latest successful Run's Handoffs and `
 
 Review kickoff fetches `refs/pull/<number>/head` directly from the base repository named in the PR URL and records that SHA. It uses GitHub CLI's `git_protocol` for `github.com` (HTTPS by default). Even in an Adopted Workspace, it never changes or falls back to `origin`. A dirty checkout or failed fetch stops kickoff.
 
+## Preview a branch
+
+After `pnpm install`, run **`pnpm dev`** in the checkout you want to try. It builds and opens a dashboard labeled `dev` with a paused example Task on first use. Click Start to run a simulated Step. `pnpm dev queue --paused dev app#2` adds another. Use only disposable Workspaces: adopting a path still writes Run files there.
+
+`pnpm dev list` and `pnpm dev stop` target only this checkout. Reopen with `pnpm dev` for web changes. For daemon changes, run `pnpm dev stop` first. State, config and simulated Workspaces persist in `.factory-dev/`. Use separate worktrees for simultaneous branches.
+
+**`pnpm test`** and **`pnpm demo`** use disposable instances. Install `pnpm exec playwright install chromium` once, or run `pnpm exec playwright install ffmpeg` and set `CHROME_CHANNEL=chrome` for installed Chrome. `pnpm demo` records [feature scenarios](docs/agents/pr-demos.md) into a fresh ignored `pr-media/demo-*` folder without publishing them.
+
+Development and test builds use `.factory-dev/dist` and `dist/test`. Keep **`pnpm factory`** and **`pnpm build`** for the active instance: `pnpm build` replaces its `web/dist`, and `pnpm factory stop` interrupts its agents.
+
 ## Recover a Step
 
 The browser and `show <id>` flag a running Session after 15 minutes without agent output or tool activity. This does not stop it. Questions pause the timer until you reply. Copilot gets up to two chances to repair invalid output in the same Session. A malformed Handoff that remains invalid, a lost process or a daemon restart leaves a failed Step with a reason.

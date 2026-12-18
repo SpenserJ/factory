@@ -2,7 +2,8 @@ import { randomBytes } from "node:crypto"
 import { existsSync, readFileSync, unlinkSync } from "node:fs"
 import { createServer, type ServerResponse } from "node:http"
 import { input, resolveRequest, start, type Run } from "@factory/shared"
-import { host, loadConfig, origin, port, tokenPath } from "@factory/shared/local"
+import { pathToFileURL } from "node:url"
+import { home, host, loadConfig, origin, port, tokenPath } from "@factory/shared/local"
 import { cancelled, show } from "./run.ts"
 import { createTasks, replace } from "./tasks.ts"
 
@@ -13,7 +14,9 @@ const tickets = new Set<string>()
 const session = randomBytes(32).toString("hex")
 const cookie = `factory_${port}=${session}`
 const listeners = new Set<ServerResponse>()
-const web = new URL("../web/dist/", import.meta.url)
+const ui = process.env.FACTORY_UI
+const web = ui === "dev" ? pathToFileURL(`${home}/dist/`)
+  : new URL(ui === "test" ? "../dist/test/" : "../web/dist/", import.meta.url)
 
 function notify(data = "changed") {
   for (const stream of listeners) stream.write(`data: ${data}\n\n`)

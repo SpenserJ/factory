@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 const [command, arg, ...args] = process.argv.slice(2)
@@ -78,7 +78,7 @@ mkdirSync(root, { recursive: true })
 mkdirSync(join(root, ".workflows"))
 writeFileSync(join(root, ".workflows/workspace.json"), JSON.stringify({ defaultOwner: "example" }))
 if (existsSync(join(home, "reject"))) writeFileSync(join(root, "reject"), "")
-renameSync(join(seed, "example/app"), join(root, "app"))
+cpSync(join(seed, "example/app"), join(root, "app"), { recursive: true })
 const entries = [{ name: "app", role: "feature", ref: args[3] }]
 for (let i = 4; i < args.length && args[i] !== "--json"; i += 2) {
   assert.equal(args[i], "--include")
