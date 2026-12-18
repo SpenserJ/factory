@@ -62,7 +62,7 @@ export async function runInputs(
     const value = record.params[name] ?? "";
     return param.type === "pr" && value ? `https://github.com/${value.replace("#", "/pull/")}` : value;
   });
-  const resolved = resolveRequest(config, record.pipeline, args);
+  const resolved = resolveRequest(config, record.pipeline, args, record.inputsSnapshotted);
   if (resolved.wayfinder !== record.wayfinder) throw Error("Wayfinder configuration changed");
   const { repos, steps, reviewTarget, brief, key } = resolved;
   if (JSON.stringify(key) !== JSON.stringify(record.key)) throw Error("Pipeline key changed");

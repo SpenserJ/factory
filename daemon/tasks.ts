@@ -580,8 +580,9 @@ export function createTasks(
     if (existing && (pendingGate(existing.batch) || !["done", "failed", "cancelled"].includes(existing.status)))
       return "Run in progress";
     if (existing && workspace && workspace !== existing.workspace) return "Cannot replace a Task's Workspace";
-    const record = {
+    const record: RequestRecord = {
       id: existing?.id ?? activationId ?? randomUUID(),
+      inputsSnapshotted: activationId ? true : undefined,
       number: (existing?.number ?? 0) + 1,
       pipeline,
       params,

@@ -16,6 +16,7 @@ const request = z.strictObject({
   id: z.uuid(),
   pipeline: z.string(),
   params: z.record(z.string(), z.string()),
+  inputsSnapshotted: z.literal(true).optional(),
   key: z.record(z.string(), z.string()),
   reviewTarget: z.string().optional(),
   pulls: z.array(z.string().regex(/^[\w-]+\/[\w.-]+#[1-9]\d*$/)).optional(),
@@ -37,11 +38,19 @@ const activation = z.strictObject({
   trigger: z.string(),
   sourceRun: z.uuid(),
   rule: trigger,
+  order: z.int().nonnegative().optional(),
+  poll: z
+    .strictObject({
+      result: z.enum(["empty", "skipped", "error"]),
+      nextCheck: z.number(),
+      failures: z.int().nonnegative(),
+    })
+    .optional(),
   items: z.array(activationItem).optional(),
   selection: z.int().positive().optional(),
   task: z.uuid().optional(),
   ...recovery,
-  result: z.enum(["pending", "empty", "skipped", "accepted", "failed"]),
+  result: z.enum(["pending", "empty", "skipped", "accepted", "failed", "cancelled"]),
 });
 export type Activation = z.infer<typeof activation>;
 const status = z.enum(["running", "waiting", "done", "blocked", "failed", "cancelled", "gate", "wait"]);

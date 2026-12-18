@@ -98,11 +98,16 @@ const triggers = cli
   .command("triggers")
   .description("List Triggers and Activations")
   .action(() => print(api("GET", "/triggers")));
-triggers
-  .command("retry")
-  .description("Retry failed selections or failed items in an Activation")
-  .argument("<activation-id>")
-  .action((id) => print(api("POST", `/triggers/${encodeURIComponent(id)}/retry`)));
+for (const action of ["cancel", "retry"]) {
+  triggers
+    .command(`${action} <id>`)
+    .description(
+      action === "cancel"
+        ? "Cancel a pending or failed Activation"
+        : "Retry failed selections or failed items in an Activation",
+    )
+    .action((id) => print(api("POST", `/triggers/${encodeURIComponent(id)}/${action}`)));
+}
 cli
   .command("start")
   .description("Start a paused request")
