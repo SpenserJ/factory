@@ -35,7 +35,7 @@ function SessionOutput({ data, expanded }: { data?: Output; expanded: boolean })
   );
 }
 
-export function Flowchart({ run, expanded }: { run: Run; expanded: boolean }) {
+export function Flowchart({ run, expanded, anchor = run.id }: { run: Run; expanded: boolean; anchor?: string }) {
   const steps = run.steps ?? [{ ...run, name: run.step }];
   const generation = run.generation ?? run.attempts?.length ?? 0;
   const details = useQuery(outputQuery(run.id, generation));
@@ -47,7 +47,7 @@ export function Flowchart({ run, expanded }: { run: Run; expanded: boolean }) {
       {details.error && <p role="alert">{details.error.message}</p>}
       <ol aria-label="Pipeline">
         {steps.map((step) => (
-          <li key={step.name} id={`${run.id}-${step.name}`}>
+          <li key={step.name} id={`${anchor}-${step.name}`}>
             <h2>
               {step.name}: {step.status}
             </h2>
