@@ -10,6 +10,10 @@ export class CheckError extends Error {
 
 type Schedule = { nextCheck: number, failures: number }
 
+export function backoff(intervalSeconds: number | undefined, failures: number, retryAt = 0) {
+  return Math.max(Date.now() + (intervalSeconds ?? 60) * 1000 * 2 ** Math.min(failures, 5), retryAt)
+}
+
 // One check per durable snapshot. Saving a pending result schedules its successor.
 export async function schedule<T>(signal: AbortSignal, previous: Schedule | undefined,
   intervalSeconds: number | undefined, check: () => Promise<T>) {
@@ -23,8 +27,7 @@ export async function schedule<T>(signal: AbortSignal, previous: Schedule | unde
   } catch (error) {
     signal.throwIfAborted()
     const failures = (previous?.failures ?? 0) + 1
-    const delay = interval * 2 ** Math.min(failures, 5)
-    const nextCheck = Math.max(Date.now() + delay, error instanceof CheckError ? error.retryAt : 0)
+    const nextCheck = backoff(intervalSeconds, failures, error instanceof CheckError ? error.retryAt : 0)
     return { failures, nextCheck, error: String(error), result: "error" as const }
   }
   signal.throwIfAborted()

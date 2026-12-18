@@ -6,7 +6,7 @@ import { home } from "@factory/shared/local"
 import { failed, prepare, runDir } from "./run.ts"
 import { removeWorkspace } from "./workspace.ts"
 import { blockers } from "./blockers.ts"
-import { schedule } from "./scheduler.ts"
+import { backoff, schedule } from "./scheduler.ts"
 
 const file = join(home, "paused.json")
 
@@ -56,7 +56,10 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
         try {
           await kickoff({ ...advanced, step: next.name })
         } catch (error) {
-          if (!polling.aborted) saveRun({ ...run, poll: { ...poll, result: "error", error: `Cannot resume: ${error}` } })
+          if (polling.aborted) return
+          const failures = (run.poll?.failures ?? 0) + 1
+          saveRun({ ...run, poll: { result: "error", error: `Cannot resume: ${error}`, failures,
+            nextCheck: backoff(current.intervalSeconds, failures) } })
         }
       }
     }).catch(error => {
