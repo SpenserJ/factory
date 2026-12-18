@@ -20,6 +20,12 @@ function setup(t: TestContext) {
   }
   time(0)
   Object.assign(env, { NODE_OPTIONS: `--import=${new URL("clock.mjs", import.meta.url)}` })
+  writeFileSync(path("acli"), `#!/bin/sh
+cd "$FACTORY_HOME"
+echo "$*" >> calls
+cat jira
+test ! -f fail
+`, { mode: 0o700 })
   writeFileSync(path("gh"), `#!/bin/sh
 if test "$1" = config; then echo https; exit; fi
 cd "$FACTORY_HOME"
@@ -31,7 +37,7 @@ test ! -f fail
 `, { mode: 0o700 })
   function reply(...states: string[]) {
     const blockedBy = { totalCount: states.length, pageInfo: { hasNextPage: false },
-      nodes: states.map((state, i) => ({ state, id: String(i) })) }
+      nodes: states.map((state, i) => ({ state, id: String(i), number: i + 1, repository: { nameWithOwner: "example/lib" } })) }
     writeFileSync(path("response"), "HTTP/2.0 200 OK\r\n\r\n" +
       JSON.stringify({ data: { repository: { issue: { blockedBy } } } }))
   }
@@ -58,10 +64,11 @@ test("only confirmed native closure starts the waiting Run, never a paused reque
   const { id } = await queue("app#1")
   const blocked = await until(id, run => run.poll?.result === "blocked")
   assert.equal(blocked.poll?.nextCheck, epoch + 60000)
+  assert.deepEqual(blocked.poll?.blockers, ["example/lib#2"])
   assert.match(calls()[0]!, /blockedBy.*owner=example.*repo=app.*number=1/)
   reply("UNKNOWN")
   time(60)
-  await until(id, run => run.poll?.result === "unknown")
+  assert.equal((await until(id, run => run.poll?.result === "unknown")).poll?.blockers, undefined)
   writeFileSync(path("fail"), "")
   writeFileSync(path("response"), "HTTP/2.0 429 Too Many Requests\r\nRetry-After: 300\r\n\r\n{}")
   time(120)
@@ -148,8 +155,8 @@ test("partial reads cannot clear a terminal Wait and rate resets survive restart
   assert.equal(calls().length, 3)
 })
 
-test("validate the interval and bind only a required work-item; Jira stays held", async t => {
-  const { configure, queue, calls, until } = setup(t)
+test("validate the interval and poll the selected required Jira work-item", async t => {
+  const { configure, queue, calls, until, path } = setup(t)
   for (const intervalSeconds of [0, -1, 1.5]) {
     configure({ dev: { ...dev, items: [{ ...wait, intervalSeconds }, ...dev.items] } })
     await assert.rejects(queue("app#1"), /intervalSeconds/)
@@ -158,9 +165,52 @@ test("validate the interval and bind only a required work-item; Jira stays held"
   configure({ dev: { ...dev, params, items: [wait, ...dev.items] } })
   await assert.rejects(queue("app#1", "", "ABC-1"), /required work-item/)
   configure({ dev: { ...dev, params, items: [{ ...wait, issue: "target" }, ...dev.items] } })
+  writeFileSync(path("jira"), JSON.stringify({ key: "ABC-1", fields: { issuelinks: [] } }))
   const { id } = await queue("app#1", "", "ABC-1")
-  assert.equal((await until(id, run => run.status === "wait")).hold?.issue, "ABC-1")
-  assert.deepEqual(calls(), [])
+  await until(id, run => run.status === "done")
+  assert.deepEqual(calls(), ["jira workitem view ABC-1 --json --fields issuelinks"])
+})
+
+test("Jira resumes only after every blocker is Done and leaves paused requests alone", async t => {
+  const { cli, queue, calls, until, path, time, workspace } = setup(t)
+  const paused = JSON.parse((await cli("queue", "--paused", "dev", "ABC-2")).stdout)
+  const type = { inward: "is blocked by", outward: "blocks" }
+  const blocker = (key?: string, issue = "ABC-3") => ({ type, inwardIssue: { key: issue, fields: { status: { name: "Closed", statusCategory: { key } } } } })
+  function reply(issuelinks?: object[]) {
+    writeFileSync(path("jira"), JSON.stringify({ key: "ABC-1", fields: { issuelinks } }))
+  }
+  reply([blocker("done", "ABC-4"), blocker("indeterminate"), blocker("new", "ABC-5")])
+  const { id, runId } = await queue("ABC-1")
+  const held = await until(id, run => run.poll?.result === "blocked")
+  assert.equal(held.hold?.issue, "ABC-1")
+  assert.deepEqual(held.poll?.blockers, ["ABC-3", "ABC-5"])
+  assert.equal(held.sessionId, "")
+  reply([blocker()])
+  time(60)
+  await until(id, run => run.poll?.result === "unknown")
+  reply()
+  time(120)
+  await until(id, run => run.poll?.result === "unknown" && run.poll.nextCheck === epoch + 180000)
+  writeFileSync(path("fail"), "")
+  reply([])
+  time(180)
+  await until(id, run => run.poll?.result === "error")
+  await cli("stop")
+  renameSync(path("fail"), path("ok"))
+  reply([blocker("done"), { type, outwardIssue: {} }, { type: { inward: "relates to" }, inwardIssue: {} }])
+  time(299)
+  assert.equal((await until(id, run => run.status === "wait")).sessionId, "")
+  assert.ok(!existsSync(join(workspace, ".factory/runs", runId, "steps/implement")))
+  assert.equal(calls().length, 4)
+  time(300)
+  const done = await until(id, run => run.status === "done")
+  assert.equal(done.runId, runId)
+  assert.match(done.steps![0]!.handoff!, /No changes needed/)
+  const list = JSON.parse((await cli("list")).stdout)
+  assert.equal(list.length, 2)
+  assert.equal(list[1].id, paused.id)
+  assert.equal(list[1].status, undefined)
+  assert.equal(calls().length, 5)
 })
 
 test("a failed resume backs off and retries until the Run can start", async t => {

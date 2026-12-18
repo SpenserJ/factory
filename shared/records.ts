@@ -53,6 +53,7 @@ const progress = attempt.extend(position.shape).extend({
   triggerError: z.string().optional(),
   poll: z.strictObject({
     result: z.enum(["blocked", "unknown", "error"]), error: z.string().optional(),
+    blockers: z.array(z.string()).optional(),
     failures: z.int(), nextCheck: z.number(),
   }).optional(),
   archived: z.boolean().optional(),

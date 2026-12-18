@@ -36,7 +36,7 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
     checks.delete(run.id)
     const { hold: current, remainingHolds: later, steps } = run
     const issue = current?.issue
-    if (run.status !== "wait" || current?.label !== "issue-unblocked" || !issue?.includes("#") ||
+    if (run.status !== "wait" || current?.label !== "issue-unblocked" || !issue ||
         !later || !steps?.length || records.some(r => r.id === run.id && r.number > run.number)) return
     const controller = new AbortController()
     checks.set(run.id, controller)
@@ -44,7 +44,9 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
     void schedule(polling, run.poll, current.intervalSeconds, () => blockers(issue, polling)).then(async poll => {
       if (polling.aborted || runs.get(run.id) !== run) return
       if (poll.result !== "clear") {
-        saveRun({ ...run, poll: { ...poll, result: poll.result } })
+        saveRun({ ...run, poll: Array.isArray(poll.result)
+          ? { ...poll, result: "blocked", blockers: poll.result }
+          : { ...poll, result: poll.result } })
         return
       }
       const after = current.after
