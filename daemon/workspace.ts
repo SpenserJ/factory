@@ -29,7 +29,7 @@ export async function removeWorkspace(run: Run, force: boolean, signal: AbortSig
     const refusal = JSON.parse(error.stdout).error
     if (!refusal?.message) throw error
     const canForce = ["dirty-worktree", "unpushed-commits", "undeclared-content", "unconfirmed-content"].includes(refusal.reason)
-    return { message: String(refusal.message), canForce }
+    return { message: String(refusal.message), canForce, ...canForce && { reason: String(refusal.reason) } }
   })
 }
 

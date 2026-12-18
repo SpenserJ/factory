@@ -14,6 +14,10 @@ export function ArchiveControls({ run }: { run: Run }) {
   return <>
     {refusal ? <>
       <p role="alert">Workspace removal refused: {refusal.message}</p>
+      {refusal.reason?.endsWith("-content") && <p>
+        The Suite checks content before Git, so uncommitted changes and unpushed commits have not been checked.
+        Delete anyway skips those checks too.
+      </p>}
       {refusal.canForce && <button disabled={action.isPending} onClick={() => action.mutate("delete")}>Delete anyway</button>}
       <button disabled={action.isPending} onClick={() => action.mutate("keep")}>Keep Workspace</button>
       <button disabled={action.isPending} onClick={() => action.mutate("cancel")}>Cancel</button>

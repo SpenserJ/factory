@@ -5,7 +5,7 @@ import test from "node:test"
 import { chromium } from "playwright"
 import { fixture } from "./fixture.ts"
 
-for (const scenario of ["clean", "adopted", "redirected", "keep", "delete"]) {
+for (const scenario of ["clean", "adopted", "redirected", "keep", "delete", "content"]) {
   test(`archive a done Task: ${scenario}`, async t => {
     const { cli, home, suite, adopt } = fixture(t)
     suite()
@@ -30,6 +30,7 @@ for (const scenario of ["clean", "adopted", "redirected", "keep", "delete"]) {
     }
     const dirty = scenario === "keep" || scenario === "delete"
     if (dirty) writeFileSync(join(workspace, "dirty"), "")
+    if (scenario === "content") writeFileSync(join(workspace, "stray"), "")
     assert.equal((await post("delete")).status(), 409)
     await button("Confirm archive").click()
     if (scenario === "redirected") {
@@ -37,9 +38,14 @@ for (const scenario of ["clean", "adopted", "redirected", "keep", "delete"]) {
       assert.equal(await button("Delete anyway").count(), 0)
       await button("Keep Workspace").click()
     }
+    if (scenario === "content") {
+      await page.getByText(/unpushed commits have not been checked/).waitFor()
+      await button("Delete anyway").click()
+    }
     if (dirty) {
       const reason = page.getByRole("alert").filter({ hasText: /Uncommitted edits/ })
       await reason.waitFor()
+      assert.equal(await page.getByText(/have not been checked/).count(), 0)
       assert.doesNotMatch(readFileSync(removal, "utf8"), /--force/)
       const stale = JSON.parse((await cli("show", id)).stdout).archiveRefusal.id
       await page.reload()
@@ -53,8 +59,8 @@ for (const scenario of ["clean", "adopted", "redirected", "keep", "delete"]) {
       await button(scenario === "keep" ? "Keep Workspace" : "Delete anyway").click()
     }
     await page.getByText("No paused Tasks").waitFor()
-    assert.equal(existsSync(workspace), !["clean", "delete"].includes(scenario))
-    assert.equal(existsSync(removal), dirty || scenario === "clean")
+    assert.equal(existsSync(workspace), !["clean", "delete", "content"].includes(scenario))
+    assert.equal(existsSync(removal), dirty || ["clean", "content"].includes(scenario))
     await cli("stop")
     assert.deepEqual(JSON.parse((await cli("list")).stdout), [])
     assert.equal(JSON.parse((await cli("show", id)).stdout).archived, true)

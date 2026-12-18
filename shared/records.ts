@@ -25,7 +25,9 @@ const runStep = attempt.extend({
 export type RunStep = z.infer<typeof runStep>
 export const runSchema = request.extend(attempt.shape).extend({
   archived: z.boolean().optional(),
-  archiveRefusal: z.strictObject({ id: z.uuid(), message: z.string(), canForce: z.boolean() }).optional(),
+  archiveRefusal: z.strictObject({
+    id: z.uuid(), message: z.string(), canForce: z.boolean(), reason: z.string().optional(),
+  }).optional(),
   workspace: z.string(), startingSha: z.string(), step: z.string(),
   contract: z.string().optional(),
   steps: z.array(runStep).optional(), generation: z.int().optional(),

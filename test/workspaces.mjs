@@ -21,6 +21,10 @@ if (command === "remove") {
   assert.ok(catalog.some(w => w.root === root))
   assert.deepEqual(args.slice(0, 2), ["--yes", "--json"])
   writeFileSync(join(home, "removal"), JSON.stringify(args), { flag: "a" })
+  if (existsSync(join(root, "stray")) && !args.includes("--force")) {
+    console.log(JSON.stringify({ error: { message: "Undeclared content: stray", reason: "undeclared-content" } }))
+    process.exit(1)
+  }
   if (existsSync(join(root, "dirty")) && !args.includes("--force")) {
     console.log(JSON.stringify({ error: { message: "Uncommitted edits in app", reason: "dirty-worktree" } }))
     process.exit(1)

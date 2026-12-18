@@ -95,7 +95,8 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
         let failure
         try {
           if ([...starting.values()].some(path => contains(run.workspace, path)) ||
-              [...records, ...runs.values()].some(other => other.id !== run.id && contains(run.workspace, other.workspace)))
+              [...records, ...runs.values()].some(other => other.id !== run.id && !("archived" in other && other.archived) &&
+                contains(run.workspace, other.workspace)))
             throw Error("Another Task uses this Workspace")
           failure = await removeWorkspace(run, action === "delete", signal)
         } catch (error) {
