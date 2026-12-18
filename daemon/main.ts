@@ -6,6 +6,7 @@ import { decision, input, pendingGate, resolveRequest, start, type Run } from "@
 import { home, host, loadConfig, origin, port, tokenPath } from "@factory/shared/local"
 import { cancelled, show } from "./run.ts"
 import { createTasks, replace } from "./tasks.ts"
+import { createTriggers } from "./triggers.ts"
 
 const token = randomBytes(32).toString("hex")
 const active = new Map<string, { answer(id: string, body: unknown): boolean, stop(cancel?: boolean): Promise<Run> }>()
@@ -24,7 +25,11 @@ function notify(data = "changed") {
 
 const tasks = createTasks(notify, shutdown.signal, (id, session, saveRun) => {
   const finished = session.execute().then(run => {
-    if (!shutdown.signal.aborted) saveRun(run)
+    if (!shutdown.signal.aborted) {
+      if (run.status === "done") triggers.observe(run)
+      saveRun(run)
+      if (run.activations) triggers.schedule(run)
+    }
     return run
   }).finally(() => active.delete(id))
   void finished.catch(console.error)
@@ -33,6 +38,8 @@ const tasks = createTasks(notify, shutdown.signal, (id, session, saveRun) => {
     return finished
   } })
 })
+
+const triggers = createTriggers(tasks, shutdown.signal)
 
 function stop() {
   for (const session of active.values()) void session.stop().catch(console.error)
@@ -87,6 +94,7 @@ const server = createServer(async (req, res) => {
     }
     if (method === "GET" && url === "/paused") return send(200, tasks.paused())
     if (method === "GET" && url === "/tasks") return send(200, tasks.list())
+    if (cli && method === "GET" && url === "/triggers") return send(200, triggers.list())
     if (method === "GET" && url?.startsWith("/runs/")) {
       const run = tasks.run(url.slice(6))
       if (run) return send(200, { ...show(run), history: tasks.history(run.id) })
@@ -154,8 +162,8 @@ const server = createServer(async (req, res) => {
         return send(201, await tasks.kickoff(record, start.parse(JSON.parse(body)).workspace))
       }
       const { pipeline, args, workspace } = input.parse(JSON.parse(body))
-      const { params, key } = resolveRequest(loadConfig(), pipeline, args)
-      const result = tasks.queue({ pipeline, params, key, workspace }, url === "/paused")
+      const { params, key, reviewTarget } = resolveRequest(loadConfig(), pipeline, args)
+      const result = tasks.queue({ pipeline, params, key, workspace, reviewTarget }, url === "/paused")
       if (typeof result === "string") return send(409, result)
       return send(201, result instanceof Promise ? await result : result)
     }
@@ -172,6 +180,7 @@ const server = createServer(async (req, res) => {
 
 server.listen(port, "127.0.0.1", () => {
   tasks.restore()
+  for (const run of tasks.allRuns()) if (run.activations) triggers.schedule(run)
   replace(tokenPath, token)
   process.once("SIGINT", stop)
   process.once("SIGTERM", stop)

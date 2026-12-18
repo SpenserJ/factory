@@ -40,7 +40,7 @@ async function queue(pipeline: string, args: string[], paused: boolean, workspac
     const rl = createInterface({ input: process.stdin, output: process.stderr })
     try {
       for (const [i, [name, param]] of Object.entries(config.pipelines[pipeline]!.params).entries())
-        if (param.required && !args[i]?.trim()) args[i] = await rl.question(`${name}: `)
+        if (param.required && !param.default && !args[i]?.trim()) args[i] = await rl.question(`${name}: `)
     } finally {
       rl.close()
     }
@@ -74,6 +74,7 @@ cli.command("open").description("Open the dashboard")
   })
 cli.command("stop").description("Stop the daemon").action(() => print(api("POST", "/stop")))
 cli.command("list").description("List paused requests and Runs").action(() => print(api("GET", "/tasks")))
+cli.command("triggers").description("List Triggers and Activations").action(() => print(api("GET", "/triggers")))
 cli.command("start").description("Start a paused request")
   .argument("<id>", "Paused request ID")
   .addOption(workspaceOption())

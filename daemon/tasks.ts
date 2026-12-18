@@ -44,8 +44,12 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
     runs.set(run.id, run)
   }
 
-  function saveRun(run: Run) {
+  function persist(run: Run) {
     replace(join(runDir, `${run.runId ?? run.id}.json`), JSON.stringify(run))
+  }
+
+  function saveRun(run: Run) {
+    persist(run)
     remember(run)
     notify()
   }
@@ -126,17 +130,19 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
     }
   }
 
-  function queue({ pipeline, params, key, workspace }: Omit<RequestRecord, "id" | "number">, pause: boolean) {
+  function queue({ pipeline, params, key, workspace, reviewTarget }: Omit<RequestRecord, "id" | "number">,
+    pause: boolean, activationId?: string) {
     const matches = (r: RequestRecord) => r.pipeline === pipeline && JSON.stringify(r.key) === JSON.stringify(key)
     if ([...starting.keys()].some(matches)) return "Run in progress"
     const pending = records.find(matches)
     if (pending) return `Already paused: ${pending.id}`
     const existing = [...runs.values()].find(run => !run.archived && matches(run))
+    if (activationId && existing) return "Task already exists"
     if (existing && archiving.has(existing.workspace)) return "Workspace is being archived"
     if (existing && (pendingGate(existing.batch) || !["done", "failed", "cancelled"].includes(existing.status))) return "Run in progress"
     if (existing && workspace && workspace !== existing.workspace) return "Cannot replace a Task's Workspace"
-    const record = { id: existing?.id ?? randomUUID(), number: (existing?.number ?? 0) + 1,
-      pipeline, params, key, workspace: existing?.workspace ?? workspace, workspaceOwnership: existing?.workspaceOwnership }
+    const record = { id: existing?.id ?? activationId ?? randomUUID(), number: (existing?.number ?? 0) + 1,
+      pipeline, params, key, reviewTarget, workspace: existing?.workspace ?? workspace, workspaceOwnership: existing?.workspaceOwnership }
     if (!pause) return kickoff(record)
     save([...records, record])
     return record
@@ -164,7 +170,17 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
       .filter(r => r.number > (runs.get(r.id)?.number ?? 0)) : []
   }
 
+  function allRuns() {
+    return [...runs.values(), ...[...history.values()].flat()]
+  }
+
   return {
+    allRuns,
+    saveActivations(run: Run) {
+      const latest = runs.get(run.id)
+      persist(latest?.number === run.number ? latest : run)
+    },
+    reservations: () => [...starting.keys(), ...records, ...allRuns()],
     restore, queue, remove, kickoff, archive, saveRun, isStarting,
     paused: () => records,
     list: () => [

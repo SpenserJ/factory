@@ -102,6 +102,46 @@ Steps receive read-only references to the latest successful Run's Handoffs and `
 
 Review kickoff fetches `refs/pull/<number>/head` directly from the base repository named in the PR URL and records that SHA. It uses GitHub CLI's `git_protocol` for `github.com` (HTTPS by default). Even in an Adopted Workspace, it never changes or falls back to `origin`. A dirty checkout or failed fetch stops kickoff.
 
+## Queue Peer review after a successful Run
+
+Add a `review` entry to `pipelines`, for example:
+
+```json
+{
+  "review": {
+    "params": {
+      "change": { "type": "pr" },
+      "scope": { "type": "string" },
+      "style": { "type": "string", "default": "brief" }
+    },
+    "key": ["change"],
+    "repos": ["SpenserJ/workflows"],
+    "brief": "Review {{.change}}",
+    "items": [{ "kind": "step", "name": "inspect", "prompt": "Produce a {{.style}} review of {{.scope}} for {{.change}}. Do not post." }]
+  }
+}
+```
+
+Add this top-level `triggers` entry alongside `pipelines`:
+
+```json
+{
+  "triggers": {
+    "nextReview": {
+      "source": { "pipeline": "dev", "repo": "SpenserJ/workflows", "inputs": { "issue": "SpenserJ/workflows#9" } },
+      "repo": "SpenserJ/workflows",
+      "target": { "pipeline": "review", "pr": "change", "inputs": { "scope": "all changes" } }
+    }
+  }
+}
+```
+
+The daemon validates the entire configuration at completion. Each matching rule fires once per successful Run, including Runs underway when enabled, never past successes. Omit `source.repo` (the resolved primary Workspace repository) or `source.inputs` (exact canonical values) to remove those filters. The separate `repo` names the PR Pool. `target.pr` must name a required `pr` input in the target key. Supply other required inputs as literals or parameter defaults. Defaults also apply to omitted or blank manual queue arguments. Trigger values are never evaluated or prompted for.
+
+With `gh` authenticated on github.com, the daemon scans oldest first across all open PRs, without assigning or requiring a review request. It excludes drafts, forks, your PRs, your submitted non-dismissed reviews and any PR already keyed for review, including paused, failed and archived Tasks across Pipelines. Use manual queueing for re-review.
+
+`pnpm factory triggers` prints configured rules and Activations as JSON. Combine `rule.repo` and `selection` (PR number) to identify the PR. `pending` work resumes after restart. An `empty` scan ends immediately; a selection that loses eligibility on recheck is `skipped`, not replaced. Removing a rule also skips its pending Activations, with an `error` saying so. Read failures report `failed` and `error`. An `accepted` Activation links to `task`, even if setup leaves a paused request or its Run later fails. Inspect it with `list` or `show <id>`.
+
 ## Preview a branch
 
 After `pnpm install`, run **`pnpm dev`** in the checkout you want to try. It builds and opens a dashboard labeled `dev` with a paused example Task on first use. Click Start to run a simulated Step. `pnpm dev queue --paused dev app#2` adds another. Use only disposable Workspaces: adopting a path still writes Run files there.

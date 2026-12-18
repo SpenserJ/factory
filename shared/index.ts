@@ -1,4 +1,4 @@
-export { parseConfig, resolveRequest } from "./pipelines.ts"
+export { parseConfig, resolveRequest, reviewRequest } from "./pipelines.ts"
 export { draft, decision, pendingGate, results, type Batch, type Decision } from "./posts.ts"
 export { answers, formatReply, questionsFile, type Answers, type Question } from "./questions.ts"
-export { input, paused, runSchema, start, type RequestRecord, type Run, type RunStep } from "./records.ts"
+export { input, paused, runSchema, start, type Activation, type RequestRecord, type Run, type RunStep } from "./records.ts"

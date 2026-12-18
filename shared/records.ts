@@ -1,6 +1,7 @@
 import { z } from "zod"
 import { question } from "./questions.ts"
 import { batch } from "./posts.ts"
+import { trigger } from "./pipelines.ts"
 
 const workspace = z.string().trim().min(1).optional()
 export const start = z.strictObject({ workspace: workspace.nullable() })
@@ -12,7 +13,14 @@ const request = z.strictObject({
   error: z.string().optional(),
   id: z.uuid(), pipeline: z.string(), params: z.record(z.string(), z.string()),
   key: z.record(z.string(), z.string()),
+  reviewTarget: z.string().optional(),
 })
+const activation = z.strictObject({
+  id: z.uuid(), trigger: z.string(), sourceRun: z.uuid(), rule: trigger,
+  selection: z.int().positive().optional(), task: z.uuid().optional(), error: z.string().optional(),
+  result: z.enum(["pending", "empty", "skipped", "accepted", "failed"]),
+})
+export type Activation = z.infer<typeof activation>
 const status = z.enum(["running", "waiting", "done", "blocked", "failed", "cancelled", "gate", "wait"])
 const attempt = z.strictObject({
   sessionId: z.string(), error: z.string().optional(), folder: z.string().optional(),
@@ -29,6 +37,9 @@ const runStep = attempt.extend({
 export type RunStep = z.infer<typeof runStep>
 export const runSchema = request.extend(attempt.shape).extend({
   runId: z.uuid().optional(),
+  primaryRepo: z.string().optional(),
+  activations: z.array(activation).optional(),
+  triggerError: z.string().optional(),
   priorInputs: z.array(z.string()).optional(),
   hold: z.strictObject({ kind: z.enum(["gate", "wait"]), label: z.string(), after: z.int() }).optional(),
   archived: z.boolean().optional(),
