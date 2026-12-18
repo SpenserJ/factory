@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import { useEffect } from "react"
 import { useMutation, useQuery } from "@tanstack/react-query"
 import type { RequestRecord, Run } from "@factory/shared"
@@ -36,7 +37,7 @@ export function Tasks() {
     return () => events.close()
   }, [])
   return <>
-    <header>Software Factory</header>
+    <header>Software Factory{import.meta.env.MODE === "production" ? "" : ` / ${import.meta.env.MODE}`}</header>
     <h1>Tasks</h1>
     {queue.error && <p role="alert">{queue.error.message}</p>}
     {queue.isPending && <p>Loading...</p>}
