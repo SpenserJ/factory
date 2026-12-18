@@ -16,8 +16,11 @@ const finding = z.strictObject({
   draftComment: z.string().refine(value => value.trim().length > 0),
   priorUrl: z.url({ protocol: /^https?$/ }).optional(),
 })
-export const findings = z.array(finding).refine(items => new Set(items.map(i => i.id)).size === items.length,
-  "Finding IDs must be unique")
+function uniqueIds(items: { id: string }[]) {
+  return new Set(items.map(i => i.id)).size === items.length
+}
+export const findings = z.array(finding).refine(uniqueIds, "Finding IDs must be unique")
+export const devFindings = z.array(finding.omit({ draftComment: true })).refine(uniqueIds, "Finding IDs must be unique")
 export type Finding = z.infer<typeof finding>
 
 export const selections = z.array(z.discriminatedUnion("action", [

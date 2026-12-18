@@ -11,6 +11,7 @@ import { pendingQuestions } from "./questions.ts"
 import { runInputs } from "./run-inputs.ts"
 import { mapRef, planningPost, planningRules, validatePlanning } from "./wayfinder.ts"
 import { activityClock } from "./activity.ts"
+import { reviewPrompt, validateReview } from "./reviews.ts"
 import type { SessionNotification } from "@agentclientprotocol/sdk"
 
 const development = `Never merge. You may push only the Task's own feature branch. Never change ticket status or perform Pipeline bookkeeping; declared bookkeeping belongs to the factory.
@@ -48,18 +49,28 @@ function changes({ update }: SessionNotification) {
   }))
 }
 
-export function failed(run: Run, error: string, stopped?: true): Run {
+function failureHandoff(workspace: string, folder: string, name: string, error: string) {
   const handoff = `---\nstatus: failed\nproduced: []\n---\n## Produced\nNo verified output\n## Decisions and why\n${error}\n## Open items\nRetry the Step.\n`
   try {
-    const dir = join(run.workspace, run.folder ?? `.factory/${run.id}`, run.step)
+    const dir = join(workspace, folder, name)
     mkdirSync(dir, { recursive: true })
     writeFileSync(join(dir, "FAILED.md"), handoff)
   } catch (err) {
     console.error(err)
   }
+  return handoff
+}
+
+export function failed(run: Run, error: string, stopped?: true): Run {
+  const handoff = failureHandoff(run.workspace, run.folder ?? `.factory/${run.id}`, run.step, error)
   const batch = run.batch?.phase === "posting" ? { ...run.batch, phase: "reconcile" as const } : run.batch
   const result = { status: "failed" as const, error, handoff, batch }
-  const steps = run.steps.map(step => step.name === run.step ? { ...step, ...result } : step)
+  const steps = run.steps.map(step => {
+    if (step.name === run.step) return { ...step, ...result }
+    if (step.reviewRole === "review" && ["running", "waiting"].includes(step.status))
+      return { ...step, ...result, handoff: failureHandoff(run.workspace, step.folder, step.name, error) }
+    return step
+  })
   return { ...run, steps, questions: undefined, stalled: undefined, stopped, ...result }
 }
 
@@ -94,29 +105,38 @@ export async function prepare(record: RequestRecord | Run, path: string | undefi
   if (posting && kickoff.wayfinder) validatePlanning(kickoff, posting, true)
   if (posting && previous?.batch?.phase === "preview") {
     const source = plan[start]!
-    plan.splice(++start, 0, { ...source, name: `${source.name}.post`, gate: undefined, review: undefined })
+    plan.splice(++start, 0, { ...source, name: `${source.name}.post`, gate: undefined, review: undefined, reviewRole: undefined })
     if (hold) hold.after++
     for (const later of remainingHolds) later.after++
   }
+  if (plan[start]?.reviewRole === "review") start = plan.findIndex(s => s.reviewRole === "review")
   const steps = resuming ? structuredClone(previous.steps) : previous?.steps.slice(0, start) ?? []
-  for (const { name, prompt: original, model, skipHandoffs, gate, review, feedback: earlier } of plan.slice(steps.length)) {
+  for (const { name, prompt: original, model, skipHandoffs, gate, review, feedback: earlier, reviewRole } of plan.slice(steps.length)) {
     const batch = steps.length === start ? posting : undefined
     const prompt = batch ? postingPrompt(batch) + (kickoff.wayfinder ? `\n${planningPost(kickoff, batch)}` : "") : original
-    const retry = name === previous?.step ? previous : undefined
+    const prior = previous?.steps[steps.length]
+    if (reviewRole === "review" && prior?.status === "done") {
+      steps.push(prior)
+      continue
+    }
+    const retry = reviewRole === "review" && prior && prior.status !== "pending" ? prior :
+      name === previous?.step ? previous : undefined
     const attempts = [...retry?.attempts ?? []]
-    if (retry) {
+    if (retry && retry.status !== "pending") {
       const { sessionId, error, folder, status, log, handoff } = retry
-      attempts.push({ sessionId, error, folder, status, log, handoff, batch: retry.batch,
+      attempts.push({ sessionId: sessionId ?? "", error, folder, status, log, handoff, batch: retry.batch,
         findings: retry.findings, selections: retry.selections })
     }
     const suffix = retry ? `/${randomUUID()}` : ""
     const parent = `${folder}/steps${suffix}`
     const dir = `${parent}/${name}`
-    const inputs = steps.filter(s => !skipHandoffs?.includes(s.name.split(".")[0]!))
+    const inputs = reviewRole === "review" ? [] : steps.filter(s => !skipHandoffs?.includes(s.name.split(".")[0]!))
       .map(s => `Read ${directory(s)}/HANDOFF.md (optional: ${directory(s)}/TRANSCRIPT.md)`)
-    const history = priorInputs.filter(path => !skipHandoffs?.some(name => path.includes(`/${name}/`) || path.includes(`/${name}.post/`)))
+    const history = reviewRole === "review" ? [] : priorInputs.filter(path =>
+      !skipHandoffs?.some(name => path.includes(`/${name}/`) || path.includes(`/${name}.post/`)))
     let message = [`Brief: ${brief}`, `\nStep prompt:\n${prompt}`,
       `\nFollow ${folder}/CONTRACT.md.`, `Output: ${dir}`, ...inputs, ...history].join("\n")
+    message += reviewPrompt(reviewRole, kickoff, steps)
     const requiredGate = gate ?? (retry && revision ? "posts" : undefined)
     if (review) message += `\nFindings Gate ${gate}: review ${kickoff.reviewTarget} at ${kickoff.startingSha}. Return FINDINGS.json with a done Handoff, not a Draft. Never post.`
     else if (requiredGate) message += `\nGate ${requiredGate} requires DRAFT.json with a done Handoff. Draft even explicitly requested PRs. Do not publish.`
@@ -130,19 +150,49 @@ export async function prepare(record: RequestRecord | Run, path: string | undefi
     if (retry && batch) message += `\nPrior results are not permission to repost. Only process the listed IDs.`
     else if (retry && !revision && retry.status === "blocked") message += `\nBlocker cleared. Previous Handoff:\n${retry.handoff}`
     else if (retry && !revision) message += `\nPrevious attempt failed: ${retry.error ?? retry.handoff}`
-    steps.push({ name, model, review, gate: requiredGate, feedback, batch, skipHandoffs, originalPrompt: prompt, prompt: message, folder: parent, attempts,
+    steps.push({ name, model, review, reviewRole, gate: requiredGate, feedback, batch, skipHandoffs, originalPrompt: prompt, prompt: message, folder: parent, attempts,
       selections: review ? retry?.selections : undefined,
       status: "pending", log: join(runDir, `${runId}.${name}${suffix.replace("/", "-")}.jsonl`) })
   }
-  let current = steps[start]!
-  let turn = ""
-  const transcript: { role: string, text: string }[] = []
-  let clock: ReturnType<typeof activityClock> | undefined
+  let current = steps.slice(start).find(s => s.status !== "done") ?? steps[start]!
   const controller = new AbortController()
   let cancelling = false
   const sessionSignal = AbortSignal.any([signal, controller.signal])
+  const pending = new Map<RunStep, Question[]>()
+  const stalled = new Set<RunStep>()
+  function snapshot(step: RunStep): Run {
+    return runView({ kickoff, progress: {
+      ...progress, contract, prompt: step.originalPrompt, steps: structuredClone(steps),
+      generation, folder: step.folder, attempts: step.attempts,
+      step: step.name, log: step.log, sessionId: step.sessionId ?? "", error: step.error,
+      handoff: step.handoff, batch: step.batch, stalled: stalled.size ? true : undefined,
+      findings: step.findings, selections: step.selections,
+      questions: pending.size ? [...pending.values()].flat() : undefined,
+      status: pending.size || step.batch?.phase === "preview" ? "waiting" :
+        step.status === "pending" ? "running" : step.status,
+    } })
+  }
+  function refresh() {
+    const active = steps.find(s => s.status === "waiting") ?? steps.find(s => s.status === "running") ??
+      steps.find(s => s.reviewRole === "review" && s.status === "pending")
+    if (active) publish(snapshot(active))
+  }
   async function launch(step: RunStep) {
-    transcript.length = 0
+    let turn = ""
+    const transcript: { role: string, text: string }[] = []
+    let clock: ReturnType<typeof activityClock> | undefined
+    const { ask, answer } = pendingQuestions(sessionSignal, transcript, () => turn, questions => {
+      if (questions.length) {
+        clock?.pause()
+        stalled.delete(step)
+        pending.set(step, questions)
+      } else {
+        pending.delete(step)
+        clock?.reply()
+      }
+      step.status = questions.length ? "waiting" : "running"
+      refresh()
+    })
     const dir = join(workspace, directory(step))
     mkdirSync(dir, { recursive: true })
     if (existsSync(join(dir, "HANDOFF.md"))) throw Error(`Existing Handoff for ${step.name}`)
@@ -163,109 +213,149 @@ export async function prepare(record: RequestRecord | Run, path: string | undefi
       }
       offset += text.length
     }, sessionSignal, ask, step.model, revision && step === steps[start] ? previous?.sessionId : undefined,
-    step.batch?.phase === "posting")
+    step.batch?.phase === "posting", step.reviewRole === "address")
     step.sessionId = session.sessionId
     step.status = "running"
-    return session
-  }
-  function snapshot(step: RunStep): Run {
-    return runView({ kickoff, progress: {
-      ...progress, contract, prompt: step.originalPrompt, steps: structuredClone(steps),
-      generation, folder: step.folder, attempts: step.attempts,
-      step: step.name, log: step.log, sessionId: step.sessionId ?? "", error: step.error,
-      handoff: step.handoff, batch: step.batch, findings: step.findings, selections: step.selections,
-      status: step.batch?.phase === "preview" ? "waiting" :
-        step.status === "pending" ? "running" : step.status,
-    } })
-  }
-  const { ask, answer } = pendingQuestions(sessionSignal, transcript, () => turn, questions => {
-    if (questions.length) clock?.pause()
-    else clock?.reply()
-    current.status = questions.length ? "waiting" : "running"
-    publish({ ...snapshot(current), questions: questions.length ? questions : undefined })
-  })
-  async function complete(step: RunStep, session: Awaited<ReturnType<typeof copilot>>) {
-    const questions = `${directory(step)}/QUESTIONS.json`
-    const file = join(workspace, questions)
-    const handoff = `${directory(step)}/HANDOFF.md`
-    let message = step.prompt
-    transcript.push({ role: "Prompt", text: message })
-    let repairs = 0
-    let title = ""
-    while (true) {
-      turn = ""
-      await session.prompt(message)
-      if (existsSync(join(workspace, handoff))) {
-        try {
-          if (existsSync(file)) throw Error("Write either a Handoff or Questions, not both. Remove the other file.")
-          const result = readHandoff(join(workspace, handoff))
-          if (step.review && result.status === "done") {
-            const dir = join(workspace, directory(step))
-            if (existsSync(join(dir, "DRAFT.json"))) throw Error("Remove DRAFT.json. Return Findings only.")
-            const items = findings.parse(JSON.parse(readFileSync(join(dir, "FINDINGS.json"), "utf8")))
-            return { status: result.status, handoff: result.handoff, findings: items.sort((a, b) => a.rank - b.rank) }
-          }
-          const batch = readBatch(step, join(workspace, directory(step)), result.status, result.header)
-          if (kickoff.wayfinder && batch) validatePlanning(kickoff, batch)
-          else if (batch?.items.some(({ target }) => ["github-issue-update", "github-issue-close"].includes(target.kind)))
-            throw Error("Issue updates and closure require a Wayfinder ticket")
-          if (batch?.phase === "complete") {
-            const produced = [...new Set([...result.header.produced, ...batch.posted.map(p => p.url)])]
-            const header = stringify({ ...result.header, produced, posted: batch.posted })
-            result.handoff = `---\n${header}---\n${result.body}`
-            writeFileSync(join(workspace, handoff), result.handoff)
-          }
-          return { status: result.status, handoff: result.handoff, batch }
-        } catch (error) {
-          if (repairs++ >= 2) throw error
-          message = `Repair ${handoff} or its ${step.review ? "FINDINGS.json" : "Draft"} and end the turn. Do not repeat any external writes. Validation error: ${error}`
-          transcript.push({ role: "Prompt", text: message })
-          continue
-        }
+    return { answer, close: session.close, execute }
+
+    async function execute() {
+      try {
+        clock = activityClock(silent => {
+          if (silent) stalled.add(step)
+          else stalled.delete(step)
+          refresh()
+        })
+        Object.assign(step, await complete())
+      } finally {
+        clock?.pause()
+        pending.delete(step)
+        stalled.delete(step)
+        await session.close()
+        const markdown = transcript.map(({ role, text }) => `## ${role}\n\n${text}`).join("\n\n")
+        writeFileSync(join(dir, "TRANSCRIPT.md"), `${markdown}\n`, { mode: 0o600, flag: "wx" })
       }
-      let items: Question["items"] = []
-      if (!repairs) title = turn || "Session is waiting for input."
-      if (existsSync(file)) {
-        try {
-          const parsed = questionsFile.parse(JSON.parse(readFileSync(file, "utf8")))
-          items = parsed.items
-          title = parsed.message ?? "Question"
-        } catch (error) {
-          if (repairs++ < 2) {
-            message = `Repair ${questions} and end the turn. Validation error: ${error}`
+    }
+
+    async function complete() {
+      const questions = `${directory(step)}/QUESTIONS.json`
+      const file = join(workspace, questions)
+      const handoff = `${directory(step)}/HANDOFF.md`
+      let message = step.prompt
+      transcript.push({ role: "Prompt", text: message })
+      let repairs = 0
+      let title = ""
+      while (true) {
+        turn = ""
+        await session.prompt(message)
+        if (existsSync(join(workspace, handoff))) {
+          try {
+            if (existsSync(file)) throw Error("Write either a Handoff or Questions, not both. Remove the other file.")
+            const result = readHandoff(join(workspace, handoff))
+            if (result.status === "done") validateReview(step, dir, result.decisions, steps)
+            if (step.review && result.status === "done") {
+              if (existsSync(join(dir, "DRAFT.json"))) throw Error("Remove DRAFT.json. Return Findings only.")
+              const items = findings.parse(JSON.parse(readFileSync(join(dir, "FINDINGS.json"), "utf8")))
+              return { status: result.status, handoff: result.handoff, findings: items.sort((a, b) => a.rank - b.rank) }
+            }
+            const batch = readBatch(step, join(workspace, directory(step)), result.status, result.header)
+            if (kickoff.wayfinder && batch) validatePlanning(kickoff, batch)
+            else if (batch?.items.some(({ target }) => ["github-issue-update", "github-issue-close"].includes(target.kind)))
+              throw Error("Issue updates and closure require a Wayfinder ticket")
+            if (batch?.phase === "complete") {
+              const produced = [...new Set([...result.header.produced, ...batch.posted.map(p => p.url)])]
+              const header = stringify({ ...result.header, produced, posted: batch.posted })
+              result.handoff = `---\n${header}---\n${result.body}`
+              writeFileSync(join(workspace, handoff), result.handoff)
+            }
+            return { status: result.status, handoff: result.handoff, batch }
+          } catch (error) {
+            if (repairs++ >= 2) throw error
+            const extra = step.review || step.reviewRole === "review" ? " or its FINDINGS.json" :
+              step.reviewRole === "address" ? "" : " or its Draft"
+            message = `Repair ${handoff}${extra} and end the turn. Do not repeat any external writes. Validation error: ${error}`
             transcript.push({ role: "Prompt", text: message })
             continue
           }
         }
-        renameSync(file, `${file}.${randomUUID()}`)
+        let items: Question["items"] = []
+        if (!repairs) title = turn || "Session is waiting for input."
+        if (existsSync(file)) {
+          try {
+            const parsed = questionsFile.parse(JSON.parse(readFileSync(file, "utf8")))
+            items = parsed.items
+            title = parsed.message ?? "Question"
+          } catch (error) {
+            if (repairs++ < 2) {
+              message = `Repair ${questions} and end the turn. Validation error: ${error}`
+              transcript.push({ role: "Prompt", text: message })
+              continue
+            }
+          }
+          renameSync(file, `${file}.${randomUUID()}`)
+        }
+        repairs = 0
+        const reply = await Promise.race([ask(title, items), session.exited])
+        if (!reply) throw Error("Copilot exited while waiting for a reply")
+        message = formatReply(items, reply)
       }
-      repairs = 0
-      const reply = await Promise.race([ask(title, items), session.exited])
-      if (!reply) throw Error("Copilot exited while waiting for a reply")
-      message = formatReply(items, reply)
     }
   }
   function held(step: RunStep): Run {
     return { ...snapshot(step), status: hold!.kind, handoff: undefined }
   }
   const allConfirmed = posting && !remaining(posting).length
+  type Session = Awaited<ReturnType<typeof launch>>
+  const sessions = new Set<Session>()
   // Persist the transition out of a Wait before launching its Session.
-  let session = hold?.after === 0 || allConfirmed || resuming ? undefined : await launch(current)
+  const first = hold?.after === 0 || allConfirmed || resuming || current.reviewRole === "review" ? undefined : await launch(current)
+  if (first) sessions.add(first)
+  async function runSession(step: RunStep, ready?: Session) {
+    const session = ready ?? await launch(step)
+    sessions.add(session)
+    try {
+      if (!ready) refresh()
+      await session.execute()
+    } finally {
+      sessions.delete(session)
+    }
+  }
+  async function review(step: RunStep) {
+    if (step.status === "done") return
+    try {
+      await runSession(step)
+    } catch (error) {
+      if (cancelling) {
+        step.status = "cancelled"
+        return
+      }
+      const message = controller.signal.aborted ? "Step stopped by user" : `Copilot Session failed: ${error}`
+      step.status = "failed"
+      step.error = message
+      step.handoff = failureHandoff(workspace, step.folder, step.name, message)
+    }
+    refresh()
+  }
   return {
-    run: hold?.after === 0 ? held(current) : snapshot(current), close: () => session?.close(),
+    run: hold?.after === 0 ? held(current) : snapshot(current), close: () => first?.close(),
     stop(cancel = false) {
       if (controller.signal.aborted) return
       cancelling = cancel
       controller.abort()
-      return session?.close()
+      return Promise.all([...sessions].map(session => session.close()))
     },
-    answer,
+    answer: (id: string, body: unknown) => [...sessions].some(session => session.answer(id, body)),
     async execute(): Promise<Run> {
       for (let i = start; ; i++) {
         try {
-          if (i !== start || resuming) session = await launch(current)
           if (hold?.after === 0) return held(current)
-          if (!session) {
+          if (current.reviewRole === "review") {
+            const pair = steps.slice(i, i + 2)
+            await Promise.all(pair.map(review))
+            if (cancelling) return cancelled(snapshot(current))
+            current = pair.find(s => s.status === "failed") ?? pair.find(s => s.status !== "done") ?? pair[1]!
+            if (controller.signal.aborted && current.status === "failed") return { ...snapshot(current), stopped: true }
+            i++
+          } else if (i === start && allConfirmed) {
             const dir = join(workspace, directory(current))
             mkdirSync(dir, { recursive: true })
             const posted = posting!.posted
@@ -277,16 +367,7 @@ export async function prepare(record: RequestRecord | Run, path: string | undefi
             writeFileSync(join(dir, "HANDOFF.md"), current.handoff, { flag: "wx" })
             current.batch = { ...posting!, phase: "complete" }
             current.status = "done"
-          } else try {
-            if (i !== start || resuming) publish(snapshot(current))
-            clock = activityClock(stalled => publish({ ...snapshot(current), stalled }))
-            Object.assign(current, await complete(current, session))
-          } finally {
-            clock?.pause()
-            await session.close()
-            const markdown = transcript.map(({ role, text }) => `## ${role}\n\n${text}`).join("\n\n")
-            writeFileSync(join(workspace, directory(current), "TRANSCRIPT.md"), `${markdown}\n`, { mode: 0o600, flag: "wx" })
-          }
+          } else await runSession(current, i === start ? first : undefined)
           sessionSignal.throwIfAborted()
         } catch (error) {
           if (cancelling) return cancelled(snapshot(current))
@@ -312,6 +393,7 @@ export async function prepare(record: RequestRecord | Run, path: string | undefi
 
 function populatedSections(body: string) {
   const sections = new Set<string>()
+  const decisions: string[] = []
   let title = ""
   let fence = ""
   for (const line of body.split(/\r?\n/)) {
@@ -322,9 +404,12 @@ function populatedSections(body: string) {
     }
     if (marker) fence = marker
     else if (/^#{1,2}\s/.test(line)) title = /^##\s+(.+)/.exec(line)?.[1]?.trim() ?? ""
-    else if (title && line.trim()) sections.add(title)
+    else if (title && line.trim()) {
+      sections.add(title)
+      if (title === "Decisions and why") decisions.push(line)
+    }
   }
-  return sections
+  return { sections, decisions }
 }
 
 function readHandoff(path: string) {
@@ -334,11 +419,11 @@ function readHandoff(path: string) {
   const data = header && parse(header[1]!)
   if (!header || !["done", "blocked", "failed"].includes(data?.status) || !Array.isArray(data.produced))
     throw Error("Invalid Handoff: expected status done, blocked or failed and a produced list")
-  const sections = populatedSections(text.slice(header[0].length))
+  const { sections, decisions } = populatedSections(text.slice(header[0].length))
   if (!["Produced", "Decisions and why", "Open items"].every(title => sections.has(title)) ||
       !data.produced.every((item: unknown) => typeof item === "string" && item.trim()))
     throw Error("Incomplete Handoff: populate all three contract sections and use nonempty strings in produced")
-  return { status: data.status, handoff: text, header: data, body: text.slice(header[0].length) }
+  return { status: data.status, handoff: text, header: data, body: text.slice(header[0].length), decisions }
 }
 
 function outputFor(log: string) {

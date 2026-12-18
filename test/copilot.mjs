@@ -13,7 +13,8 @@ let questions, repairs = 0
 function finish(id, mode) {
   const status = ["blocked", "failed"].includes(mode) ? mode : "done"
   const header = `---\nstatus: ${status}\nproduced: []\n---\n`
-  const sections = "## Produced\nNothing\n## Decisions and why\nNo changes needed\n## Open items\nNone\n"
+  const decisions = handoff.endsWith("/address-review/HANDOFF.md") ? readFileSync("decisions", "utf8") : "No changes needed"
+  const sections = `## Produced\nNothing\n## Decisions and why\n${decisions}\n## Open items\nNone\n`
   if (mode !== "idle")
     writeFileSync(handoff, header + (mode === "truncated" ? "" : mode === "fenced" ? `~~~md\n${sections}~~~\n`
       : mode === "empty" ? sections.replace("Nothing", "") : sections))
@@ -49,7 +50,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       if (questions) {
         assert.match(message, /not both/)
         unlinkSync(questions)
-      } else assert.match(message, /Incomplete Handoff|FINDINGS.json/)
+      } else assert.match(message, /Incomplete Handoff|FINDINGS.json|Missing decisions|duplicate decision/)
       send({ method: "session/update", params: { sessionId, update: {
         sessionUpdate: "agent_message_chunk", content: { type: "text", text: `Repair ${++repairs}` },
       } } })
@@ -101,7 +102,11 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (mode === "exit") process.exit(1)
     if ((assignment === "/implement" || assignment.startsWith("/wayfinder ")) && existsSync("draft"))
       writeFileSync(`${dir}/DRAFT.json`, readFileSync("draft"))
-    if (assignment === "/oas-review" || assignment === "/my-code-review")
+    if (existsSync("dev-reviews") && ["/my-code-review", "/code-review"].includes(assignment)) {
+      const name = assignment.slice(1)
+      while (!existsSync(name)) await wait(25)
+      writeFileSync(`${dir}/FINDINGS.json`, readFileSync(name))
+    } else if (assignment === "/oas-review" || assignment === "/my-code-review")
       writeFileSync(`${dir}/FINDINGS.json`, readFileSync("findings"))
     if (assignment === "/factory-post") {
       const report = JSON.parse(readFileSync("report", "utf8"))

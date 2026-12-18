@@ -33,6 +33,8 @@ const attempt = z.strictObject({
 })
 const runStep = attempt.extend({
   review: z.boolean().optional(),
+  reviewRole: z.enum(["review", "address"]).optional(),
+  findingIds: z.array(z.string()).optional(),
   gate: z.string().optional(), feedback: z.string().optional(),
   name: z.string(), prompt: z.string(), originalPrompt: z.string(), model: z.string().optional(),
   skipHandoffs: z.array(z.string()).optional(), contract: z.string().optional(), folder: z.string(),
