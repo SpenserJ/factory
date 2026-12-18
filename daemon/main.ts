@@ -95,7 +95,8 @@ const server = createServer(async (req, res) => {
       if (!run) return send(404, "Run not found")
       if (expected !== undefined && Number(expected) !== (run.generation ?? run.attempts?.length ?? 0))
         return send(409, "Step attempt changed. Refresh and try again.")
-      if (tasks.isStarting(run) || tasks.request(run.id)) return send(409, "Task already queued")
+      if (tasks.isStarting(run)) return send(409, "Run in progress")
+      if (tasks.request(run.id)) return send(409, "Task already queued")
       if (command === "cancel" && ["blocked", "gate", "wait"].includes(run.status)) {
         const result = cancelled(run)
         tasks.saveRun(result)

@@ -115,11 +115,12 @@ export async function prepare(record: RequestRecord | Run, path: string | undefi
       for (const file of readdirSync(join(workspace, base)))
         if (/^(HANDOFF\.md|(findings|decisions|posted)\.json)$/i.test(file)) priorInputs.push(`${base}/${file}`)
     }
-    if (pr) {
-      const file = `${folder}/COMMENTS.json`
-      writeFileSync(join(workspace, file), await reviewComments(pr, signal))
-      priorInputs.push(`Current PR discussion: ${file}`)
-    }
+  }
+  // Current discussion matters even when every earlier Run was cancelled or failed.
+  if (!previous && last && pr) {
+    const file = `${folder}/COMMENTS.json`
+    writeFileSync(join(workspace, file), await reviewComments(pr, signal))
+    priorInputs.push(`Current PR discussion: ${file}`)
   }
   writeFileSync(join(workspace, folder, "BRIEF.md"), `${brief}\n`)
   writeFileSync(join(workspace, folder, "CONTRACT.md"), contract)

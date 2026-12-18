@@ -102,3 +102,18 @@ test("re-review fetches a rewritten head and current comments but refuses dirty 
   const comments = readFileSync(join(workspace, ".factory/runs", next.runId, "COMMENTS.json"), "utf8")
   assert.match(comments, /repos\/other\/lib\/pulls\/42\/comments/)
 })
+
+test("re-review after a cancelled review still receives current comments", async t => {
+  const { cli, suite, configure, home } = fixture(t)
+  suite()
+  configure({ review: { ...dev, params: { issue: { type: "pr" } }, repos: ["example/app", "{{.issue}}"] } })
+  const queue = () => cli("queue", "review", "https://github.com/other/lib/pull/42")
+  const { id, workspace } = JSON.parse((await queue()).stdout)
+  writeFileSync(join(workspace, "finish"), "native")
+  assert.equal((await settled(cli, id)).status, "waiting")
+  await cli("cancel", id)
+  writeFileSync(join(home, "gh"), '#!/bin/sh\n[ "$1" = api ] || exit 1\necho "[[\\"$4\\"]]"\n', { mode: 0o700 })
+  const next = JSON.parse((await queue()).stdout)
+  assert.ok(!next.steps[0].prompt.includes("Read-only inputs"))
+  assert.ok(existsSync(join(workspace, ".factory/runs", next.runId, "COMMENTS.json")))
+})
