@@ -39,7 +39,7 @@ esac
 `)
   response(home, "OPEN")
   const { id } = JSON.parse((await cli("queue", "dev", "app#42", "--workspace", workspace)).stdout)
-  const { page, shot } = await record(t, name)
+  const { page, click, shot } = await record(t, name)
   await page.goto((await cli("open", "--print")).stdout.trim())
   await page.getByText("implement: running").waitFor()
   const activations = async () => JSON.parse((await cli("triggers")).stdout).activations
@@ -52,10 +52,9 @@ esac
     response(home, "CLOSED")
   }
   await page.getByText("Run 1: done").waitFor()
-  await page.getByText("other/lib#7").waitFor()
-  const review = page.getByText("inspect: running")
-  await review.waitFor()
-  await review.evaluate(element => element.scrollIntoView({ behavior: "smooth", block: "center" }))
+  const review = page.getByRole("article").filter({ hasText: "other/lib#7" })
+  await click(review.getByText(/^Pipeline .*inspect \(running\)/))
+  await review.getByText("inspect: running").waitFor()
   const [activation] = await activations()
   assert.equal(activation.sourceRun, id)
   assert.equal(activation.result, "accepted")

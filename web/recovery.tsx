@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { useMutation } from "@tanstack/react-query"
+import { useMutation, useMutationState } from "@tanstack/react-query"
 import { pendingGate, type Run } from "@factory/shared"
 import { refresh, request } from "./client.ts"
 
@@ -33,7 +33,11 @@ export function ArchiveControls({ run }: { run: Run }) {
 }
 
 export function RecoveryControls({ run, generation }: { run: Run, generation: number }) {
+  // A pending request can outlive the card when a Task changes groups.
+  const mutationKey = ["recovery", run.runId ?? run.id]
+  const error = useMutationState({ filters: { mutationKey }, select: m => m.state.error }).at(-1)
   const action = useMutation({
+    mutationKey,
     mutationFn: (command: string) => request(`/${command}/${run.id}/${generation}`, "POST"),
     onSettled: refresh,
   })
@@ -44,7 +48,7 @@ export function RecoveryControls({ run, generation }: { run: Run, generation: nu
     </button>}
     {(pendingGate(run.batch) || !["done", "failed", "cancelled"].includes(run.status)) &&
       <button disabled={action.isPending} onClick={() => action.mutate("cancel")}>Cancel Run</button>}
-    {action.error && <p role="alert">{action.error.message}</p>}
+    {error && <p role="alert">{error.message}</p>}
   </>
 }
 

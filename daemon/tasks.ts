@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs"
 import { isAbsolute, join } from "node:path"
-import { paused, pendingGate, runSchema, type Decision, type RequestRecord, type Run } from "@factory/shared"
+import { needs, paused, pendingGate, runSchema, type Decision, type RequestRecord, type Run } from "@factory/shared"
 import { home } from "@factory/shared/local"
 import { failed, prepare, runDir } from "./run.ts"
 import { removeWorkspace } from "./workspace.ts"
@@ -21,7 +21,8 @@ export function replace(path: string, body: string) {
 }
 
 export function createTasks(notify: (data?: string) => void, signal: AbortSignal, finish: (run: Run) => void,
-  activate: (id: string, session: Awaited<ReturnType<typeof prepare>>) => void) {
+  activate: (id: string, session: Awaited<ReturnType<typeof prepare>>) => void,
+  alert: (kind: string, count: number) => void) {
   let records: RequestRecord[]
   const runs = new Map<string, Run>()
   const history = new Map<string, Run[]>()
@@ -84,15 +85,27 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
     runs.set(run.id, run)
   }
 
+  function stamp(run: Run, now: number, previous?: Run) {
+    run.updatedAt = now
+    run.waitingSince = Object.fromEntries(needs(run).map(({ id }) => [id, previous?.waitingSince?.[id] ?? now]))
+  }
+
   function persist(run: Run) {
     replace(join(runDir, `${run.runId ?? run.id}.json`), JSON.stringify(run))
   }
 
   function saveRun(run: Run) {
+    const previous = runs.get(run.id)
+    stamp(run, Date.now(), previous)
     persist(run)
     remember(run)
     if (run.status === "wait" || checks.has(run.id)) watch(run)
     notify()
+    for (const { id, kind, count } of needs(run)) {
+      // The human already knows about blockers and Steps they stopped.
+      const quiet = kind === "Blocked" || (kind === "Failure" && run.stopped)
+      if (!quiet && previous?.waitingSince?.[id] === undefined) alert(kind, count)
+    }
   }
 
   async function kickoff(record: RequestRecord | Run, path: string | null | undefined = record.workspace, decision?: Decision) {
@@ -202,7 +215,9 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
     mkdirSync(runDir, { recursive: true, mode: 0o700 })
     for (const name of readdirSync(runDir)) {
       if (!name.endsWith(".json")) continue
-      const run = runSchema.parse(JSON.parse(readFileSync(join(runDir, name), "utf8")))
+      const path = join(runDir, name)
+      const run = runSchema.parse(JSON.parse(readFileSync(path, "utf8")))
+      if (!run.updatedAt) stamp(run, Math.floor(statSync(path).mtimeMs))
       if (run.status === "running" || (run.status === "waiting" && run.batch?.phase !== "preview"))
         saveRun(failed(run, "Daemon restarted during Step"))
       else remember(run)

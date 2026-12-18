@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { question } from "./questions.ts"
-import { batch } from "./posts.ts"
+import { batch, pendingGate } from "./posts.ts"
 import { trigger } from "./pipelines.ts"
 
 const workspace = z.string().trim().min(1).optional()
@@ -61,7 +61,22 @@ export const runSchema = request.extend(attempt.shape).extend({
   attempts: z.array(attempt).optional(),
   questions: z.array(question).optional(),
   stalled: z.boolean().optional(),
+  stopped: z.boolean().optional(),
+  updatedAt: z.int().optional(),
+  waitingSince: z.record(z.string(), z.int()).optional(),
 })
 export const paused = z.array(request)
 export type RequestRecord = z.infer<typeof request>
 export type Run = z.infer<typeof runSchema>
+
+export function needs(run: Run) {
+  if (run.questions?.length) return run.questions.map(question => ({
+    id: question.id, kind: "Question" as const, count: question.items.length || 1,
+  }))
+  const gate = pendingGate(run.batch)
+  const kind = gate || run.status === "gate" ? "Gate" :
+    run.status === "failed" ? "Failure" : run.status === "blocked" ? "Blocked" : undefined
+  if (!kind) return []
+  return [{ id: `${run.number}:${run.generation ?? 0}:${kind}:${gate?.phase ?? ""}`,
+    kind, count: gate?.items.length || 1 }] as const
+}

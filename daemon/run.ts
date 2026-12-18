@@ -39,7 +39,14 @@ function outputText({ update }: SessionNotification) {
   return update.sessionUpdate === "agent_message_chunk" && update.content.type === "text" ? update.content.text : ""
 }
 
-export function failed(run: Run, error: string): Run {
+function changes({ update }: SessionNotification) {
+  if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") return []
+  return (update.content ?? []).filter(item => item.type === "diff").map(item => ({
+    path: item.path, before: item.oldText ?? "", after: item.newText,
+  }))
+}
+
+export function failed(run: Run, error: string, stopped?: true): Run {
   const handoff = `---\nstatus: failed\nproduced: []\n---\n## Produced\nNo verified output\n## Decisions and why\n${error}\n## Open items\nRetry the Step.\n`
   try {
     const dir = join(run.workspace, run.folder ?? `.factory/${run.id}`, run.step)
@@ -51,7 +58,7 @@ export function failed(run: Run, error: string): Run {
   const batch = run.batch?.phase === "posting" ? { ...run.batch, phase: "reconcile" as const } : run.batch
   const result = { status: "failed" as const, error, handoff, batch }
   const steps = run.steps?.map(step => step.name === run.step ? { ...step, ...result } : step)
-  return { ...run, steps, questions: undefined, stalled: undefined, ...result }
+  return { ...run, steps, questions: undefined, stalled: undefined, stopped, ...result }
 }
 
 export function cancelled(run: Run): Run {
@@ -198,6 +205,7 @@ export async function prepare(record: RequestRecord | Run, path: string | undefi
       appendFileSync(step.log, JSON.stringify(event) + "\n")
       const text = outputText(event)
       turn += text
+      if (changes(event).length) notify(step.name, attempt, offset, "")
       if (text) {
         const last = transcript.at(-1)
         if (last?.role === "Agent") last.text += text
@@ -323,7 +331,8 @@ export async function prepare(record: RequestRecord | Run, path: string | undefi
           sessionSignal.throwIfAborted()
         } catch (error) {
           if (cancelling) return cancelled(snapshot(current))
-          return failed(snapshot(current), controller.signal.aborted ? "Step stopped by user" : `Copilot Session failed: ${error}`)
+          return controller.signal.aborted ? failed(snapshot(current), "Step stopped by user", true)
+            : failed(snapshot(current), `Copilot Session failed: ${error}`)
         }
         if (current.batch?.phase === "preview") return snapshot(current)
         if (current.status === "done" && hold?.after === i + 1) return held(current)
@@ -370,15 +379,19 @@ function readHandoff(path: string) {
 
 function outputFor(log: string) {
   let output = ""
-  if (!existsSync(log)) return output
+  const diffs: ReturnType<typeof changes> = []
+  if (!existsSync(log)) return { output, diffs }
   for (const line of readFileSync(log, "utf8").split("\n")) {
     if (!line) continue
-    output += outputText(JSON.parse(line))
+    const event = JSON.parse(line)
+    output += outputText(event)
+    diffs.push(...changes(event))
   }
-  return output
+  return { output, diffs }
 }
 
 export function show(run: Run) {
-  const steps = run.steps?.map(step => ({ ...step, output: outputFor(step.log) }))
-  return { ...run, steps, output: steps?.find(s => s.name === run.step)?.output ?? outputFor(run.log) }
+  const steps = run.steps?.map(step => ({ ...step, ...outputFor(step.log) }))
+  const { output, diffs } = steps?.find(s => s.name === run.step) ?? outputFor(run.log)
+  return { ...run, steps, output, diffs }
 }
