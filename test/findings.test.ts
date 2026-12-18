@@ -113,7 +113,7 @@ test("rejects invalid Findings and fails after two unsuccessful repairs", async 
 });
 
 test("batch refinement reopens the review and only a separate approval posts kept comments", async (t) => {
-  const { start, cli } = setup(t);
+  const { start, cli, queue } = setup(t);
   const { page, open, show, put, workspace } = await start([second, first]);
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   await page.getByText("Review Findings").waitFor();
@@ -159,6 +159,35 @@ test("batch refinement reopens the review and only a separate approval posts kep
   const done = await show();
   assert.notEqual(done.sessionId, original.sessionId);
   assert.doesNotMatch(done.steps[1]!.prompt, /Rename this/);
+  const priorUrl = `${pr}#discussion_r1`;
+  put("findings", [{ ...first, priorUrl }]);
+  const next: Run = JSON.parse((await queue()).stdout);
+  const prompt = next.steps[0]!.prompt;
+  for (const file of ["FINDINGS.json", "DECISIONS.json"])
+    assert.ok(prompt.includes(`${revised.folder}/inspect/${file}`));
+  assert.match(prompt, /priorUrl/);
+  assert.deepEqual(previousPosts(next), [
+    { id: "F1", outcome: "posted", kind: "comment", url: priorUrl },
+    { id: "F2", outcome: "dropped" },
+  ]);
+  await page.getByRole("link", { name: "Previous comment" }).waitFor();
+  assert.equal((await show()).findings?.[0]?.priorUrl, priorUrl);
+});
+
+function previousPosts(run: Run) {
+  const file = `.factory/runs/${run.runId}/prior/inspect/POSTED.json`;
+  assert.ok(run.steps[0]!.prompt.includes(file));
+  return JSON.parse(readFileSync(join(run.workspace, file), "utf8"));
+}
+
+test("refining away all Findings leaves no settled posting outcomes", async (t) => {
+  const { start, queue } = setup(t);
+  const { page, put } = await start([first, second]);
+  await page.getByRole("group", { name: /^F1:/ }).getByLabel("Ask or refine").fill("Still applicable?");
+  put("findings", []);
+  await page.getByRole("button", { name: "Ask or refine", exact: true }).click();
+  await page.getByText("Run 1: done").waitFor();
+  assert.deepEqual(previousPosts(JSON.parse((await queue()).stdout)), []);
 });
 
 test("dropping the last Finding advances to the next Step without re-running review", async (t) => {
@@ -195,6 +224,9 @@ function stubReview(home: string, run: Run, state: string, overrides = {}) {
     join(home, "gh"),
     `#!/bin/sh
 case "$4" in
+  --host) echo https ;;
+  */pulls/42/comments) echo '[[{"id":7}],[{"id":8,"in_reply_to_id":7,"body":"Fixed"}]]' ;;
+  */comments|*/reviews) echo '[[]]' ;;
   user) echo '{"id":7}' ;;
   repos/other/lib/pulls/42) echo '${JSON.stringify(pull)}' ;;
   repos/other/lib/pulls/42/reviews/1) echo '${JSON.stringify(review)}' ;;
@@ -205,7 +237,7 @@ esac
 }
 
 test("settled findings become one review with an overridable verdict and pinned inline comments", async (t) => {
-  const { home, start, cli } = setup(t, "/oas-review", submitReview);
+  const { home, start, cli, queue } = setup(t, "/oas-review", submitReview);
   const draftComment = "    first line\n    second line\n";
   const { page, show, put, open } = await start([
     { ...first, draftComment },
@@ -242,6 +274,26 @@ test("settled findings become one review with an overridable verdict and pinned 
   assert.equal(done.batch?.posted.length, 1);
   assert.match(done.steps[2]!.prompt, /"event":"REQUEST_CHANGES"/);
   assert.match(done.steps[2]!.prompt, /repos\/other\/lib\/pulls\/42\/reviews/);
+  const next: Run = JSON.parse((await queue()).stdout);
+  const discussion = JSON.parse(
+    readFileSync(join(next.workspace, ".factory/runs", next.runId, "COMMENTS.json"), "utf8"),
+  );
+  assert.deepEqual(discussion["pulls/42/comments"], [{ id: 7 }, { id: 8, in_reply_to_id: 7, body: "Fixed" }]);
+  assert.deepEqual(previousPosts(next), [
+    { id: "F1", outcome: "posted", kind: "review", url: receipt.url },
+    { id: "F2", outcome: "posted", kind: "review", url: receipt.url },
+    { id: "F3", outcome: "dropped" },
+  ]);
+});
+
+test("skipping a bundled review does not mark kept Findings as posted", async (t) => {
+  const { start, queue } = setup(t, "/oas-review", submitReview);
+  const { page } = await start([first]);
+  await page.getByRole("button", { name: "Draft review (1 kept)" }).click();
+  await page.getByLabel("Include", { exact: true }).uncheck();
+  await page.getByRole("button", { name: "Skip posting" }).click();
+  await page.getByText("Run 1: done").waitFor();
+  assert.deepEqual(previousPosts(JSON.parse((await queue()).stdout)), [{ id: "F1", outcome: "skipped" }]);
 });
 
 test("a mismatched review needs a verified receipt before reconciliation can complete", async (t) => {

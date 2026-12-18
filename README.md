@@ -188,7 +188,9 @@ Use **Cancel Run** or `factory cancel <id>` to stop a Task, including at a Quest
 
 After a Run finishes, fails or is cancelled, use `factory queue` with the same Pipeline and key to start again from the first Step. The Task keeps its `id` and Workspace, including development edits, unless it was archived. Queueing an archived key creates a new Task. Each new Run gets its own `runId` and increasing `number`. `list`, `show <id>` and the browser show the Task once with earlier Runs in `history`. Removing a paused re-queue leaves the earlier Runs intact.
 
-Steps receive read-only references to the latest successful Run's Handoffs and `FINDINGS.json`, skipping failed and cancelled Runs. Re-reviews also receive the previous SHA, available `DECISIONS.json` and `POSTED.json` files, and current GitHub comments and reviews in `COMMENTS.json` (requires authenticated `gh`).
+Steps receive read-only references to the latest successful Run's Handoffs and `FINDINGS.json`, skipping failed and cancelled Runs. Queue the same PR again to review the full current head and its delta from the previous successful Run's SHA, even after a force-push. If that commit is unavailable, the reviewer reports the missing delta in the Handoff and still reviews the full PR.
+
+Re-reviews receive prior `DECISIONS.json` files and a `prior/<step>/POSTED.json` snapshot in the new Run showing which settled Findings were dropped, skipped or posted. Findings posted together share a GitHub review URL. The reviewer checks current GitHub comments, reviews and replies in `COMMENTS.json` (requires authenticated `gh`) and links repeats with `priorUrl`, preferring the exact comment over the shared review. The factory does not deduplicate Findings.
 
 Review kickoff fetches `refs/pull/<number>/head` directly from the base repository named in the PR URL and records that SHA. It uses GitHub CLI's `git_protocol` for `github.com` (HTTPS by default). Even in an Adopted Workspace, it never changes or falls back to `origin`. A dirty checkout or failed fetch stops kickoff.
 

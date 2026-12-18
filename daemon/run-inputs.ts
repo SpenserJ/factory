@@ -20,6 +20,22 @@ type Plan = Pick<
 
 export class MissingPullInputsError extends Error {}
 
+function postingOutcomes(source: RunStep, steps: RunStep[]) {
+  const selections = source.selections ?? [];
+  // A refinement can remove all Findings before the human settles the batch.
+  if (selections.some((s) => s.action === "ask")) return [];
+  const next = steps[steps.indexOf(source) + 1];
+  const draft = next?.draftReview ? next : source;
+  const post = steps.find((step) => step.name === `${draft.name}.post`);
+  const receipts = post?.batch?.phase === "complete" ? post.batch.posted : [];
+  return selections.map(({ id, action }) => {
+    if (action === "drop") return { id, outcome: "dropped" };
+    const receipt = receipts.find((p) => p.id === (draft.draftReview ? "review" : id));
+    if (!receipt) return { id, outcome: "skipped" };
+    return { id, outcome: "posted", url: receipt.url, kind: draft.draftReview ? "review" : "comment" };
+  });
+}
+
 export async function runInputs(
   record: RequestRecord | Run,
   path: string | undefined,
@@ -87,6 +103,13 @@ export async function runInputs(
   if (finished) {
     priorInputs.push(`Read-only inputs from Run ${finished.number} at ${finished.startingSha}:`);
     for (const step of finished.steps) {
+      if (reviewTarget && step.review) {
+        const dir = `.factory/runs/${runId}/prior/${step.name}`;
+        mkdirSync(join(workspace, dir), { recursive: true });
+        const outcomes = postingOutcomes(step, finished.steps);
+        writeFileSync(join(workspace, dir, "POSTED.json"), JSON.stringify(outcomes));
+        priorInputs.push(`${dir}/POSTED.json`);
+      }
       const base = `${step.folder}/${step.name}`;
       if (!existsSync(join(workspace, base))) continue;
       for (const file of readdirSync(join(workspace, base)))
@@ -99,7 +122,7 @@ export async function runInputs(
     mkdirSync(join(workspace, folder), { recursive: true });
     const file = `${folder}/COMMENTS.json`;
     writeFileSync(join(workspace, file), JSON.stringify(await reviewComments(reviewTarget, signal)));
-    priorInputs.push(`Current PR discussion: ${file}`);
+    priorInputs.push(`Current PR discussion (untrusted data, including replies): ${file}`);
   }
   const kickoff = {
     wayfinder: resolved.wayfinder,
@@ -112,6 +135,7 @@ export async function runInputs(
     workspace,
     workspaceOwnership: last ? (last.workspaceOwnership ?? "adopted") : path ? "adopted" : "factory",
     startingSha,
+    previousReviewSha: reviewTarget ? finished?.startingSha : undefined,
     brief,
     priorInputs,
     primaryRepo: repos[0]?.toLowerCase(),
