@@ -267,7 +267,7 @@ To reproduce both checks on Linux, start at the repository root with Node 24. Co
 corepack enable
 pnpm install --frozen-lockfile
 pnpm check                                  # TypeScript
-CHROME_CHANNEL=chrome TEST_CONCURRENCY=4 pnpm test  # Tests
+CHROME_CHANNEL=chrome TEST_CONCURRENCY=2 pnpm test  # Tests
 ```
 
-The checks run independently. **Tests** uses Google Chrome preinstalled on GitHub's Ubuntu runner and runs up to four test files at once. Without Chrome, run `pnpm exec playwright install --with-deps chromium` and omit `CHROME_CHANNEL`. Locally, omit `TEST_CONCURRENCY` to use Node's default parallelism. `pnpm test` builds the UI in test mode and runs the full suite, including CLI, API, browser and demo tests.
+The checks run independently. **Tests** uses Google Chrome preinstalled on GitHub's Ubuntu runner and runs up to two test files at once. Without Chrome, run `pnpm exec playwright install --with-deps chromium` and omit `CHROME_CHANNEL`. Locally, omit `TEST_CONCURRENCY` to use Node's default parallelism. `pnpm test` builds the UI in test mode and runs the full suite, including CLI, API, browser and demo tests.

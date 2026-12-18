@@ -36,4 +36,4 @@ jobs:
       - run: pnpm ${{ matrix.command }}
         env:
           CHROME_CHANNEL: chrome
-          TEST_CONCURRENCY: 4
+          TEST_CONCURRENCY: 2

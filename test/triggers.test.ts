@@ -63,7 +63,8 @@ else console.log(JSON.stringify(current[number] ?? pages.flat().find(p => p.numb
     return JSON.parse((await cli(...args)).stdout)
   }
   async function until<T>(read: () => Promise<T>, ready: (value: T) => boolean) {
-    for (let i = 0; i < 40; i++) {
+    const deadline = performance.now() + 8000
+    while (performance.now() < deadline) {
       const value = await read()
       if (ready(value)) return value
       await wait(40)
