@@ -5,6 +5,17 @@ import { join } from "node:path"
 import test from "node:test"
 import { dev, fixture } from "./fixture.ts"
 
+test("a reaction-only Wait stays paused without creating a Workspace", async t => {
+  const { cli, configure, suite } = fixture(t)
+  const { root } = suite()
+  configure({ dev: { ...dev, items: [{ kind: "wait", condition: "ci-passing",
+    reactions: [{ event: "ci-failed", step: dev.items[0] }] }] } })
+  const { id } = JSON.parse((await cli("queue", "--paused", "dev", "app#1")).stdout)
+  await assert.rejects(cli("start", id), /at least one top-level Step/)
+  assert.equal(JSON.parse((await cli("list")).stdout)[0].id, id)
+  assert.ok(!existsSync(root))
+})
+
 test("queue creates a writable primary with context and records factory ownership", async t => {
   const { cli, configure, suite } = fixture(t)
   const { root, sha } = suite()

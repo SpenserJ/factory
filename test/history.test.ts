@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import test from "node:test"
 import { setTimeout as wait } from "node:timers/promises"
@@ -76,6 +76,22 @@ for (const barrier of [{ kind: "gate", name: "post" }, { kind: "wait", condition
     assert.ok(!existsSync(join(workspace, ".factory/runs", id, "steps/post")))
   })
 }
+
+test("a bare primary cannot stand in for another owner's missing review checkout", async t => {
+  const { cli, adopt, configure } = fixture(t)
+  const { workspace, sha } = adopt()
+  const app = join(workspace, "app")
+  renameSync(join(workspace, "example/app"), app)
+  mkdirSync(join(workspace, ".workflows"))
+  writeFileSync(join(workspace, ".workflows/workspace.json"), JSON.stringify({ defaultOwner: "example" }))
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: app, encoding: "utf8" }).trim()
+  const branch = git("symbolic-ref", "HEAD")
+  configure({ review: { ...dev, params: { issue: { type: "pr" } } } })
+  await assert.rejects(cli("queue", "--workspace", workspace, "review", "https://github.com/other/app/pull/42"),
+    /Missing review checkout: other\/app/)
+  assert.equal(git("symbolic-ref", "HEAD"), branch)
+  assert.equal(git("rev-parse", "HEAD"), sha)
+})
 
 test("an adopted review fetches the keyed PR over SSH and never falls back to a fork", async t => {
   const { cli, adopt, configure, home } = fixture(t)

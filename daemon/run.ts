@@ -67,12 +67,18 @@ async function initialInputs(record: RequestRecord, path: string | undefined, si
   })
   const { repos, brief, steps: plan, key, hold } = resolveRequest(config, record.pipeline, args)
   if (JSON.stringify(key) !== JSON.stringify(record.key)) throw Error("Pipeline key changed")
-  if (!plan) throw Error("Kickoff requires a Pipeline of sequential Steps")
+  if (!plan?.length) throw Error("Kickoff requires a Pipeline of sequential Steps with at least one top-level Step")
   const { workspace, repoName } = path ? { workspace: realpathSync(path), repoName: repos[0] }
     : await createWorkspace(record, repos, config.workspacesRoot, signal, created)
   function checkout(name: string) {
-    return [name, name.toLowerCase(), name.split("/").at(-1)!].map(repo => join(workspace, repo))
+    const direct = [name, name.toLowerCase()].map(repo => join(workspace, repo))
       .find(path => existsSync(join(path, ".git")))
+    if (direct || !name.includes("/")) return direct
+    const spec = join(workspace, ".workflows/workspace.json")
+    const [owner, short] = name.toLowerCase().split("/")
+    if (!existsSync(spec) || JSON.parse(readFileSync(spec, "utf8")).defaultOwner !== owner) return
+    const bare = join(workspace, short!)
+    if (existsSync(join(bare, ".git"))) return bare
   }
   const primary = repoName && checkout(repoName)
   const cwd = primary || workspace

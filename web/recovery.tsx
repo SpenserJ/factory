@@ -7,7 +7,7 @@ export function ArchiveControls({ run }: { run: Run }) {
   const [confirming, setConfirming] = useState(false)
   const refusal = run.archiveRefusal
   const action = useMutation({
-    mutationFn: (choice: string) => request(`/archive/${run.id}/${choice}${refusal ? `/${refusal.id}` : ""}`, "POST"),
+    mutationFn: (choice: string) => request(`/archive/${run.id}/${run.runId ?? run.id}/${choice}${refusal ? `/${refusal.id}` : ""}`, "POST"),
     onSuccess: () => setConfirming(false),
     onSettled: refresh,
   })

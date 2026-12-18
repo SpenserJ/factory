@@ -75,6 +75,8 @@ if (existing) {
   report(existing, false)
 }
 mkdirSync(root, { recursive: true })
+mkdirSync(join(root, ".workflows"))
+writeFileSync(join(root, ".workflows/workspace.json"), JSON.stringify({ defaultOwner: "example" }))
 if (existsSync(join(home, "reject"))) writeFileSync(join(root, "reject"), "")
 renameSync(join(seed, "example/app"), join(root, "app"))
 const entries = [{ name: "app", role: "feature", ref: args[3] }]
