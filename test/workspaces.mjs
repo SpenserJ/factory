@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
@@ -32,7 +33,11 @@ if (command === "add-pr") {
   assert.ok(item)
   if (existsSync(join(home, "skip"))) report(item, false)
   if (arg.startsWith("https://github.com/example/app/")) process.exit()
-  mkdirSync("other/lib", { recursive: true })
+  if (!existsSync("other/lib")) {
+    execFileSync("git", ["clone", "-q", "app", "other/lib"])
+    execFileSync("git", ["-C", "app", "update-ref", `refs/pull/${arg.split("/").at(-1)}/head`, "HEAD"])
+    writeFileSync("other/lib/.git/info/exclude", "pin\n")
+  }
   writeFileSync("other/lib/pin", arg)
   item.entries.push({ name: "other/lib", role: "context", ref: "topic", pr: { url: arg } })
   report(item, true)

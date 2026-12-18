@@ -4,6 +4,7 @@ import type { RequestRecord, Run } from "@factory/shared"
 import { client, queryKey, refresh, request } from "./client.ts"
 import { appendOutput } from "./output.ts"
 import { Flowchart } from "./pipeline.tsx"
+import { AttemptHistory } from "./recovery.tsx"
 
 function Controls({ task }: { task: RequestRecord }) {
   const action = useMutation({
@@ -16,7 +17,7 @@ function Controls({ task }: { task: RequestRecord }) {
     event.preventDefault()
     action.mutate(String(new FormData(event.currentTarget).get("workspace")))
   }}>
-    <label>Workspace path <input name="workspace" defaultValue={task.workspace} placeholder="Leave blank to create" /></label>
+    <label>Workspace path <input name="workspace" readOnly={task.number > 1} defaultValue={task.workspace} placeholder="Leave blank to create" /></label>
     <button disabled={action.isPending}>Start</button>
     <button type="button" disabled={action.isPending} onClick={() => action.mutate(undefined)}>Remove</button>
     {(action.error || task.error) && <p role="alert">{action.error?.message ?? task.error}</p>}
@@ -24,7 +25,7 @@ function Controls({ task }: { task: RequestRecord }) {
 }
 
 export function Tasks() {
-  const queue = useQuery<(RequestRecord | Run)[]>({ queryKey, queryFn: () => request("/tasks"), retry: false })
+  const queue = useQuery<((RequestRecord | Run) & { history?: Run[] })[]>({ queryKey, queryFn: () => request("/tasks"), retry: false })
   useEffect(() => {
     const events = new EventSource("/events")
     events.onmessage = event => {
@@ -43,10 +44,22 @@ export function Tasks() {
     {queue.data?.map(task => <article key={task.id}>
       <div>
         <strong>{task.pipeline}</strong>
+        <div>Run {task.number}: {"status" in task ? task.status : "paused"}</div>
+        {"status" in task && task.status === task.hold?.kind && <div>{task.hold.label}</div>}
         {Object.entries(task.params).map(([name, value]) =>
           <div key={name}>{name}: <code>{value}</code></div>)}
       </div>
       {"status" in task ? <Flowchart run={task} /> : <Controls task={task} />}
+      {task.history?.map(run => <details key={run.number}>
+        <summary>Run {run.number}: {run.status}</summary>
+        <code>{run.startingSha}</code>
+        {(run.steps ?? [{ ...run, name: run.step }]).map(step => <section key={step.name}>
+          <h3>{step.name}: {step.status}</h3>
+          <AttemptHistory attempts={step.attempts} />
+          <code>{step.folder}/{step.name}</code>
+          <pre>{step.handoff ?? step.error}</pre>
+        </section>)}
+      </details>)}
     </article>)}
   </>
 }

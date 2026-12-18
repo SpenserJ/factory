@@ -17,7 +17,9 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
   activate: (id: string, session: Awaited<ReturnType<typeof prepare>>, saveRun: (run: Run) => void) => void) {
   let records: RequestRecord[]
   const runs = new Map<string, Run>()
+  const history = new Map<string, Run[]>()
   const starting = new Set<RequestRecord>()
+  const isStarting = (record: RequestRecord) => [...starting].some(r => r.id === record.id)
 
   function save(next: typeof records) {
     replace(file, JSON.stringify(next))
@@ -25,23 +27,37 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
     notify()
   }
 
-  function saveRun(run: Run) {
-    replace(join(runDir, `${run.id}.json`), JSON.stringify(run))
+  function remember(run: Run) {
+    const last = runs.get(run.id)
+    if (last && last.number !== run.number) {
+      const older = history.get(run.id) ?? []
+      older.push(last.number < run.number ? last : run)
+      history.set(run.id, older.sort((a, b) => b.number - a.number))
+      if (last.number > run.number) return
+    }
     runs.set(run.id, run)
+  }
+
+  function saveRun(run: Run) {
+    replace(join(runDir, `${run.runId ?? run.id}.json`), JSON.stringify(run))
+    remember(run)
     notify()
   }
 
   async function kickoff(record: RequestRecord | Run, path: string | null | undefined = record.workspace) {
     starting.add(record)
     try {
-      const owned = record.workspaceOwnership === "factory" && path === record.workspace
-      const session = await prepare(record, owned ? undefined : path ?? undefined, signal,
+      const last = runs.get(record.id)
+      if (last && path && path !== last.workspace) throw Error("Cannot replace a Task's Workspace")
+      const owned = !last && record.workspaceOwnership === "factory" && path === record.workspace
+      const finished = last?.status === "done" ? last : history.get(record.id)?.find(r => r.status === "done")
+      const session = await prepare(record, last?.workspace ?? (owned ? undefined : path ?? undefined), signal,
         (step, attempt, offset, text) => notify(JSON.stringify({ id: record.id, step, attempt, offset, text })), saveRun,
         workspace => {
           record.workspace = workspace
           record.workspaceOwnership = "factory"
           save(records.includes(record) ? records : [...records, record])
-        })
+        }, last, finished)
       try {
         saveRun(session.run)
       } catch (error) {
@@ -53,7 +69,7 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
         records = records.filter(r => r.id !== record.id)
         try { replace(file, JSON.stringify(records)) } catch (error) { console.error(error) }
       }
-      activate(record.id, session, saveRun)
+      if (session.run.status === "running") activate(record.id, session, saveRun)
       return session.run
     } catch (error) {
       if (records.includes(record)) {
@@ -66,14 +82,16 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
     }
   }
 
-  function queue({ pipeline, params, key, workspace }: Omit<RequestRecord, "id">, pause: boolean) {
-    const existing = [...starting, ...records, ...runs.values()].find(r => r.pipeline === pipeline &&
-      JSON.stringify(r.key) === JSON.stringify(key))
-    if (existing && starting.has(existing)) return "Run in progress"
-    if (existing && "status" in existing)
-      return existing.status === "running" || existing.status === "waiting" ? "Run in progress" : `Task already ran: ${existing.id}`
-    if (existing) return `Already paused: ${existing.id}`
-    const record = { id: randomUUID(), pipeline, params, key, workspace }
+  function queue({ pipeline, params, key, workspace }: Omit<RequestRecord, "id" | "number">, pause: boolean) {
+    const matches = (r: RequestRecord) => r.pipeline === pipeline && JSON.stringify(r.key) === JSON.stringify(key)
+    if ([...starting].some(matches)) return "Run in progress"
+    const pending = records.find(matches)
+    if (pending) return `Already paused: ${pending.id}`
+    const existing = [...runs.values()].find(matches)
+    if (existing && !["done", "failed", "cancelled"].includes(existing.status)) return "Run in progress"
+    if (existing && workspace && workspace !== existing.workspace) return "Cannot replace a Task's Workspace"
+    const record = { id: existing?.id ?? randomUUID(), number: (existing?.number ?? 0) + 1,
+      pipeline, params, key, workspace: existing?.workspace ?? workspace, workspaceOwnership: existing?.workspaceOwnership }
     if (!pause) return kickoff(record)
     save([...records, record])
     return record
@@ -95,17 +113,25 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
       const run = runSchema.parse(JSON.parse(readFileSync(join(runDir, name), "utf8")))
       if (run.status === "running" || run.status === "waiting")
         saveRun(failed(run, "Daemon restarted during Step"))
-      else runs.set(run.id, run)
+      else remember(run)
     }
-    records = existsSync(file) ? paused.parse(JSON.parse(readFileSync(file, "utf8"))).filter(r => !runs.has(r.id)) : []
+    records = existsSync(file) ? paused.parse(JSON.parse(readFileSync(file, "utf8")))
+      .filter(r => r.number > (runs.get(r.id)?.number ?? 0)) : []
   }
 
   return {
-    restore, queue, remove, kickoff,
+    restore, queue, remove, kickoff, saveRun, isStarting,
     paused: () => records,
-    list: () => [...runs.values(), ...records],
+    list: () => [
+      ...[...runs.values()].filter(run => !records.some(r => r.id === run.id))
+        .map(run => ({ ...run, history: history.get(run.id) ?? [] })),
+      ...records.map(record => {
+        const last = runs.get(record.id)
+        return last ? { ...record, history: [last, ...history.get(record.id) ?? []] } : record
+      }),
+    ],
+    history: (id: string) => history.get(id) ?? [],
     run: (id: string) => runs.get(id),
     request: (id: string) => records.find(r => r.id === id),
-    isStarting: (record: RequestRecord) => starting.has(record),
   }
 }

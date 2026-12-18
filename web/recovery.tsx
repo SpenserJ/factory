@@ -9,9 +9,11 @@ export function RecoveryControls({ run, generation }: { run: Run, generation: nu
   })
   const command = run.status === "blocked" ? "clear" : run.status === "failed" ? "retry" : "stop-step"
   return <>
-    {run.status !== "done" && <button disabled={action.isPending} onClick={() => action.mutate(command)}>
+    {["running", "waiting", "blocked", "failed"].includes(run.status) && <button disabled={action.isPending} onClick={() => action.mutate(command)}>
       {command === "clear" ? "Clear" : command === "retry" ? "Retry" : "Stop Step"}
     </button>}
+    {!["done", "failed", "cancelled"].includes(run.status) &&
+      <button disabled={action.isPending} onClick={() => action.mutate("cancel")}>Cancel Run</button>}
     {action.error && <p role="alert">{action.error.message}</p>}
   </>
 }

@@ -3,11 +3,11 @@ import { existsSync, readFileSync, unlinkSync } from "node:fs"
 import { createServer, type ServerResponse } from "node:http"
 import { input, resolveRequest, start, type Run } from "@factory/shared"
 import { host, loadConfig, origin, port, tokenPath } from "@factory/shared/local"
-import { show } from "./run.ts"
+import { cancelled, show } from "./run.ts"
 import { createTasks, replace } from "./tasks.ts"
 
 const token = randomBytes(32).toString("hex")
-const active = new Map<string, { answer(id: string, body: unknown): boolean, stop(): Promise<Run> }>()
+const active = new Map<string, { answer(id: string, body: unknown): boolean, stop(cancel?: boolean): Promise<Run> }>()
 const shutdown = new AbortController()
 const tickets = new Set<string>()
 const session = randomBytes(32).toString("hex")
@@ -25,8 +25,8 @@ const tasks = createTasks(notify, shutdown.signal, (id, session, saveRun) => {
     return run
   }).finally(() => active.delete(id))
   void finished.catch(console.error)
-  active.set(id, { answer: session.answer, stop: async () => {
-    await session.stop()
+  active.set(id, { answer: session.answer, stop: async cancel => {
+    await session.stop(cancel)
     return finished
   } })
 })
@@ -86,24 +86,29 @@ const server = createServer(async (req, res) => {
     if (method === "GET" && url === "/tasks") return send(200, tasks.list())
     if (method === "GET" && url?.startsWith("/runs/")) {
       const run = tasks.run(url.slice(6))
-      if (run) return send(200, show(run))
+      if (run) return send(200, { ...show(run), history: tasks.history(run.id) })
     }
-    const recovery = url?.match(/^\/(stop-step|retry|clear)\/([^/]+)(?:\/(\d+))?$/)
+    const recovery = url?.match(/^\/(cancel|stop-step|retry|clear)\/([^/]+)(?:\/(\d+))?$/)
     if (method === "POST" && recovery) {
       const [, command, id, expected] = recovery
       const run = tasks.run(id!)
       if (!run) return send(404, "Run not found")
       if (expected !== undefined && Number(expected) !== (run.generation ?? run.attempts?.length ?? 0))
         return send(409, "Step attempt changed. Refresh and try again.")
-      if (command === "stop-step") {
+      if (tasks.isStarting(run) || tasks.request(run.id)) return send(409, "Task already queued")
+      if (command === "cancel" && ["blocked", "gate", "wait"].includes(run.status)) {
+        const result = cancelled(run)
+        tasks.saveRun(result)
+        return send(200, result)
+      }
+      if (command === "stop-step" || command === "cancel") {
         const session = active.get(run.id)
         if (!session) return send(409, "Step is not running")
-        return send(200, await session.stop())
+        return send(200, await session.stop(command === "cancel"))
       }
       const clear = command === "clear"
       if (run.status !== (clear ? "blocked" : "failed"))
         return send(409, clear ? "Clear requires a blocked Step" : "Retry requires a failed Step")
-      if (tasks.isStarting(run)) return send(409, "Run in progress")
       return send(201, await tasks.kickoff(run))
     }
     if (method === "POST" && url && (url.startsWith("/answer/") || url.startsWith("/start/") ||

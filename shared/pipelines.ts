@@ -212,7 +212,10 @@ export function resolveRequest(config: Config, pipeline: string, args: string[])
   const repos = p.repos.map((repo, index) => workspaceRepo(render(repo), index, config.defaultOwner))
   for (const item of p.items)
     if (item.kind === "wait" && item.pr) canonical("pr", render(item.pr))
-  const steps = p.items.every(item => item.kind === "step")
-    ? p.items.map(item => ({ ...item, prompt: render(item.prompt) })) : undefined
-  return { pipeline, params, key, repos, brief: render(p.brief), steps }
+  const barrier = p.items.find(item => item.kind === "gate" || item.kind === "wait")
+  const hold = barrier && { kind: barrier.kind, after: p.items.indexOf(barrier),
+    label: barrier.kind === "gate" ? barrier.name : barrier.condition }
+  const steps = p.items.some(item => item.kind === "parallel") ? undefined :
+    p.items.filter(item => item.kind === "step").map(item => ({ ...item, prompt: render(item.prompt) }))
+  return { pipeline, params, key, repos, brief: render(p.brief), steps, hold }
 }
