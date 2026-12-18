@@ -1,60 +1,66 @@
-import assert from "node:assert/strict"
-import { writeFileSync } from "node:fs"
-import { join } from "node:path"
-import test from "node:test"
-import { browserContext } from "./browser.ts"
-import { fixture } from "./fixture.ts"
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+import { browserContext } from "./browser.ts";
+import { fixture } from "./fixture.ts";
 
-test("Cancel Run leaves one Task with read-only history after re-queue", async t => {
-  const { cli, adopt } = fixture(t)
-  const { workspace } = adopt()
-  await cli("queue", "dev", "app#1", "--workspace", workspace)
-  const page = await (await browserContext(t)).newPage()
-  page.setDefaultTimeout(5000)
-  await page.goto((await cli("open", "--print")).stdout.trim())
-  await page.getByRole("button", { name: "Cancel Run" }).click()
-  await page.getByText("Run 1: cancelled").waitFor()
-  await cli("queue", "dev", "app#1")
-  await page.getByText("Run 2: running").waitFor()
-  await page.getByText("Run 1: cancelled").click()
-  assert.equal(await page.getByRole("article").count(), 1)
-  assert.equal(await page.getByRole("button", { name: "Cancel Run" }).count(), 1)
-})
+test("Cancel Run leaves one Task with read-only history after re-queue", async (t) => {
+  const { cli, adopt } = fixture(t);
+  const { workspace } = adopt();
+  await cli("queue", "dev", "app#1", "--workspace", workspace);
+  const page = await (await browserContext(t)).newPage();
+  page.setDefaultTimeout(5000);
+  await page.goto((await cli("open", "--print")).stdout.trim());
+  await page.getByRole("button", { name: "Cancel Run" }).click();
+  await page.getByText("Run 1: cancelled").waitFor();
+  await cli("queue", "dev", "app#1");
+  await page.getByText("Run 2: running").waitFor();
+  await page.getByText("Run 1: cancelled").click();
+  assert.equal(await page.getByRole("article").count(), 1);
+  assert.equal(await page.getByRole("button", { name: "Cancel Run" }).count(), 1);
+});
 
-test("a delayed Stop Step cannot interrupt a fresh retry", async t => {
-  const { cli, adopt } = fixture(t)
-  const { workspace } = adopt()
-  const { id } = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout)
-  const page = await (await browserContext(t)).newPage()
-  page.setDefaultTimeout(5000)
-  await page.goto((await cli("open", "--print")).stdout.trim())
-  await page.route("**/stop-step/**", async route => {
-    await cli("stop-step", id)
-    await cli("retry", id)
-    await route.continue()
-  })
-  await page.getByRole("button", { name: "Stop Step" }).click()
-  await page.getByRole("alert").filter({ hasText: /attempt changed/i }).waitFor()
-  assert.equal(JSON.parse((await cli("show", id)).stdout).status, "running")
-})
+test("a delayed Stop Step cannot interrupt a fresh retry", async (t) => {
+  const { cli, adopt } = fixture(t);
+  const { workspace } = adopt();
+  const { id } = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout);
+  const page = await (await browserContext(t)).newPage();
+  page.setDefaultTimeout(5000);
+  await page.goto((await cli("open", "--print")).stdout.trim());
+  await page.route("**/stop-step/**", async (route) => {
+    await cli("stop-step", id);
+    await cli("retry", id);
+    await route.continue();
+  });
+  await page.getByRole("button", { name: "Stop Step" }).click();
+  await page
+    .getByRole("alert")
+    .filter({ hasText: /attempt changed/i })
+    .waitFor();
+  assert.equal(JSON.parse((await cli("show", id)).stdout).status, "running");
+});
 
-test("Stop Step, Retry and Clear keep earlier attempts separate from fresh output", async t => {
-  const { cli, adopt } = fixture(t)
-  const { workspace } = adopt()
-  await cli("queue", "dev", "app#1", "--workspace", workspace)
-  const page = await (await browserContext(t)).newPage()
-  page.setDefaultTimeout(5000)
-  await page.goto((await cli("open", "--print")).stdout.trim())
-  await page.getByText("Working now").waitFor()
-  await page.getByRole("button", { name: "Stop Step" }).click()
-  await page.getByRole("alert").filter({ hasText: /stopped/i }).waitFor()
-  writeFileSync(join(workspace, "finish"), "blocked")
-  await page.getByRole("button", { name: "Retry" }).click()
-  await page.getByText("implement: blocked").waitFor()
-  writeFileSync(join(workspace, "finish"), "")
-  await page.getByRole("button", { name: "Clear" }).click()
-  await page.getByText("implement: done").waitFor()
-  await page.getByText("Read blocked Handoff", { exact: true }).waitFor()
-  await page.getByText("Attempt 1: failed").waitFor()
-  await page.getByText("Attempt 2: blocked").waitFor()
-})
+test("Stop Step, Retry and Clear keep earlier attempts separate from fresh output", async (t) => {
+  const { cli, adopt } = fixture(t);
+  const { workspace } = adopt();
+  await cli("queue", "dev", "app#1", "--workspace", workspace);
+  const page = await (await browserContext(t)).newPage();
+  page.setDefaultTimeout(5000);
+  await page.goto((await cli("open", "--print")).stdout.trim());
+  await page.getByText("Working now").waitFor();
+  await page.getByRole("button", { name: "Stop Step" }).click();
+  await page
+    .getByRole("alert")
+    .filter({ hasText: /stopped/i })
+    .waitFor();
+  writeFileSync(join(workspace, "finish"), "blocked");
+  await page.getByRole("button", { name: "Retry" }).click();
+  await page.getByText("implement: blocked").waitFor();
+  writeFileSync(join(workspace, "finish"), "");
+  await page.getByRole("button", { name: "Clear" }).click();
+  await page.getByText("implement: done").waitFor();
+  await page.getByText("Read blocked Handoff", { exact: true }).waitFor();
+  await page.getByText("Attempt 1: failed").waitFor();
+  await page.getByText("Attempt 2: blocked").waitFor();
+});

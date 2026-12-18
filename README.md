@@ -294,13 +294,20 @@ Use `{{.name}}` for params and Pipeline `vars`, and `{{template "name" .}}` for 
 
 ## Pull request checks
 
-To reproduce both checks on Linux, start at the repository root with Node 24. Corepack uses the pnpm version pinned in `package.json`.
+To reproduce the checks on Linux, start at the repository root with Node 24. Corepack uses the pnpm version pinned in `package.json`.
 
 ```sh
 corepack enable
 pnpm install --frozen-lockfile
 pnpm check                                  # TypeScript
+pnpm lint                                   # Lint and format
 CHROME_CHANNEL=chrome TEST_CONCURRENCY=2 pnpm test  # Tests
 ```
+
+**Lint and format** runs Biome on JavaScript and TypeScript files (including JSX, TSX and module variants). `pnpm lint` checks the whole repository. `pnpm lint:fix` formats files and applies safe fixes. Resolve remaining diagnostics manually and rerun the check.
+
+CI checks whole files changed since the PR merge base. To reproduce it locally, fetch the target branch and run `pnpm lint --changed --since=origin/main --no-errors-on-unmatched`, replacing `origin/main` with the target branch. Git-ignored files, `generated/` and `*.generated.*` are excluded.
+
+To opt into pre-commit checks, run `git config --local core.hooksPath .githooks` if you don't already use a custom hooks directory. This applies to all worktrees of this clone. The hook checks committed changes against `origin/HEAD` (`--changed`) and then staged files (`--staged`). To opt out, run `git config --local --unset core.hooksPath`.
 
 The checks run independently. **Tests** uses Google Chrome preinstalled on GitHub's Ubuntu runner and runs up to two test files at once. Without Chrome, run `pnpm exec playwright install --with-deps chromium` and omit `CHROME_CHANNEL`. Locally, omit `TEST_CONCURRENCY` to use Node's default parallelism. `pnpm test` builds the UI in test mode and runs the full suite, including CLI, API, browser and demo tests.

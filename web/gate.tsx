@@ -1,106 +1,197 @@
-import { useState } from "react"
-import { useMutation } from "@tanstack/react-query"
-import { placement, reviewReply, type Batch, type Decision, type Finding, type Selections } from "@factory/shared"
-import { refresh, request } from "./client.ts"
+import { useState } from "react";
+import { useMutation } from "@tanstack/react-query";
+import { placement, reviewReply, type Batch, type Decision, type Finding, type Selections } from "@factory/shared";
+import { refresh, request } from "./client.ts";
 
-export function FindingsGate({ id, generation, findings, selections }: {
-  id: string, generation: number, findings: Finding[], selections?: Selections
+export function FindingsGate({
+  id,
+  generation,
+  findings,
+  selections,
+}: {
+  id: string;
+  generation: number;
+  findings: Finding[];
+  selections?: Selections;
 }) {
-  const [choices, setChoices] = useState(() => findings.map(f => {
-    const earlier = selections?.find(s => s.id === f.id)
-    return { id: f.id, keep: (earlier && earlier.action !== "ask" ? earlier.action : f.recommendation.action) === "keep", note: "" }
-  }))
-  const items: Selections = choices.map(({ id, keep, note }) => note.trim()
-    ? { id, action: "ask", note } : { id, action: keep ? "keep" : "drop" })
-  const reply = reviewReply(items)
-  const count = choices.filter(c => c.keep).length
+  const [choices, setChoices] = useState(() =>
+    findings.map((f) => {
+      const earlier = selections?.find((s) => s.id === f.id);
+      return {
+        id: f.id,
+        keep: (earlier && earlier.action !== "ask" ? earlier.action : f.recommendation.action) === "keep",
+        note: "",
+      };
+    }),
+  );
+  const items: Selections = choices.map(({ id, keep, note }) =>
+    note.trim() ? { id, action: "ask", note } : { id, action: keep ? "keep" : "drop" },
+  );
+  const reply = reviewReply(items);
+  const count = choices.filter((c) => c.keep).length;
   const action = useMutation({
     mutationFn: () => request(`/findings/${id}`, "POST", { generation, items }),
     onSettled: refresh,
-  })
-  return <div className="question">
-    <h3>Review Findings</h3>
-    {findings.map((f, i) => {
-      const choice = choices[i]!
-      const edit = (change: Partial<typeof choice>) =>
-        setChoices(old => old.map((c, j) => j === i ? { ...c, ...change } : c))
-      return <fieldset key={f.id} disabled={action.isPending}>
-        <legend>{f.id}: {f.severity} · {f.title}</legend>
-        <code>{placement(f.location)}</code> · {f.category}
-        {f.priorUrl && <p><a href={f.priorUrl}>Previous comment</a></p>}
-        <pre>{f.body}</pre>
-        <p>Recommendation: {f.recommendation.action}. {f.recommendation.reason}</p>
-        <pre>{f.draftComment}</pre>
-        {["Keep", "Drop"].map(label => <label key={label}>
-          <input type="radio" name={`${id}-${f.id}`} disabled={!!choice.note.trim()}
-            checked={!choice.note.trim() && choice.keep === (label === "Keep")}
-            onChange={() => edit({ keep: label === "Keep" })} />{label}
-        </label>)}
-        <label>Ask or refine<textarea value={choice.note} onChange={e => edit({ note: e.target.value })} /></label>
-      </fieldset>
-    })}
-    {reply && <><h4>Preview reply</h4><pre>{reply}</pre></>}
-    <button disabled={action.isPending} onClick={() => action.mutate()}>
-      {reply ? "Ask or refine" : count ? `Draft ${count} kept` : "Continue without posting"}
-    </button>
-    {action.error && <p role="alert">{action.error.message}</p>}
-  </div>
+  });
+  return (
+    <div className="question">
+      <h3>Review Findings</h3>
+      {findings.map((f, i) => {
+        const choice = choices[i]!;
+        const edit = (change: Partial<typeof choice>) =>
+          setChoices((old) => old.map((c, j) => (j === i ? { ...c, ...change } : c)));
+        return (
+          <fieldset key={f.id} disabled={action.isPending}>
+            <legend>
+              {f.id}: {f.severity} · {f.title}
+            </legend>
+            <code>{placement(f.location)}</code> · {f.category}
+            {f.priorUrl && (
+              <p>
+                <a href={f.priorUrl}>Previous comment</a>
+              </p>
+            )}
+            <pre>{f.body}</pre>
+            <p>
+              Recommendation: {f.recommendation.action}. {f.recommendation.reason}
+            </p>
+            <pre>{f.draftComment}</pre>
+            {["Keep", "Drop"].map((label) => (
+              <label key={label}>
+                <input
+                  type="radio"
+                  name={`${id}-${f.id}`}
+                  disabled={!!choice.note.trim()}
+                  checked={!choice.note.trim() && choice.keep === (label === "Keep")}
+                  onChange={() => edit({ keep: label === "Keep" })}
+                />
+                {label}
+              </label>
+            ))}
+            <label>
+              Ask or refine
+              <textarea value={choice.note} onChange={(e) => edit({ note: e.target.value })} />
+            </label>
+          </fieldset>
+        );
+      })}
+      {reply && (
+        <>
+          <h4>Preview reply</h4>
+          <pre>{reply}</pre>
+        </>
+      )}
+      <button type="button" disabled={action.isPending} onClick={() => action.mutate()}>
+        {reply ? "Ask or refine" : count ? `Draft ${count} kept` : "Continue without posting"}
+      </button>
+      {action.error && <p role="alert">{action.error.message}</p>}
+    </div>
+  );
 }
 
-export function Gate({ id, generation, batch, name }: {
-  id: string, generation: number, batch: Batch, name?: string
-}) {
-  const reconcile = batch.phase === "reconcile"
-  const items = batch.items.filter(item => !reconcile ||
-    (item.include && !batch.posted.some(p => p.id === item.id)))
-  const [choices, setChoices] = useState(() => items.map(({ id, include, note }) =>
-    ({ id, include, note: note ?? "", result: "", url: "" })))
+export function Gate({ id, generation, batch, name }: { id: string; generation: number; batch: Batch; name?: string }) {
+  const reconcile = batch.phase === "reconcile";
+  const items = batch.items.filter(
+    (item) => !reconcile || (item.include && !batch.posted.some((p) => p.id === item.id)),
+  );
+  const [choices, setChoices] = useState(() =>
+    items.map(({ id, include, note }) => ({ id, include, note: note ?? "", result: "", url: "" })),
+  );
   const action = useMutation({
-    mutationFn: (action: Decision["action"]) => request(`/gate/${id}`, "POST", {
-      generation, action, items: choices.map(({ id, include, note, result, url }) =>
-        reconcile ? { id, include: result === "missing", url: result === "posted" ? url : undefined }
-          : { id, include, note }),
-    }),
+    mutationFn: (action: Decision["action"]) =>
+      request(`/gate/${id}`, "POST", {
+        generation,
+        action,
+        items: choices.map(({ id, include, note, result, url }) =>
+          reconcile
+            ? { id, include: result === "missing", url: result === "posted" ? url : undefined }
+            : { id, include, note },
+        ),
+      }),
     onSettled: refresh,
-  })
-  const count = choices.filter(c => reconcile ? c.result === "missing" : c.include).length
-  return <div className="question">
-    <h3>{name ?? "Posting Gate"}: {reconcile ? "Confirm uncertain posts" :
-      batch.phase === "revise" ? "Material changes require renewed approval" : "Review Draft"}</h3>
-    {items.map((item, i) => {
-      const choice = choices[i]!
-      const edit = (change: Partial<typeof choice>) =>
-        setChoices(old => old.map((c, j) => j === i ? { ...c, ...change } : c))
-      return <fieldset key={item.id} disabled={action.isPending}>
-        <legend>{item.id}: {item.target.kind} at {item.target.locator}</legend>
-        {item.location && <code>{placement(item.location)}</code>}
-        <pre>{item.content}</pre>
-        <p>Why: {item.why}</p>
-        {reconcile ? <>
-          {item.note && <p>Approved edits: {item.note}</p>}
-          <label>Result <select value={choice.result} onChange={e => edit({ result: e.target.value })}>
-            <option value="">Check destination first</option>
-            <option value="posted">Already posted</option>
-            <option value="missing">Missing</option>
-          </select></label>
-          {choice.result === "posted" && <label>Posted URL <input type="url" value={choice.url}
-            onChange={e => edit({ url: e.target.value })} /></label>}
-        </> : <>
-          <label><input type="checkbox" checked={choice.include}
-            onChange={e => edit({ include: e.target.checked })} />Include</label>
-          <label>Notes or edits<textarea value={choice.note} onChange={e => edit({ note: e.target.value })} /></label>
-        </>}
-      </fieldset>
-    })}
-    {reconcile ? <button disabled={action.isPending || choices.some(c => !c.result || (c.result === "posted" && !c.url))}
-      onClick={() => action.mutate("reconcile")}>{count ? `Retry ${count} missing` : "Record completion"}</button>
-      : <>
-        <button disabled={action.isPending} onClick={() => action.mutate("approve")}>
-          {count ? `${choices.some(c => c.include && c.note.trim()) ? "Approve with edits" : "Approve"} (${count})` : "Skip posting"}
+  });
+  const count = choices.filter((c) => (reconcile ? c.result === "missing" : c.include)).length;
+  return (
+    <div className="question">
+      <h3>
+        {name ?? "Posting Gate"}:{" "}
+        {reconcile
+          ? "Confirm uncertain posts"
+          : batch.phase === "revise"
+            ? "Material changes require renewed approval"
+            : "Review Draft"}
+      </h3>
+      {items.map((item, i) => {
+        const choice = choices[i]!;
+        const edit = (change: Partial<typeof choice>) =>
+          setChoices((old) => old.map((c, j) => (j === i ? { ...c, ...change } : c)));
+        return (
+          <fieldset key={item.id} disabled={action.isPending}>
+            <legend>
+              {item.id}: {item.target.kind} at {item.target.locator}
+            </legend>
+            {item.location && <code>{placement(item.location)}</code>}
+            <pre>{item.content}</pre>
+            <p>Why: {item.why}</p>
+            {reconcile ? (
+              <>
+                {item.note && <p>Approved edits: {item.note}</p>}
+                <label>
+                  Result{" "}
+                  <select value={choice.result} onChange={(e) => edit({ result: e.target.value })}>
+                    <option value="">Check destination first</option>
+                    <option value="posted">Already posted</option>
+                    <option value="missing">Missing</option>
+                  </select>
+                </label>
+                {choice.result === "posted" && (
+                  <label>
+                    Posted URL <input type="url" value={choice.url} onChange={(e) => edit({ url: e.target.value })} />
+                  </label>
+                )}
+              </>
+            ) : (
+              <>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={choice.include}
+                    onChange={(e) => edit({ include: e.target.checked })}
+                  />
+                  Include
+                </label>
+                <label>
+                  Notes or edits
+                  <textarea value={choice.note} onChange={(e) => edit({ note: e.target.value })} />
+                </label>
+              </>
+            )}
+          </fieldset>
+        );
+      })}
+      {reconcile ? (
+        <button
+          type="button"
+          disabled={action.isPending || choices.some((c) => !c.result || (c.result === "posted" && !c.url))}
+          onClick={() => action.mutate("reconcile")}
+        >
+          {count ? `Retry ${count} missing` : "Record completion"}
         </button>
-        {batch.phase === "preview" && <button disabled={action.isPending}
-          onClick={() => action.mutate("send-back")}>Send back</button>}
-      </>}
-    {action.error && <p role="alert">{action.error.message}</p>}
-  </div>
+      ) : (
+        <>
+          <button type="button" disabled={action.isPending} onClick={() => action.mutate("approve")}>
+            {count
+              ? `${choices.some((c) => c.include && c.note.trim()) ? "Approve with edits" : "Approve"} (${count})`
+              : "Skip posting"}
+          </button>
+          {batch.phase === "preview" && (
+            <button type="button" disabled={action.isPending} onClick={() => action.mutate("send-back")}>
+              Send back
+            </button>
+          )}
+        </>
+      )}
+      {action.error && <p role="alert">{action.error.message}</p>}
+    </div>
+  );
 }
