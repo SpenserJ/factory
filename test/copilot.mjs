@@ -84,6 +84,13 @@ for await (const line of createInterface({ input: process.stdin })) {
       sessionUpdate: "agent_message_chunk", content: { type: "text", text },
     } } })
     const assignment = message.match(/^\/.+$/m)[0]
+    if (existsSync("diff")) {
+      send({ method: "session/update", params: { sessionId, update: {
+        sessionUpdate: "tool_call", toolCallId: "edit", title: "Edit", kind: "edit",
+        content: [{ type: "diff", path: "/app/file", oldText: "old value", newText: "new value" }],
+      } } })
+      chunk("```diff\n-old\n+new\n```\n")
+    }
     chunk(message.includes("status: blocked") ? "Read blocked Handoff" :
       assignment === "/implement" ? "Working now" : assignment)
     while (!existsSync("continue") && !existsSync("finish")) await wait(25)
@@ -110,7 +117,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       questions = `${dir}/QUESTIONS.json`
       writeFileSync(questions, "{}")
       finish(id, "idle")
-    } else if (mode === "native") {
+    } else if (mode === "native" || (assignment === "/implement" && existsSync("ask-implement"))) {
       assert.ok(forms)
       promptId = id
       send({ id: "ask", method: "elicitation/create", params: {

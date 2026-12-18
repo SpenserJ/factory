@@ -28,7 +28,7 @@ function presentation() {
   const redact = () => {
     for (const input of document.querySelectorAll<HTMLInputElement>('input[name="workspace"]'))
       input.style.color = "transparent"
-    for (const label of document.querySelectorAll("article > section > div:first-child")) {
+    for (const label of document.querySelectorAll("article .details > details > section > div:first-child")) {
       const replacement = "Workspace: example/app at synthetic revision"
       if (label.textContent !== replacement) label.textContent = replacement
     }

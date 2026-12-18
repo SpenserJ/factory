@@ -36,6 +36,14 @@ pnpm factory show <id>
 pnpm factory stop
 ```
 
+## Triage Tasks
+
+`factory open` starts on **All**. Each represented Pipeline has a tab with its pending request count and oldest wait. Retry failures inline, review Gates and blockers, or answer Questions. Within each effort group the oldest request comes first. Expand Context or follow a Handoff link to inspect a Step. Session diffs show recorded tool edits and fenced `diff` or `patch` blocks, not a Git snapshot.
+
+Running, Waiting (including paused Tasks) and Done stay visible across tabs. Expand a Pipeline to see its Steps, inputs, output and Handoffs. Done includes cancelled Runs and initially shows the latest three.
+
+Choose **Enable alerts** to allow browser notifications. Keep a connected page open. One tab receives each new Question, Gate or actionable failure with only its type and count. Click the notification to focus All. Blockers, Steps you stop, pauses, Waits, silence flags and completions stay quiet. Opening or reconnecting never replays alerts, including failures discovered before login on daemon restart. The queue remains authoritative when alerts are unavailable.
+
 Use `pnpm factory queue dev 'workflows#9'` to start immediately. Otherwise, creation waits until Start. Install the Suite's `workspaces` CLI with support for `WORKFLOWS_WORKSPACES_ROOT` and `list --json` on the daemon's PATH. Set `workspacesRoot` in the factory config to override `~/src/factory-workspaces`.
 
 The first `repos` entry must be a repository. The factory gives it a writable `factory/<id>` branch. Later entries can be read-only repositories or GitHub PR URLs, including templates such as `["SpenserJ/workflows", "SpenserJ/factory", "{{.pr}}"]` with a `pr` parameter from another repo. If the Suite skips a requested PR, setup fails before launch. A Session can run `workspaces add <owner/repo>` at the Workspace root.
