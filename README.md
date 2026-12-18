@@ -308,4 +308,6 @@ CHROME_CHANNEL=chrome TEST_CONCURRENCY=2 pnpm test  # Tests
 
 Deleted files, `dist/`, `node_modules/`, `.factory-dev/`, `pr-media/`, `generated/` and `*.generated.*` are excluded. Renames use the destination path.
 
+When a legacy file is one of the existing files that has not yet been formatted by Biome, the first edit may require formatting the whole file. Commit that formatting separately from the functional change when practical.
+
 The checks run independently. **Tests** uses Google Chrome preinstalled on GitHub's Ubuntu runner and runs up to two test files at once. Without Chrome, run `pnpm exec playwright install --with-deps chromium` and omit `CHROME_CHANNEL`. Locally, omit `TEST_CONCURRENCY` to use Node's default parallelism. `pnpm test` builds the UI in test mode and runs the full suite, including CLI, API, browser and demo tests.

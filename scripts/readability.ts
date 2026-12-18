@@ -1,4 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process"
+import { join } from "node:path"
 import { parseArgs } from "node:util"
 
 const { values, positionals } = parseArgs({
@@ -32,7 +33,8 @@ const files = paths
   .map(path => `./${path}`)
 
 if (files.length) {
-  const result = spawnSync("biome", ["check", ...(values.write ? ["--write"] : []), ...files], { stdio: "inherit" })
+  const biome = join(import.meta.dirname, "../node_modules/.bin/biome")
+  const result = spawnSync(biome, ["check", ...(values.write ? ["--write"] : []), ...files], { stdio: "inherit" })
   if (result.error) throw result.error
   process.exitCode = result.status ?? 1
 } else {
