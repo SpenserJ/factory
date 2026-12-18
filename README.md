@@ -40,13 +40,13 @@ Use `pnpm factory queue dev 'workflows#9'` to start immediately. Otherwise, crea
 
 The first `repos` entry must be a repository. The factory gives it a writable `factory/<id>` branch. Later entries can be read-only repositories or GitHub PR URLs, including templates such as `["SpenserJ/workflows", "SpenserJ/factory", "{{.pr}}"]` with a `pr` parameter from another repo. If the Suite skips a requested PR, setup fails before launch. A Session can run `workspaces add <owner/repo>` at the Workspace root.
 
-Pass `--workspace /path/to/workspace` at queue or Start to adopt an existing Workspace without modifying its checkouts. In the browser, leave the path blank to create a Workspace or supply an absolute path to adopt one.
+Pass `--workspace /path/to/workspace` at queue or Start to adopt an existing Workspace. In the browser, leave the path blank to create a Workspace or supply an absolute path to adopt one. Review Tasks update the PR checkout even in adopted Workspaces.
 
 If setup fails after creation, even an immediate queue keeps the request paused with its factory-owned Workspace. Use `pnpm factory list` to find the ID, then Start to retry in the same Workspace or `remove <id>` to release the key without deleting the Workspace.
 
 Only start trusted Workspaces. The daemon launches a signed-in `copilot --acp --stdio` at the Workspace root and grants tool requests automatically. Gates rely on trusted Sessions, not enforced permissions. Even if a skill asks to publish, the Session must draft instead. It may push the Task's own feature branch, never another branch or a merge. Declared bookkeeping such as changing an Owned issue's status belongs to the factory, not a Session or a posting Gate.
 
-The starting SHA comes from the Suite's primary checkout or, for adopted Workspaces, the first declared `owner/repo` directory or the Git root itself.
+The starting SHA for development comes from the Suite's primary checkout or, for adopted Workspaces, the first declared `owner/repo` directory or the Git root itself.
 
 For a done Task, select **Archive** in the browser and confirm. Archiving hides the Task from the browser and `list`, releases its key, and keeps its Run accessible by ID. Adopted Workspaces are never deleted. For factory-created Workspaces under the current `workspacesRoot`, the daemon requests checked removal from the Suite (`remove --yes --json`), which requires a Suite version supporting those flags. This also removes Workspace-local transcripts and Handoffs.
 
@@ -62,7 +62,7 @@ The Suite may delete all matching content when removing any Workspace, including
 
 If removal fails, the Task stays visible with the reason. **Keep Workspace** archives without deleting anything. **Cancel** leaves the Task unarchived. Only when the Suite reports a bypassable refusal does **Delete anyway** appear. It skips content and Git checks and can discard uncommitted changes and unpushed commits. The Suite checks content before Git, so after a content refusal (such as `.factory/` not being `knownContent`) the browser warns that uncommitted changes and unpushed commits were never checked.
 
-Each Run keeps `BRIEF.md` and a shared `CONTRACT.md` under `.factory/runs/<id>/`. Each Step has its own `HANDOFF.md` and `TRANSCRIPT.md` under `steps/<name>/`, with separate directories for retries. **Transcripts include prompts, visible agent output and human replies.** Keep `.factory/` out of version control. Run records and raw ACP logs stay in daemon storage.
+Each Run keeps `BRIEF.md` and a shared `CONTRACT.md` under `.factory/runs/<runId>/`. Each Step has its own `HANDOFF.md` and `TRANSCRIPT.md` under `steps/<name>/`, with separate directories for retries. **Transcripts include prompts, visible agent output and human replies.** Keep `.factory/` out of version control. Run records and raw ACP logs stay in daemon storage.
 
 Use `pnpm factory serve` for foreground operation. Otherwise the CLI starts the daemon on demand. `open --print` prints a single-use login URL valid for 60 seconds instead of launching the browser. Reopen after restart. `list` prints paused requests and Runs as JSON. `show <id>` includes current output. Stopping the daemon interrupts running Steps.
 
@@ -90,6 +90,16 @@ In the browser, select items and enter per-item changes. **Send back** resumes t
 
 For a partial failure, **Retry** sends only confirmed missing items. If the Session was interrupted or its results are uncertain, check the destinations and mark each unresolved item missing or supply its posted URL. If all were posted, record completion without another posting Session. Material changes require a revised Draft and renewed approval, not **Clear**.
 
+## Cancel or re-queue a Task
+
+Use **Cancel Run** or `factory cancel <id>` to stop a Task, including at a Question, blocker, Gate or Wait. Cancellation stops the Session without posting, leaves files in place and ends the Run without a result. It does not undo work already performed.
+
+After a Run finishes, fails or is cancelled, use `factory queue` with the same Pipeline and key to start again from the first Step. The Task keeps its `id` and Workspace, including development edits, unless it was archived. Queueing an archived key creates a new Task. Each new Run gets its own `runId` and increasing `number`. `list`, `show <id>` and the browser show the Task once with earlier Runs in `history`. Removing a paused re-queue leaves the earlier Runs intact.
+
+Steps receive read-only references to the latest successful Run's Handoffs and `FINDINGS.json`, skipping failed and cancelled Runs. Re-reviews also receive the previous SHA, available `DECISIONS.json` and `POSTED.json` files, and current GitHub comments and reviews in `COMMENTS.json` (requires authenticated `gh`).
+
+Review kickoff fetches `refs/pull/<number>/head` directly from the base repository named in the PR URL and records that SHA. It uses GitHub CLI's `git_protocol` for `github.com` (HTTPS by default). Even in an Adopted Workspace, it never changes or falls back to `origin`. A dirty checkout or failed fetch stops kickoff.
+
 ## Recover a Step
 
 The browser and `show <id>` flag a running Session after 15 minutes without agent output or tool activity. This does not stop it. Questions pause the timer until you reply. Copilot gets up to two chances to repair invalid output in the same Session. A malformed Handoff that remains invalid, a lost process or a daemon restart leaves a failed Step with a reason.
@@ -100,11 +110,13 @@ Older Runs that did not save the original prompt remain readable but cannot be r
 
 ## Configuration
 
-Kickoff supports sequential `step` items and posting Gates. Each Step starts a fresh Session using the Step's `model`, then the optional top-level `defaultModel` if the Step omits it, otherwise Copilot's default. Only a valid `done` Handoff with no pending Gate starts the next Step. Other Pipeline shapes can be paused.
+Kickoff supports sequential `step` items and posting Gates. Each Step starts a fresh Session using the Step's `model`, then the optional top-level `defaultModel` if the Step omits it, otherwise Copilot's default. Only a valid `done` Handoff with no pending Gate or Wait starts the next Step. A Wait or a Gate without a preceding Step holds the Run across restarts until cancellation. Pipelines with parallel Steps or `action: merge` can only be paused.
 
 Open **Inputs** on a Step in the Task flowchart to inspect its first message, model and contract. The first message includes the Brief, assignment, output directory and references to earlier Handoffs. Consult the adjacent transcripts only for details missing from the Handoffs. `skipHandoffs` omits both references for the named Steps. Exclusions are instructions, not filesystem restrictions.
 
 Pipelines are flat. Give parameters in declaration order. They are required unless `required: false`; pass `""` to skip an optional positional. Only a terminal prompts for missing required values. `key` defaults to the required names. At least one key value is required. Identity is the Pipeline plus the named key values, not all inputs.
+
+The explicit or default `key` can include at most one `pr` parameter, which must be required. That PR is the Review target. Other PR inputs provide context only. For example, with two required PRs named `change` and `dependency`, set `"key": ["change"]` to review only `change`. Without a keyed PR, kickoff skips review setup.
 
 - `work-item`: Jira key or browse URL, GitHub issue URL or `owner/repo#N`. `defaultOwner` permits `repo#N`.
 - `pr`: GitHub pull request URL. `url`: HTTP or HTTPS URL.

@@ -17,10 +17,19 @@ for (const scenario of ["clean", "adopted", "redirected", "keep", "delete", "con
     page.setDefaultTimeout(5000)
     await page.goto((await cli("open", "--print")).stdout.trim())
     const button = (name: string) => page.getByRole("button", { name, exact: true })
-    const post = (choice: string) => page.request.post(`${new URL(page.url()).origin}/archive/${id}/${choice}`)
+    const post = (choice: string) => page.request.post(`${new URL(page.url()).origin}/archive/${id}/${id}/${choice}`)
     await page.getByText("Working now").waitFor()
     assert.equal((await post("confirm")).status(), 409)
     writeFileSync(join(workspace, "finish"), "")
+    if (scenario === "clean") {
+      await button("Archive").waitFor()
+      await cli("queue", "--paused", "dev", "app#1")
+      assert.equal((await post("confirm")).status(), 409)
+      await cli("start", id)
+      await page.getByText("Run 2: done").waitFor()
+      assert.equal((await post("confirm")).status(), 409)
+      assert.ok(existsSync(workspace))
+    }
     await button("Archive").click()
     const removal = join(home, "removal")
     assert.ok(!existsSync(removal))
@@ -64,7 +73,9 @@ for (const scenario of ["clean", "adopted", "redirected", "keep", "delete", "con
     await cli("stop")
     assert.deepEqual(JSON.parse((await cli("list")).stdout), [])
     assert.equal(JSON.parse((await cli("show", id)).stdout).archived, true)
-    await cli("queue", "--paused", "dev", "app#1")
+    const fresh = JSON.parse((await cli("queue", "--paused", "dev", "app#1")).stdout)
+    assert.notEqual(fresh.id, id)
+    assert.equal(fresh.number, 1)
   })
 }
 

@@ -89,6 +89,10 @@ export function parseConfig(raw: unknown) {
     const key = keys(p)
     if (!key.length || new Set(key).size !== key.length || key.some(k => !Object.hasOwn(p.params, k)))
       throw Error(`${id}: invalid key ${key.join(", ")}`)
+    const targets = key.filter(k => p.params[k]!.type === "pr")
+    if (targets.length > 1) throw Error(`${id}: multiple PRs in key: ${targets.join(", ")}`)
+    if (targets.length && !p.params[targets[0]!]!.required)
+      throw Error(`${id}: review target ${targets[0]} must be required`)
     const earlier = new Set<string>()
     const storageNames = new Set<string>()
     p.repos.forEach((repo, index) => {
@@ -212,12 +216,17 @@ export function resolveRequest(config: Config, pipeline: string, args: string[])
   const repos = p.repos.map((repo, index) => workspaceRepo(render(repo), index, config.defaultOwner))
   for (const item of p.items)
     if (item.kind === "wait" && item.pr) canonical("pr", render(item.pr))
-  const steps = p.items.every((item, i) => item.kind === "step" ||
-    (item.kind === "gate" && !item.action && p.items[i - 1]?.kind === "step"))
-    ? p.items.flatMap((item, i) => {
+  const barrier = p.items.find((item, i) => item.kind === "wait" ||
+    (item.kind === "gate" && p.items[i - 1]?.kind !== "step"))
+  const hold = barrier && (barrier.kind === "gate" || barrier.kind === "wait") ? {
+    kind: barrier.kind, after: p.items.slice(0, p.items.indexOf(barrier)).filter(item => item.kind === "step").length,
+    label: barrier.kind === "gate" ? barrier.name : barrier.condition }
+    : undefined
+  const steps = p.items.some(item => item.kind === "parallel" || (item.kind === "gate" && item.action)) ? undefined :
+    p.items.flatMap((item, i) => {
       const next = p.items[i + 1]
       return item.kind === "step" ? [{ ...item, prompt: render(item.prompt),
         gate: next?.kind === "gate" ? next.name : undefined }] : []
-    }) : undefined
-  return { pipeline, params, key, repos, brief: render(p.brief), steps }
+    })
+  return { pipeline, params, key, repos, brief: render(p.brief), steps, hold }
 }
