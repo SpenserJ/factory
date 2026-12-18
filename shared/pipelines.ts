@@ -279,5 +279,6 @@ export function resolveRequest(config: Config, pipeline: string, args: string[])
         gate: next?.kind === "gate" ? next.name : undefined }] : []
     })
   const review = Object.keys(key).find(k => p.params[k]!.type === "pr")
-  return { pipeline, params, key, reviewTarget: review && key[review], repos, brief: render(p.brief), steps, hold, remainingHolds }
+  const progress = { hold, remainingHolds }
+  return { pipeline, params, key, reviewTarget: review && key[review], repos, brief: render(p.brief), steps, progress }
 }

@@ -25,7 +25,10 @@ async function api(method: string, path: string, body?: unknown) {
       if (path === "/stop") return
       if (!attempt) {
         const daemon = fileURLToPath(new URL("../daemon/main.ts", import.meta.url))
-        spawn(process.execPath, [daemon], { detached: true, stdio: "ignore" }).unref()
+        const child = spawn(process.execPath, [daemon], { detached: true, stdio: ["ignore", "ignore", "ignore", "ipc"] })
+        child.on("message", warning => console.warn(warning))
+        child.unref()
+        child.channel?.unref()
       }
       await wait(50)
     }

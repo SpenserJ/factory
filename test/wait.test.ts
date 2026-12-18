@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import test, { type TestContext } from "node:test"
@@ -20,6 +21,7 @@ function setup(t: TestContext) {
   time(0)
   Object.assign(env, { NODE_OPTIONS: `--import=${new URL("clock.mjs", import.meta.url)}` })
   writeFileSync(path("gh"), `#!/bin/sh
+if test "$1" = config; then echo https; exit; fi
 cd "$FACTORY_HOME"
 echo "$*" | tr '\\n' ' ' >> calls
 echo >> calls
@@ -86,13 +88,17 @@ test("only confirmed native closure starts the waiting Run, never a paused reque
   assert.equal(calls().length, 5)
 })
 
-test("restart preserves the Step cursor, override and following barriers", async t => {
-  const { cli, configure, calls, time, queue, reply, until } = setup(t)
-  configure({ dev: { ...dev, items: [...dev.items, { ...wait, intervalSeconds: 7 },
+test("restart preserves the Review target, Step cursor, override and following barriers", async t => {
+  const { workspace, cli, configure, calls, time, queue, reply, until } = setup(t)
+  const cwd = join(workspace, "example/app")
+  execFileSync("git", ["config", `url.${cwd}.insteadOf`, "https://github.com/example/app.git"], { cwd })
+  execFileSync("git", ["update-ref", "refs/pull/42/head", "HEAD"], { cwd })
+  configure({ dev: { ...dev, params: { issue: dev.params.issue, change: { type: "pr" } }, key: ["change"],
+    items: [...dev.items, { ...wait, intervalSeconds: 7 },
     { kind: "step", name: "review", prompt: "/review" }, wait, { kind: "gate", name: "trust" },
     { kind: "step", name: "post", prompt: "/post" }] } })
   reply("OPEN")
-  const { id } = await queue("app#1")
+  const { id } = await queue("app#1", "https://github.com/example/app/pull/42")
   const before = await until(id, run => run.poll?.result === "blocked")
   assert.equal(before.poll?.nextCheck, epoch + 7000)
   await cli("stop")
@@ -100,6 +106,7 @@ test("restart preserves the Step cursor, override and following barriers", async
   reply()
   time(7)
   const after = await until(id, run => run.status === "gate")
+  assert.equal(after.reviewTarget, "example/app#42")
   assert.equal(after.runId, before.runId)
   assert.equal(after.steps![0]!.sessionId, before.sessionId)
   assert.deepEqual(after.steps!.map(s => s.status), ["done", "done", "pending"])

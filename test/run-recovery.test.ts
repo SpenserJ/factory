@@ -5,19 +5,50 @@ import { join } from "node:path"
 import test from "node:test"
 import { dev, fixture } from "./fixture.ts"
 
-test("older Runs remain readable but never retry using current configuration", async t => {
+test("restart skips malformed and older Runs without rewriting them or hiding valid Runs", async t => {
   const { cli, adopt, home } = fixture(t)
   const { workspace, sha } = adopt()
   const id = crypto.randomUUID()
   const log = join(home, "runs", `${id}.jsonl`)
   mkdirSync(join(home, "runs"))
   writeFileSync(log, "")
-  writeFileSync(join(home, "runs", `${id}.json`), JSON.stringify({
+  const older = JSON.stringify({
     id, workspace, log, startingSha: sha, status: "failed", sessionId: "old", step: "implement",
     pipeline: "dev", params: { issue: "example/app#1" }, key: { issue: "example/app#1" },
-  }))
-  assert.equal(JSON.parse((await cli("show", id)).stdout).sessionId, "old")
-  await assert.rejects(cli("retry", id), /original prompt/)
+  })
+  const path = join(home, "runs", `${id}.json`)
+  const broken = join(home, "runs", "broken.json")
+  writeFileSync(path, older)
+  writeFileSync(broken, "{")
+  const valid = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout)
+  await cli("stop")
+  const { stdout, stderr } = await cli("list")
+  assert.ok(stderr.includes(path))
+  assert.ok(stderr.includes(broken))
+  const runs = JSON.parse(stdout)
+  assert.equal(runs.length, 1)
+  assert.equal(runs[0].id, valid.id)
+  assert.equal(readFileSync(path, "utf8"), older)
+  assert.equal(readFileSync(broken, "utf8"), "{")
+})
+
+test("starting a paused requeue preserves the skipped Run and its Workspace outputs", async t => {
+  const { cli, adopt, home } = fixture(t)
+  const { workspace } = adopt()
+  const first = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout)
+  await cli("cancel", first.id)
+  const older = (await cli("show", first.id)).stdout
+  await cli("queue", "--paused", "dev", "app#1")
+  await cli("stop")
+  const path = join(home, "runs", `${first.id}.json`)
+  writeFileSync(path, older)
+  const brief = join(workspace, `.factory/runs/${first.id}/BRIEF.md`)
+  writeFileSync(brief, "original")
+  const next = JSON.parse((await cli("start", first.id)).stdout)
+  assert.equal(next.number, 2)
+  assert.notEqual(next.runId, first.runId)
+  assert.equal(readFileSync(path, "utf8"), older)
+  assert.equal(readFileSync(brief, "utf8"), "original")
 })
 
 test("Retry after restart and process loss keeps each attempt and the original inputs", async t => {

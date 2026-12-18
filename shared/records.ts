@@ -39,13 +39,18 @@ const hold = z.strictObject({
   kind: z.enum(["gate", "wait"]), label: z.string(), after: z.int(),
   issue: z.string().optional(), intervalSeconds: z.int().positive().optional(),
 })
-export const runSchema = request.extend(attempt.shape).extend({
-  runId: z.uuid().optional(),
+const kickoff = request.omit({ error: true }).extend({
+  runId: z.uuid(),
+  workspace: z.string(), startingSha: z.string(), brief: z.string(),
   primaryRepo: z.string().optional(),
+  priorInputs: z.array(z.string()),
+})
+const position = z.strictObject({
+  hold: hold.optional(), remainingHolds: z.array(hold),
+})
+const progress = attempt.extend(position.shape).extend({
   activations: z.array(activation).optional(),
   triggerError: z.string().optional(),
-  priorInputs: z.array(z.string()).optional(),
-  hold: hold.optional(), remainingHolds: z.array(hold).optional(),
   poll: z.strictObject({
     result: z.enum(["blocked", "unknown", "error"]), error: z.string().optional(),
     failures: z.int(), nextCheck: z.number(),
@@ -54,10 +59,10 @@ export const runSchema = request.extend(attempt.shape).extend({
   archiveRefusal: z.strictObject({
     id: z.uuid(), message: z.string(), canForce: z.boolean(), reason: z.string().optional(),
   }).optional(),
-  workspace: z.string(), startingSha: z.string(), step: z.string(),
+  step: z.string(),
   contract: z.string().optional(),
-  steps: z.array(runStep).optional(), generation: z.int().optional(),
-  inputs: z.strictObject({ brief: z.string(), prompt: z.string() }).optional(),
+  steps: z.array(runStep).min(1), generation: z.int().optional(),
+  prompt: z.string(),
   attempts: z.array(attempt).optional(),
   questions: z.array(question).optional(),
   stalled: z.boolean().optional(),
@@ -67,7 +72,42 @@ export const runSchema = request.extend(attempt.shape).extend({
 })
 export const paused = z.array(request)
 export type RequestRecord = z.infer<typeof request>
-export type Run = z.infer<typeof runSchema>
+export type Kickoff = z.infer<typeof kickoff>
+const savedRun = z.strictObject({ kickoff, progress })
+type SavedRun = z.infer<typeof savedRun>
+
+export function runView({ kickoff: { brief, ...facts }, progress: { prompt, ...state } }: SavedRun) {
+  return { ...facts, ...state, inputs: { brief, prompt } }
+}
+export type Run = ReturnType<typeof runView>
+
+// Project the flat browser and CLI view by schema, without a second list of fields to keep in sync.
+const facts = kickoff.strip()
+const state = progress.strip()
+const cursor = position.strip()
+
+function kickoffFor(run: Run) {
+  return facts.parse({ ...run, brief: run.inputs.brief })
+}
+
+export function recoverInputs(run: Run) {
+  return { kickoff: kickoffFor(run), progress: cursor.parse(run) }
+}
+
+export function serializeRun(run: Run) {
+  return JSON.stringify({ kickoff: kickoffFor(run), progress: state.parse({ ...run, prompt: run.inputs.prompt }) })
+}
+
+export function restoreRun(text: string) {
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    return
+  }
+  const result = savedRun.safeParse(value)
+  if (result.success) return runView(result.data)
+}
 
 export function needs(run: Run) {
   if (run.questions?.length) return run.questions.map(question => ({
