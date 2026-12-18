@@ -25,7 +25,9 @@ Daemon state stays in `~/.factory`. For an isolated setup, `FACTORY_HOME` overri
           { "kind": "step", "name": "my-code-review", "prompt": "/my-code-review", "skipHandoffs": ["implement"] },
           { "kind": "step", "name": "code-review", "prompt": "/code-review", "skipHandoffs": ["implement"] }
         ] },
-        { "kind": "step", "name": "address-review", "prompt": "/address-review" }
+        { "kind": "step", "name": "address-review", "prompt": "/address-review" },
+        { "kind": "step", "name": "pr", "prompt": "/pr" },
+        { "kind": "gate", "name": "publish" }
       ]
     }
   }
@@ -61,6 +63,12 @@ Both Pipelines create context-only Workspaces without a feature branch. Neither 
 To opt in, use the Step names and order above. Both review Sessions receive the Brief, issue inputs and instructions to inspect the full working tree diff from kickoff (or from the merge-base with the base branch once newer base commits are integrated), without earlier Handoffs or each other's results. Each must return a `done` Handoff and a valid `FINDINGS.json` array (empty if clean). Dev Findings use the Peer review fields without `draftComment`. Retry preserves a successful review and reruns unsuccessful reviewers. Start a new Run if the code changed.
 
 The factory's `address-review` skill reads all three Handoffs and both Findings files, applies accepted fixes and asks only when uncertain. Its Handoff must include a reason for every Finding under `## Decisions and why`, for example `- code-review:F1 reject: Already covered by the existing guard.` Use `accept` for applied changes. No Findings Gate is needed.
+
+## Open the Task's PR
+
+After `address-review`, the example runs `/pr` and previews one `github-pr` Draft at the posting Gate. Check the action, repository, head, base, title and body. Approve with optional edits, send it back for revision or skip posting. A bare `/pr` requires a Draft even without a declared Gate. Any PR Draft from a `/pr` Step uses the same format and receipt check. Only `factory/<task-id>` in the primary repository may be pushed, including in an adopted Workspace.
+
+On approval a fresh posting Session uses `gh` to open the PR or reuse an exact open match. An approved update cannot create a PR. The daemon checks the receipt against GitHub for an open PR with the approved base, Task branch and repositories, including after manual reconciliation. The URL appears in the posting Handoff's `produced` list and as `prUrl` in `factory show`. For an explicitly authorized unattended action, report the URL in both `prUrl` and `produced` in the Handoff frontmatter. Links in `produced` alone never select the Task's PR.
 
 ## Triage Tasks
 

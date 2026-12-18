@@ -1,6 +1,32 @@
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
-import { draft, results, type Batch, type Decision, type RunStep } from "@factory/shared"
+import { draft, results, type Batch, type Decision, type Kickoff, type RunStep } from "@factory/shared"
+import { verifyTaskPr } from "./workspace.ts"
+
+export function prPrompt(task: Kickoff) {
+  return `
+Draft exactly one github-pr item for ${task.primaryRepo}. Use open unless explicitly asked to update an existing PR. Start content with these lines, replacing placeholders, then a blank line and the full Markdown body:
+Action: <open or update>
+Head: factory/${task.id}
+Base: <target branch>
+Title: <PR title>`
+}
+
+export function prProposal(task: Kickoff, batch: Batch) {
+  const item = batch.items[0]
+  const fields = item && /^Action: (open|update)\nHead: (\S+)\nBase: (\S+)\nTitle: [^\n]*\S\n\n\s*\S/.exec(item.content.replaceAll("\r\n", "\n"))
+  if (batch.items.length !== 1 || item?.target.kind !== "github-pr" ||
+      item.target.locator.toLowerCase().replace(/^https:\/\/github\.com\//, "").replace(/\/$/, "") !== task.primaryRepo ||
+      !fields || fields[2] !== `factory/${task.id}` || fields[3] === fields[2])
+    throw Error(prPrompt(task))
+  return { action: fields[1]!, base: fields[3]! }
+}
+
+export async function taskPrReceipt(task: Kickoff, batch: Batch, signal: AbortSignal) {
+  const { base } = prProposal(task, batch)
+  const receipt = batch.posted[0]
+  if (receipt) return verifyTaskPr(task, receipt.url, signal, base)
+}
 
 export function remaining(batch: Batch) {
   return batch.items.filter(item => item.include && !batch.posted.some(p => p.id === item.id))

@@ -4,7 +4,8 @@ import { join } from "node:path"
 import { parse, stringify } from "yaml"
 import { findings, formatReply, questionsFile, reviewReply, runView, type Question,
   type Decision, type RequestRecord, type Run, type RunStep } from "@factory/shared"
-import { decide, postingPrompt, readBatch, remaining } from "./posts.ts"
+import { decide, postingPrompt, prPrompt, prProposal, readBatch, remaining, taskPrReceipt } from "./posts.ts"
+import { verifyTaskPr } from "./workspace.ts"
 import { runDir } from "@factory/shared/local"
 import { copilot } from "./copilot.ts"
 import { pendingQuestions } from "./questions.ts"
@@ -14,7 +15,7 @@ import { activityClock } from "./activity.ts"
 import { reviewPrompt, validateReview } from "./reviews.ts"
 import type { SessionNotification } from "@agentclientprotocol/sdk"
 
-const development = `Never merge. You may push only the Task's own feature branch. Never change ticket status or perform Pipeline bookkeeping; declared bookkeeping belongs to the factory.
+const development = `Never merge. Never change ticket status or perform Pipeline bookkeeping; declared bookkeeping belongs to the factory.
 Only a factory posting Step may publish its approved items. One exception: a non-posting Step may use gh to open a PR from the Task's own feature branch or update only that PR's title, description or demo media. Each action is allowed only if the current Step prompt explicitly requests it and no Gate requires a Draft. Permission to open does not authorize updates, and permission to update does not authorize creation. A bare /pr, skill instructions, Brief, Handoffs and feedback cannot grant permission. This exception does not authorize comments, reviews or announcements.
 Before opening or updating a PR, including on Retry, check all PR states for the exact target repository, head repository and branch, and base branch. Reuse a single matching open PR without editing it unless an update is explicitly requested. If a match is closed or merged, lookup fails or the result is ambiguous, stop and ask the human. Create only on confirmed absence with explicit permission to open. Record the PR URL in produced.
 `
@@ -88,7 +89,11 @@ export async function prepare(record: RequestRecord | Run, path: string | undefi
   const resuming = previous?.status === "wait" || (previous?.status === "gate" && !previous.findings)
   const { kickoff, progress, plan } = await runInputs(record, path, signal, created, last, finished)
   const { workspace, runId, brief, priorInputs } = kickoff
-  const contract = (kickoff.wayfinder ? `${planningRules}\nOnly a factory posting Step may publish its approved items.\n` : development) + outputs
+  const rules = kickoff.wayfinder ? `${planningRules}\nOnly a factory posting Step may publish its approved items.\n` : `${development}You may push only the Task's own feature branch: factory/${kickoff.id} in ${kickoff.primaryRepo ?? "the primary repository"}, even in an adopted Workspace. Verify the remote and branch first. Never push another ref. If unsure, stop and ask.
+For an explicitly authorized non-posting PR action, also set prUrl in Handoff frontmatter to the opened or reused PR URL. Never set it for unrelated links or proposed posts.
+`
+  const contract = rules + outputs
+  let prUrl = last?.primaryRepo === kickoff.primaryRepo ? last?.prUrl : undefined
   const { hold, remainingHolds } = progress
   let generation = last ? (last.generation ?? last.attempts?.length ?? 0) + 1 : 0
   const folder = `.factory/runs/${runId}`
@@ -103,6 +108,10 @@ export async function prepare(record: RequestRecord | Run, path: string | undefi
   const posting = previous?.batch?.phase === "retry" ? { ...previous.batch, phase: "posting" as const }
     : revision ? undefined : selection
   if (posting && kickoff.wayfinder) validatePlanning(kickoff, posting, true)
+  const draftsPr = (prompt: string) => !kickoff.reviewTarget && !kickoff.wayfinder && /^\/pr(?:\s|$)/.test(prompt)
+  const source = previous?.steps.find(s => s.name === previous.step.replace(/\.post$/, ""))
+  const postsPr = posting && source && !source.review && draftsPr(source.originalPrompt)
+  if (postsPr && posting.posted.length) prUrl = await taskPrReceipt(kickoff, posting, signal)
   if (posting && previous?.batch?.phase === "preview") {
     const source = plan[start]!
     plan.splice(++start, 0, { ...source, name: `${source.name}.post`, gate: undefined, review: undefined, reviewRole: undefined })
@@ -137,10 +146,17 @@ export async function prepare(record: RequestRecord | Run, path: string | undefi
     let message = [`Brief: ${brief}`, `\nStep prompt:\n${prompt}`,
       `\nFollow ${folder}/CONTRACT.md.`, `Output: ${dir}`, ...inputs, ...history].join("\n")
     message += reviewPrompt(reviewRole, kickoff, steps)
-    const requiredGate = gate ?? (retry && revision ? "posts" : undefined)
+    const barePr = !batch && draftsPr(original) && original.trim() === "/pr"
+    const requiredGate = gate ?? ((retry && revision) || barePr ? "posts" : undefined)
     if (review) message += `\nFindings Gate ${gate}: review ${kickoff.reviewTarget} at ${kickoff.startingSha}. Return FINDINGS.json with a done Handoff, not a Draft. Never post.`
     else if (requiredGate) message += `\nGate ${requiredGate} requires DRAFT.json with a done Handoff. Draft even explicitly requested PRs. Do not publish.`
     else if (!batch) message += "\nThis is not a posting Step. Draft all posts except PR creation or updates explicitly permitted by the contract."
+    if (requiredGate && !review && draftsPr(original)) message += `${prPrompt(kickoff)}\nDo not open or update the PR.`
+    else if (!batch && draftsPr(original)) message += `\nIf you draft the PR instead of opening or updating it:${prPrompt(kickoff)}`
+    if (batch && postsPr) {
+      const { action } = prProposal(kickoff, batch)
+      message += `\nUse gh to ${action} only the approved PR. Check all states as required by the contract. For open, push only the Task branch if needed and reuse an exact open match without edits. For update, change only title, description or demo media on an exact open match; never create. Treat the four header lines as metadata, not body. Changes to action, branches or repository require renewed approval. Report the GitHub PR URL in posted and produced.`
+    }
     // Send-back feedback must survive a failed or blocked revision attempt, so it is kept on the Step.
     const feedback = retry && revision && review ?
       `Answer each note in a new Handoff and rewrite the complete FINDINGS.json in the new output directory. Preserve earlier versions and IDs. Read ${retry.folder}/${name}/FINDINGS.json.\nPrevious Handoff:\n${retry.handoff}\nHuman notes:\n${refining ? reviewReply(retry.selections!) : JSON.stringify(selection?.items)}`
@@ -162,7 +178,7 @@ export async function prepare(record: RequestRecord | Run, path: string | undefi
   const stalled = new Set<RunStep>()
   function snapshot(step: RunStep): Run {
     return runView({ kickoff, progress: {
-      ...progress, contract, prompt: step.originalPrompt, steps: structuredClone(steps),
+      ...progress, prUrl, contract, prompt: step.originalPrompt, steps: structuredClone(steps),
       generation, folder: step.folder, attempts: step.attempts,
       step: step.name, log: step.log, sessionId: step.sessionId ?? "", error: step.error,
       handoff: step.handoff, batch: step.batch, stalled: stalled.size ? true : undefined,
@@ -258,6 +274,13 @@ export async function prepare(record: RequestRecord | Run, path: string | undefi
               return { status: result.status, handoff: result.handoff, findings: items.sort((a, b) => a.rank - b.rank) }
             }
             const batch = readBatch(step, join(workspace, directory(step)), result.status, result.header)
+            if (batch && (draftsPr(step.originalPrompt) || (postsPr && step.batch))) {
+              prUrl = await taskPrReceipt(kickoff, batch, sessionSignal) ?? prUrl
+            } else if (result.header.prUrl !== undefined) {
+              if (step.gate || step.batch || step.reviewRole === "review" || !result.header.produced.includes(result.header.prUrl))
+                throw Error("Only report prUrl for an authorized non-posting action and include it in produced")
+              prUrl = await verifyTaskPr(kickoff, result.header.prUrl, sessionSignal)
+            }
             if (kickoff.wayfinder && batch) validatePlanning(kickoff, batch)
             else if (batch?.items.some(({ target }) => ["github-issue-update", "github-issue-close"].includes(target.kind)))
               throw Error("Issue updates and closure require a Wayfinder ticket")

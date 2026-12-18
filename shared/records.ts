@@ -55,6 +55,7 @@ const position = z.strictObject({
   hold: hold.optional(), remainingHolds: z.array(hold),
 })
 const progress = attempt.extend(position.shape).extend({
+  prUrl: z.url().optional(),
   activations: z.array(activation).optional(),
   triggerError: z.string().optional(),
   poll: z.strictObject({
