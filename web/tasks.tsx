@@ -275,7 +275,7 @@ function Card({ item, single, now, open }: { item: Row; single: boolean; now: nu
               <RecoveryControls run={run} generation={generation} />
             </>
           )}
-          {run && item.question && <QuestionCard run={run.id} question={item.question} />}
+          {run && item.question && <QuestionCard run={run} question={item.question} />}
           {run && item.merge && <MergeGate key={generation} run={run} />}
           {run?.status === "gate" && !!run.findings?.length && (
             <>

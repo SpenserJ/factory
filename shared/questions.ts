@@ -17,7 +17,28 @@ export const questionsFile = z.strictObject({
     .nonempty()
     .refine((items) => new Set(items.map((i) => i.id)).size === items.length, "Question item IDs must be unique"),
 });
-export const question = z.strictObject({ id: z.uuid(), message: z.string(), items: z.array(questionItem) });
+const sessionEvent = z.strictObject({
+  id: z.uuid(),
+  kind: z.enum(["human", "assistant", "tool", "ask"]),
+  text: z.string(),
+  plainFrom: z.int().nonnegative().optional(),
+});
+export const question = z.strictObject({
+  id: z.uuid(),
+  message: z.string(),
+  items: z.array(questionItem),
+  context: z
+    .strictObject({
+      runId: z.uuid(),
+      generation: z.int().nonnegative(),
+      step: z.string(),
+      sessionId: z.string(),
+      resumed: z.boolean(),
+      position: z.int().nonnegative(),
+      events: z.array(sessionEvent),
+    })
+    .optional(),
+});
 export type Question = z.infer<typeof question>;
 export const answers = z.record(z.string(), value);
 export type Answers = z.infer<typeof answers>;

@@ -45,7 +45,7 @@ export async function copilot(
   cwd: string,
   update: (event: SessionNotification) => void,
   signal: AbortSignal,
-  ask: (message: string, items: Question["items"]) => Promise<Answers>,
+  ask: (message: string, items: Question["items"], sessionId: string | undefined) => Promise<Answers>,
   model?: string,
   resume?: string,
   posting = false,
@@ -66,7 +66,8 @@ export async function copilot(
     .onRequest("elicitation/create", async ({ params }) => {
       if (params.mode !== "form") return { action: "decline" };
       const schema = params.requestedSchema as ElicitationSchema;
-      const content = await ask(params.message, items(schema));
+      const sessionId = "sessionId" in params && typeof params.sessionId === "string" ? params.sessionId : undefined;
+      const content = await ask(params.message, items(schema), sessionId);
       return { action: "accept", content };
     })
     .onRequest("session/request_permission", ({ params }) => {

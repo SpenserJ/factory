@@ -23,7 +23,7 @@ test("preview, clear and edit a Question before sending one reply", async () => 
   render(
     <QueryClientProvider client={client}>
       <QuestionCard
-        run="release"
+        run={{ id: "release", runId: "run", steps: [] }}
         question={{
           id,
           message: "Plan release",

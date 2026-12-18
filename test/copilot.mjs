@@ -52,6 +52,16 @@ for await (const line of createInterface({ input: process.stdin })) {
     }
     if (existsSync("reject")) send({ id, error: { code: -32603, message: "Session refused" } });
     else send({ id, result: { sessionId } });
+  } else if (id === "exchange") {
+    assert.equal(result.content.reply, "Yes\nin full");
+    for (const text of ["Again", "Again"])
+      send({
+        method: "session/update",
+        params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } },
+      });
+    if (readFileSync("finish", "utf8") === "exchange")
+      writeFileSync(questions, JSON.stringify({ message: "Next", items: [{ id: "why", prompt: "Reason" }] }));
+    finish(promptId, "idle");
   } else if (id === "ask") {
     assert.deepEqual(result, {
       action: "accept",
@@ -190,6 +200,32 @@ for await (const line of createInterface({ input: process.stdin })) {
         `---\n${JSON.stringify(report)}\n---\n## Produced\nPosts\n## Decisions and why\nApproved\n## Open items\nNone\n`,
       );
       send({ id, result: { stopReason: "end_turn" } });
+      continue;
+    }
+    if (mode === "exchange" || mode === "plain-followup" || mode === "foreign-ask") {
+      send({
+        method: "session/update",
+        params: {
+          sessionId: "sibling",
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Unrelated" } },
+        },
+      });
+      promptId = id;
+      questions = `${dir}/QUESTIONS.json`;
+      send({
+        method: "session/update",
+        params: { sessionId, update: { sessionUpdate: "tool_call", toolCallId: "inspect", title: "Inspect" } },
+      });
+      send({
+        id: "exchange",
+        method: "elicitation/create",
+        params: {
+          sessionId: mode === "foreign-ask" ? "sibling" : sessionId,
+          mode: "form",
+          message: "Plan release",
+          requestedSchema: { type: "object", properties: {} },
+        },
+      });
       continue;
     }
     if (mode === "conflict") {

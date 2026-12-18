@@ -1,19 +1,37 @@
 import { randomUUID } from "node:crypto";
 import { answers, formatReply, type Answers, type Question } from "@factory/shared";
 
+type Context = NonNullable<Question["context"]>;
+
 export function pendingQuestions(
   sessionSignal: AbortSignal,
   transcript: { role: string; text: string }[],
-  turn: () => string,
+  source: (sessionId: string | undefined) => Omit<Context, "position" | "events"> | undefined,
   publish: (questions: Question[]) => void,
 ) {
+  const events: Context["events"] = [];
+  let start = 0;
+  function record(kind: "assistant" | "tool" | "human", text: string) {
+    events.push({ id: randomUUID(), kind, text });
+  }
   const pending = new Map<string, { question: Question; resolve: (reply: Answers) => void }>();
   function refresh() {
     publish([...pending.values()].map((p) => p.question));
   }
-  function ask(message: string, items: Question["items"]) {
-    const question = { id: randomUUID(), message, items };
-    if (message !== turn()) transcript.push({ role: "Question", text: message });
+  function ask(
+    message: string,
+    items: Question["items"],
+    sessionId: string | undefined,
+    plain?: { start: number; end: number },
+  ) {
+    const id = randomUUID();
+    const origin = source(sessionId);
+    // Repair turns can follow the original plain ask before we know we need the fallback.
+    const position = plain?.end ?? events.length;
+    if (origin) events.splice(position, 0, { id, kind: "ask", text: message, plainFrom: plain?.start });
+    const context = origin && { ...origin, position, events: events.slice(0, position + 1) };
+    const question = { id, message, items, context };
+    if (!plain) transcript.push({ role: "Question", text: message });
     return new Promise<Answers>((resolve) => {
       pending.set(question.id, { question, resolve });
       refresh();
@@ -21,6 +39,18 @@ export function pendingQuestions(
   }
   return {
     ask,
+    record,
+    beginTurn() {
+      start = events.length;
+    },
+    plainAsk() {
+      const text = events
+        .slice(start)
+        .filter((event) => event.kind === "assistant")
+        .map((event) => event.text)
+        .join("");
+      return text ? { start, end: events.length, text } : undefined;
+    },
     answer(id: string, body: unknown) {
       if (sessionSignal.aborted) return false;
       const entry = pending.get(id);
@@ -35,7 +65,12 @@ export function pendingQuestions(
       )
         throw Error("Answer each Question item");
       pending.delete(id);
-      transcript.push({ role: "Human", text: formatReply(entry.question.items, reply) });
+      const text = formatReply(entry.question.items, reply);
+      if (entry.question.context) {
+        record("human", text);
+        start = events.length;
+      }
+      transcript.push({ role: "Human", text });
       refresh();
       entry.resolve(reply);
       return true;
