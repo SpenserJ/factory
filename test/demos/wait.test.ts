@@ -89,7 +89,7 @@ test("closed unmerged PR requires intervention until Retry confirms the merge", 
   await page.getByText("example/app#12: PR closed. Resolve and Retry.").waitFor();
   await shot("closed-unmerged");
   state(true);
-  await click(page.getByRole("button", { name: "Retry" }));
+  await click(page.getByRole("button", { name: "Retry", exact: true }));
   await page.getByText("Done · 1").waitFor();
   assert.equal((await read("show", id)).status, "done");
   await shot("merge-confirmed");

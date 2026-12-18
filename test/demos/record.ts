@@ -91,6 +91,6 @@ export async function pausedTask(t: TestContext, name: string) {
   const { id } = JSON.parse((await cli("queue", "--paused", "dev", "app#42", "--workspace", workspace)).stdout);
   const { page, click, shot } = await record(t, name);
   await page.goto((await cli("open", "--print")).stdout.trim());
-  await page.getByText("example/app#42").waitFor();
+  await page.getByText("dev · example/app#42", { exact: true }).waitFor();
   return { page, click, shot, workspace, show: () => read("show", id) };
 }
