@@ -70,7 +70,7 @@ If setup fails after creation, even an immediate queue keeps the request paused 
 
 Only start trusted Workspaces. The daemon launches a signed-in `copilot --acp --stdio` at the Workspace root and grants tool requests automatically. Gates rely on trusted Sessions, not enforced permissions. A Session may push the Task's own feature branch, never another branch or a merge. Declared bookkeeping such as changing an Owned issue's status belongs to the factory, not a Session or a posting Gate.
 
-The current Step prompt may explicitly authorize opening a PR from the Task's own feature branch with `gh`. A bare `/pr`, skill instructions, Brief or Handoff cannot authorize it. A configured posting Gate takes precedence. Before creating, including on Retry, the Session must reuse an exact open match or ask about closed or ambiguous results ([ADR-0004](docs/adr/0004-explicit-permission-to-open-a-pr.md)). Other posts still require approval.
+The current Step prompt may explicitly authorize `gh` to open a PR from the Task's own feature branch or update only its title, description or demo media. Neither permission implies the other. A bare `/pr`, skill instructions, the Brief, Handoffs and feedback cannot grant permission. A Posting Gate takes precedence. Before either action, including on Retry, the Session must check for an exact match. Reuse a single open match, ask about closed or merged matches and failed or ambiguous lookups, and create only on confirmed absence with permission to open ([ADR-0004](docs/adr/0004-explicit-permission-to-open-a-pr.md)). Other posts still require approval.
 
 The starting SHA for development comes from the Suite's primary checkout or, for adopted Workspaces, the first declared `owner/repo` directory or the Git root itself.
 
