@@ -29,7 +29,7 @@ test("Draft validation rejects empty content, duplicate IDs and invalid targets"
 });
 
 async function setup(t: TestContext, pr?: { prompt: string; gated: boolean }) {
-  const { home, adopt, configure, cli } = fixture(t);
+  const { home, adopt, configure, cli, request } = fixture(t);
   const { workspace } = adopt();
   const put = (file: string, value: unknown) => writeFileSync(join(workspace, file), JSON.stringify(value));
   const review = pr
@@ -83,8 +83,43 @@ async function setup(t: TestContext, pr?: { prompt: string; gated: boolean }) {
     assert.equal(res.status, status, await res.text());
     return settled();
   }
-  return { put, cli, id, home, workspace, gate, settled, preview: await settled() };
+  return { put, cli, id, home, workspace, gate, settled, request, preview: await settled() };
 }
+
+test("rewinding after posting preserves receipts and requires a new decision without replay", async (t) => {
+  const { put, id, workspace, gate, settled, request, preview } = await setup(t);
+  put("report", { status: "done", produced: [], posted: [first, second], missing: [] });
+  writeFileSync(join(workspace, "finish"), "blocked");
+  const blocked = await gate(preview, "approve", choices);
+  assert.equal(blocked.step, "next");
+  writeFileSync(join(workspace, "finish"), "");
+  await request("POST", `/recover/${id}`, {
+    action: "move",
+    runId: blocked.runId,
+    updatedAt: blocked.updatedAt,
+    destination: "implement",
+    mode: "fresh",
+    note: "revise",
+    bypass: false,
+  });
+  const revised = await settled();
+  assert.equal(revised.batch?.phase, "preview");
+  assert.deepEqual(revised.retired?.[0]?.batch?.posted, [first, second]);
+  assert.ok(revised.steps[0]!.prompt.includes(first.url));
+  assert.equal(
+    revised.steps.some((s) => s.name.endsWith(".post")),
+    false,
+  );
+  await gate(preview, "approve", choices, 409);
+  await gate(revised, "approve", choices, 400);
+  const done = await gate(
+    revised,
+    "approve",
+    choices.map((c) => ({ ...c, include: false })),
+  );
+  assert.equal(done.status, "done");
+  assert.equal(done.steps[1]!.sessionId, undefined);
+});
 
 const pull = { id: "pr", url: "https://github.com/example/app/pull/12" };
 function github(home: string, id: string, base = "main") {
@@ -193,7 +228,7 @@ test("explicitly reported unattended PRs are verified without a posting Gate", a
 });
 
 test("Gate survives restart, versions send-backs, and retries only known missing posts", async (t) => {
-  const { put, cli, id, workspace, gate, settled, preview } = await setup(t);
+  const { put, cli, id, workspace, gate, settled, preview, request } = await setup(t);
   assert.equal(preview.status, "waiting");
   assert.match(preview.steps![0]!.prompt, /Draft even explicitly requested PRs/);
   await cli("stop");
@@ -209,6 +244,20 @@ test("Gate survives restart, versions send-backs, and retries only known missing
   const partial = await gate(revised, "approve", [choices[0]!, { ...choices[1], note: "Add date" }]);
   assert.notEqual(partial.sessionId, revised.sessionId);
   assert.equal(partial.batch?.phase, "retry");
+  for (const destination of ["implement", "next"]) {
+    await assert.rejects(
+      request("POST", `/recover/${id}`, {
+        action: "move",
+        runId: partial.runId,
+        updatedAt: partial.updatedAt,
+        destination,
+        mode: "fresh",
+        note: "",
+        bypass: false,
+      }),
+      /Finish posting or verification/,
+    );
+  }
   put("report", { status: "done", produced: [second.url], posted: [second], missing: [] });
   await cli("retry", id);
   const done = await settled();
@@ -261,11 +310,23 @@ test("unknown posts require reconciliation, not blind retry, and completion need
   assert.ok(done.steps![1]!.handoff?.includes(first.url));
 });
 
-test("retrying a failed revision keeps the send-back notes", async (t) => {
-  const { cli, id, gate, settled, preview, workspace } = await setup(t);
+test("restarting and retrying a failed revision keep the send-back notes", async (t) => {
+  const { cli, id, gate, settled, preview, workspace, request } = await setup(t);
   writeFileSync(join(workspace, "finish"), "exit");
   const failed = await gate(preview, "send-back", [{ ...choices[0], note: "Shorter" }, choices[1]!]);
   assert.equal(failed.status, "failed");
+  await request("POST", `/recover/${id}`, {
+    action: "move",
+    runId: failed.runId,
+    updatedAt: failed.updatedAt,
+    destination: failed.step,
+    mode: "fresh",
+    note: "Keep the examples",
+    bypass: false,
+  });
+  const restarted = await settled();
+  assert.equal(restarted.status, "failed");
+  assert.match(restarted.steps[0]!.prompt, /Shorter.*Keep the examples/s);
   writeFileSync(join(workspace, "finish"), "");
   await cli("retry", id);
   const revised = await settled();

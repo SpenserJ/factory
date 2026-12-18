@@ -1,6 +1,14 @@
 import { useState } from "react";
 import { useMutation, useMutationState } from "@tanstack/react-query";
-import { pendingGate, type Run } from "@factory/shared";
+import {
+  checkable,
+  destinations,
+  pendingGate,
+  preview,
+  recoverable,
+  type RecoveryAction,
+  type Run,
+} from "@factory/shared";
 import { refresh, request } from "./client.ts";
 
 export function ArchiveControls({ run }: { run: Run }) {
@@ -60,6 +68,153 @@ export function ArchiveControls({ run }: { run: Run }) {
   );
 }
 
+function MoveControls({ run }: { run: Run }) {
+  const choices = destinations(run);
+  const restart = choices.find((s) => preview(run, s.name).restart);
+  const others = choices.filter((s) => s !== restart);
+  const [selection, setSelection] = useState<{ destination: string; updatedAt: number }>();
+  const [resume, setResume] = useState(false);
+  const [note, setNote] = useState("");
+  const [bypass, setBypass] = useState(false);
+  const action = useMutation({
+    mutationFn: (body: RecoveryAction) => request(`/recover/${run.id}`, "POST", body),
+    onSuccess: () => setSelection(undefined),
+    onSettled: refresh,
+  });
+  function choose(destination: string) {
+    const plan = preview(run, destination);
+    setSelection({ destination, updatedAt: run.updatedAt! });
+    setResume(plan.resume);
+    if (selection?.destination !== destination) setNote(plan.group[0]?.recovery?.note ?? "");
+    setBypass(false);
+    action.reset();
+  }
+  const stale = selection && selection.updatedAt !== run.updatedAt;
+  const plan = selection && !stale && preview(run, selection.destination);
+  const version = { runId: run.runId, updatedAt: run.updatedAt! };
+  return (
+    <>
+      {checkable(run) && (
+        <button
+          type="button"
+          disabled={action.isPending}
+          onClick={() => action.mutate({ ...version, action: "check" })}
+        >
+          Check now
+        </button>
+      )}
+      {restart && (
+        <button type="button" disabled={action.isPending} onClick={() => choose(restart.name)}>
+          Restart Step
+        </button>
+      )}
+      {others[0] && (
+        <button type="button" disabled={action.isPending} onClick={() => choose(others[0]!.name)}>
+          Move to Step
+        </button>
+      )}
+      {selection && (
+        <fieldset disabled={action.isPending}>
+          <legend>{plan && plan.restart ? "Restart Step" : "Move to Step"}</legend>
+          {stale && (
+            <p role="alert">
+              Run changed.{" "}
+              {choices.some((s) => s.name === selection.destination) && (
+                <button type="button" onClick={() => choose(selection.destination)}>
+                  Refresh preview
+                </button>
+              )}
+            </p>
+          )}
+          {plan && (
+            <>
+              {plan.restart ? (
+                <strong>{plan.group.map((s) => s.name).join(" + ")}</strong>
+              ) : (
+                <label>
+                  Destination{" "}
+                  <select value={selection.destination} onChange={(event) => choose(event.target.value)}>
+                    {others.map((s) => (
+                      <option key={s.name} value={s.name}>
+                        {s.reviewRole === "review" ? "Independent review pair" : s.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <p>
+                Stop Sessions: {plan.interrupted.map((s) => `${s.name} (${s.sessionId})`).join(", ") || "none"}.<br />
+                Skip: {plan.skipped.join(", ") || "none"}.<br />
+                Historical Handoffs: {plan.affected.join(", ") || "none"}.
+              </p>
+              {!!plan.revisit.length && (
+                <p>Revisit Gates and Waits: {plan.revisit.join(", ")}. Earlier decisions do not carry over.</p>
+              )}
+              {plan.error ? (
+                <p role="alert">{plan.error}</p>
+              ) : (
+                <>
+                  {plan.sessions.some(Boolean) && <p>Previous Sessions: {plan.sessions.join(", ")}</p>}
+                  <label>
+                    Session{" "}
+                    <select
+                      value={resume ? "resume" : "fresh"}
+                      onChange={(event) => setResume(event.target.value === "resume")}
+                    >
+                      <option value="fresh">Start fresh</option>
+                      <option value="resume" disabled={!plan.sessions.every(Boolean)}>
+                        Resume Session
+                      </option>
+                    </select>
+                  </label>
+                  {resume && (
+                    <p>Earlier Session context may be outdated. Resume will not fall back to a fresh Session.</p>
+                  )}
+                  {!!plan.bypassed.length && (
+                    <p>
+                      <label>
+                        <input type="checkbox" checked={bypass} onChange={(event) => setBypass(event.target.checked)} />
+                        Bypass {plan.bypassed.join(", ")} once, without verifying the condition
+                      </label>
+                    </p>
+                  )}
+                  <p>
+                    <label>
+                      {plan.bypassed.length ? "Required bypass reason" : "Optional instructions"}
+                      <br />
+                      <textarea value={note} onChange={(event) => setNote(event.target.value)} />
+                    </label>
+                  </p>
+                  <button
+                    type="button"
+                    disabled={!!plan.bypassed.length && (!bypass || !note.trim())}
+                    onClick={() =>
+                      action.mutate({
+                        ...version,
+                        action: "move",
+                        destination: selection.destination,
+                        mode: resume ? "resume" : "fresh",
+                        note,
+                        bypass,
+                      })
+                    }
+                  >
+                    {plan.restart ? "Confirm restart" : "Confirm move"}
+                  </button>
+                </>
+              )}
+            </>
+          )}
+          <button type="button" onClick={() => setSelection(undefined)}>
+            Cancel
+          </button>
+        </fieldset>
+      )}
+      {action.error && <p role="alert">{action.error.message}</p>}
+    </>
+  );
+}
+
 export function RecoveryControls({ run, generation }: { run: Run; generation: number }) {
   // A pending request can outlive the card when a Task changes groups.
   const mutationKey = ["recovery", run.runId ?? run.id];
@@ -82,6 +237,7 @@ export function RecoveryControls({ run, generation }: { run: Run; generation: nu
           Cancel Run
         </button>
       )}
+      {recoverable(run) && <MoveControls key={run.runId} run={run} />}
       {error && <p role="alert">{error.message}</p>}
     </>
   );
@@ -97,6 +253,14 @@ export function AttemptHistory({ attempts }: { attempts: Run["attempts"] }) {
         Session {attempt.sessionId}, log: <code>{attempt.log}</code>
       </div>
       <pre>{attempt.handoff ?? attempt.error}</pre>
+      {attempt.recovery && (
+        <p>
+          {attempt.recovery.mode}: {attempt.recovery.note}
+        </p>
+      )}
+      {attempt.batch?.posted.map((receipt) => (
+        <p key={receipt.id}>{receipt.url}</p>
+      ))}
     </details>
   ));
 }

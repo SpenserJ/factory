@@ -1,0 +1,129 @@
+import { preview, type RecoveryAction, type Run, type RunStep } from "@factory/shared";
+
+export function archiveAttempt(step: RunStep | Run) {
+  const { sessionId, error, folder, status, log, handoff, batch, findings, selections, recovery } = step;
+  if (status === "pending" || status === "skipped") return step.attempts;
+  return [
+    ...(step.attempts ?? []),
+    { sessionId: sessionId ?? "", error, folder, status, log, handoff, batch, findings, selections, recovery },
+  ];
+}
+
+export function recoveryPrompt(run: Run, step: RunStep, earlier: RunStep[], resume: boolean) {
+  const lines: string[] = [];
+  const skipped = earlier.filter((s) => s.status === "skipped").map((s) => s.name);
+  if (skipped.length) lines.push(`Skipped Steps (no Handoffs): ${skipped.join(", ")}.`);
+  if (step.reviewRole !== "review") {
+    const allowed = (s: RunStep) => !step.skipHandoffs?.includes(s.name.split(".")[0]!);
+    const notes = new Set(earlier.filter(allowed).map((s) => s.recovery?.note));
+    for (const note of notes) if (note) lines.push(`Human recovery note: ${JSON.stringify(note)}`);
+    for (const h of run.pastHolds ?? []) {
+      if (h.bypassReason)
+        lines.push(`Wait ${h.label} bypassed, condition NOT verified. Reason: ${JSON.stringify(h.bypassReason)}`);
+    }
+    const receipts = run.retired?.filter(allowed).flatMap((s) => s.batch?.posted ?? []);
+    if (receipts?.length) lines.push(`Historical receipts (never repost): ${JSON.stringify(receipts)}`);
+    if (run.prUrl)
+      lines.push(
+        `Recorded Task PR: ${run.prUrl}. Recheck GitHub before acting. Follow the contract's exact-match and reuse rules.`,
+      );
+  }
+  if (step.recovery?.note) lines.push(`Human instructions: ${JSON.stringify(step.recovery.note)}`);
+  if (resume)
+    lines.push(
+      "Resumed Session: earlier context may be outdated. Use only current inputs and the new output directory.",
+    );
+  lines.push(
+    "Recheck current external state. Do not replay approvals, posts or merges. Never infer missing outcomes. Ask Questions if required facts cannot be verified.",
+  );
+  return `\n${lines.join("\n")}`;
+}
+
+export function move(run: Run, action: Extract<RecoveryAction, { action: "move" }>): Run {
+  const plan = preview(run, action.destination);
+  if (plan.error) throw Error(plan.error);
+  if (action.mode === "resume" && !plan.sessions.every(Boolean)) throw Error("No Session to resume");
+  if (plan.bypassed.length && (!action.bypass || !action.note)) throw Error("Confirm Wait bypass and give a reason");
+  const retired = [...(run.retired ?? [])];
+  const steps = run.steps.slice(0, plan.start);
+  const removed: number[] = [];
+  for (const [i, step] of run.steps.entries()) {
+    if (i < plan.start) continue;
+    if (step.name.includes(".") && step.name !== action.destination) {
+      retired.push(step);
+      removed.push(i);
+      continue;
+    }
+    const { name, model, gate, review, draftReview, reviewRole, skipHandoffs, originalPrompt, folder, log } = step;
+    const revising = plan.restart && i === plan.target && step.feedback && !step.batch && !step.findings;
+    steps.push({
+      name,
+      feedback: revising ? step.feedback : undefined,
+      selections: revising ? step.selections : undefined,
+      model,
+      gate,
+      review,
+      draftReview,
+      reviewRole,
+      skipHandoffs,
+      originalPrompt,
+      folder,
+      log,
+      prompt: originalPrompt,
+      status: i < plan.target ? "skipped" : "pending",
+      attempts: archiveAttempt(step),
+      recovery: plan.group.includes(step)
+        ? { note: action.note, mode: action.mode, bypassed: plan.bypassed }
+        : undefined,
+    });
+  }
+  const past = run.pastHolds ?? [];
+  const barriers = [...past, ...(run.hold ? [run.hold] : []), ...run.remainingHolds];
+  const passed: typeof barriers = [];
+  const future: typeof barriers = [];
+  for (const original of barriers) {
+    const barrier = structuredClone(original);
+    barrier.after -= removed.filter((index) => index < original.after).length;
+    const active = barrier.active;
+    if (active && active.name !== action.destination) {
+      barrier.pending = [{ event: active.event, ids: active.ids, due: 0 }, ...(barrier.pending ?? [])];
+      barrier.active = undefined;
+    }
+    barrier.intervention = undefined;
+    if (original.after <= plan.target) {
+      if (!past.includes(original)) barrier.bypassReason = action.note;
+      passed.push(barrier);
+    } else {
+      barrier.bypassReason = undefined;
+      future.push(barrier);
+    }
+  }
+  const [hold, ...remainingHolds] = future;
+  const current = steps.find((s) => s.name === action.destination)!;
+  return {
+    ...run,
+    steps,
+    retired,
+    hold,
+    remainingHolds,
+    pastHolds: passed,
+    rewindFloor: plan.rewindFloor,
+    step: current.name,
+    status: "running",
+    generation: (run.generation ?? 0) + 1,
+    questions: undefined,
+    poll: undefined,
+    stalled: undefined,
+    stopped: undefined,
+    error: undefined,
+    findings: undefined,
+    selections: undefined,
+    batch: undefined,
+    handoff: undefined,
+    attempts: current.attempts,
+    sessionId: "",
+    folder: current.folder,
+    log: current.log,
+    inputs: { ...run.inputs, prompt: current.originalPrompt },
+  };
+}

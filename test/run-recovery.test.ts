@@ -4,6 +4,159 @@ import { setTimeout as wait } from "node:timers/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { dev, fixture } from "./fixture.ts";
+import { preview, type Run } from "../shared/index.ts";
+
+test("move interrupts a Question, skips without Handoffs, and resumes completed work after restart", async (t) => {
+  const { cli, read, request, configure, adopt } = fixture(t);
+  const { workspace } = adopt();
+  configure({
+    dev: {
+      ...dev,
+      items: [
+        ...dev.items,
+        ...["check", "review", "finish"].map((name) => ({ kind: "step", name, prompt: `/${name}` })),
+      ],
+    },
+  });
+  writeFileSync(join(workspace, "ask-implement"), "");
+  writeFileSync(join(workspace, "finish"), "");
+  writeFileSync(join(workspace, "block-review"), "");
+  const { id } = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout);
+  const show = async (): Promise<Run> => read("show", id);
+  const move = (run: Run, destination: string, mode = "fresh") =>
+    request("POST", `/recover/${id}`, {
+      action: "move",
+      runId: run.runId,
+      updatedAt: run.updatedAt,
+      destination,
+      mode,
+      note: "inspect the edits",
+      bypass: false,
+    });
+  await t.waitFor(async () => assert.ok((await show()).questions));
+  const question = await show();
+  await move(question, "review");
+  await assert.rejects(move(question, "implement"), /changed/);
+  await t.waitFor(async () => assert.equal((await show()).status, "blocked"));
+  const blocked = await show();
+  assert.deepEqual(
+    blocked.steps.map((s) => s.status),
+    ["skipped", "skipped", "blocked", "pending"],
+  );
+  assert.equal(blocked.steps[0]?.attempts[0]?.sessionId, question.sessionId);
+  assert.match(blocked.steps[2]!.prompt, /Skipped Steps.*implement, check/);
+  assert.doesNotMatch(blocked.steps[2]!.prompt, /\/HANDOFF.md/);
+  renameSync(join(workspace, "block-review"), join(workspace, "resume"));
+  writeFileSync(join(workspace, "finish"), "failed");
+  await move(blocked, "review", "resume");
+  await t.waitFor(async () => assert.equal((await show()).status, "failed"));
+  assert.equal((await show()).sessionId, blocked.sessionId);
+  assert.equal(preview(await show(), "review").resume, false);
+  writeFileSync(join(workspace, "finish"), "");
+  renameSync(join(workspace, "ask-implement"), join(workspace, "manual-edit"));
+  writeFileSync(join(workspace, "block-review"), "");
+  await move(await show(), "implement");
+  await t.waitFor(async () => assert.equal((await show()).status, "blocked"));
+  const before = await show();
+  assert.equal(preview(before, "implement").resume, true);
+  await cli("stop");
+  configure({});
+  await move(await show(), "implement", "resume");
+  await t.waitFor(async () => assert.equal((await show()).status, "blocked"));
+  const after = await show();
+  assert.equal(after.steps[0]!.sessionId, before.steps[0]!.sessionId);
+  assert.notEqual(after.steps[1]!.sessionId, before.steps[1]!.sessionId);
+  assert.equal(after.steps[2]!.attempts.at(-1)?.handoff, before.steps[2]!.handoff);
+  assert.ok(!after.steps[2]!.prompt.includes(before.steps[0]!.folder));
+  assert.match(after.steps[2]!.prompt, /inspect the edits/);
+  assert.equal(after.runId, question.runId);
+});
+
+test("unsupported explicit resume remains failed at the destination until a fresh restart", async (t) => {
+  const { cli, read, request, adopt } = fixture(t);
+  const { workspace } = adopt();
+  const run = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout);
+  const show = async (): Promise<Run> => read("show", run.id);
+  const restart = (snapshot: Run, mode: string) =>
+    request("POST", `/recover/${run.id}`, {
+      action: "move",
+      runId: run.runId,
+      updatedAt: snapshot.updatedAt,
+      destination: "implement",
+      mode,
+      note: "keep edits",
+      bypass: false,
+    });
+  await restart(await show(), "resume");
+  await t.waitFor(async () => assert.match((await show()).error ?? "", /Cannot resume Session/));
+  const failed = await show();
+  assert.equal(failed.sessionId, "");
+  assert.equal(failed.attempts?.[0]?.sessionId, run.sessionId);
+  assert.match(failed.steps[0]!.prompt, /keep edits/);
+  writeFileSync(join(workspace, "finish"), "");
+  await restart(failed, "fresh");
+  await t.waitFor(async () => assert.equal((await show()).status, "done"));
+  await assert.rejects(restart(await show(), "fresh"), /changed/);
+});
+
+test("an undecided Gate rejects the entire jump before interrupting the preparing Step", async (t) => {
+  const { cli, read, request, adopt, configure } = fixture(t);
+  const { workspace } = adopt();
+  configure({
+    dev: {
+      ...dev,
+      items: [...dev.items, { kind: "gate", name: "publish" }, { kind: "step", name: "after", prompt: "/check" }],
+    },
+  });
+  const run = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout);
+  await assert.rejects(
+    request("POST", `/recover/${run.id}`, {
+      action: "move",
+      runId: run.runId,
+      updatedAt: run.updatedAt,
+      destination: "after",
+      mode: "fresh",
+      note: "",
+      bypass: true,
+    }),
+    /Gate for implement/,
+  );
+  assert.equal((await read("show", run.id)).sessionId, run.sessionId);
+});
+
+test("older Runs reject ambiguous rewinds and a paused requeue owns recovery", async (t) => {
+  const { cli, read, request, configure, adopt, home } = fixture(t);
+  const { workspace } = adopt();
+  configure({ dev: { ...dev, items: [...dev.items, { kind: "step", name: "review", prompt: "/review" }] } });
+  writeFileSync(join(workspace, "finish"), "");
+  writeFileSync(join(workspace, "block-review"), "");
+  const { id } = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout);
+  await t.waitFor(async () => assert.equal((await read("show", id)).status, "blocked"));
+  await cli("stop");
+  const path = join(home, "runs", `${id}.json`);
+  const saved = JSON.parse(readFileSync(path, "utf8"));
+  delete saved.progress.pastHolds;
+  writeFileSync(path, JSON.stringify(saved));
+  const move = (run: Run, destination: string) =>
+    request("POST", `/recover/${id}`, {
+      action: "move",
+      runId: run.runId,
+      updatedAt: run.updatedAt,
+      destination,
+      mode: "fresh",
+      note: "",
+      bypass: false,
+    });
+  const older = await read("show", id);
+  await assert.rejects(move(older, "implement"), /Earlier Gates and Waits/);
+  writeFileSync(join(workspace, "reject"), "");
+  await move(older, "review");
+  await t.waitFor(async () => assert.equal((await read("show", id)).status, "failed"));
+  const failed = await read("show", id);
+  assert.match(failed.error, /Session refused/);
+  await cli("queue", "--paused", "dev", "app#1");
+  await assert.rejects(move(failed, "review"), /changed/);
+});
 
 test("context PRs survive paused Start, consecutive Steps and Retry after Pipeline removal", async (t) => {
   const { read, cli, adopt, configure, home } = fixture(t);

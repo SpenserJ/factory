@@ -18,7 +18,7 @@ const finding = {
 };
 
 async function setup(t: TestContext) {
-  const { read, adopt, configure, cli } = fixture(t);
+  const { read, adopt, configure, cli, request } = fixture(t);
   const { workspace, sha } = adopt();
   const put = (file: string, value = "") => writeFileSync(join(workspace, file), value);
   const reviewers = ["my-code-review", "code-review"].map((name) => ({ kind: "step", name, prompt: `/${name}` }));
@@ -43,8 +43,37 @@ async function setup(t: TestContext) {
     }
     assert.fail("Run did not reach expected state");
   }
-  return { put, until, cli, id, sha };
+  return { put, until, cli, id, sha, request };
 }
+
+test("restart replaces both review Sessions and never runs address-review with missing reviews", async (t) => {
+  const { put, until, request, id } = await setup(t);
+  const live = await until((r) => r.steps.filter((s) => s.status === "running").length === 2);
+  const move = (destination: string) =>
+    request("POST", `/recover/${id}`, {
+      action: "move",
+      runId: live.runId,
+      updatedAt: live.updatedAt,
+      destination,
+      mode: "fresh",
+      note: "focus on edits",
+      bypass: false,
+    });
+  await assert.rejects(move("address-review"), /Both reviews/);
+  await move("my-code-review");
+  const next = await until(
+    (r) => r.steps.filter((s) => s.status === "running" && s.attempts.length === 1).length === 2,
+  );
+  for (const s of next.steps.slice(1, 3)) {
+    assert.notEqual(s.sessionId, s.attempts[0]!.sessionId);
+    assert.match(s.prompt, /focus on edits/);
+    assert.doesNotMatch(s.prompt, /HANDOFF.md|TRANSCRIPT.md/);
+  }
+  put("decisions", "None");
+  put("my-code-review", "[]");
+  put("code-review", "[]");
+  await until((r) => r.status === "done");
+});
 
 test("independent reviews overlap, join and require a decision for each reviewer's F1", async (t) => {
   const { put, until, cli, id, sha } = await setup(t);

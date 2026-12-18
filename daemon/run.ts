@@ -5,6 +5,7 @@ import { parse, stringify } from "yaml";
 import {
   findings,
   formatReply,
+  priorSession,
   questionsFile,
   reviewReply,
   runView,
@@ -17,6 +18,7 @@ import {
 import {
   decide,
   postingPrompt,
+  preventReplay,
   prPrompt,
   prProposal,
   readBatch,
@@ -30,6 +32,7 @@ import { runDir } from "@factory/shared/local";
 import { copilot } from "./copilot.ts";
 import { pendingQuestions } from "./questions.ts";
 import { runInputs } from "./run-inputs.ts";
+import { archiveAttempt, recoveryPrompt } from "./recovery.ts";
 import { inspectPr, mergeState } from "./merge.ts";
 import { schedule } from "./scheduler.ts";
 import { mapRef, planningPost, planningRules, validatePlanning } from "./wayfinder.ts";
@@ -131,6 +134,7 @@ export async function prepare(
   last?: Run,
   finished?: Run,
   decision?: Decision,
+  moving = false,
 ) {
   const previous = "status" in record ? record : undefined;
   const resuming = previous?.status === "wait" || (previous?.status === "gate" && !previous.findings);
@@ -177,6 +181,7 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
     kickoff.wayfinder === "chart" && (previous?.step === "split" || previous?.step === "split.post")
       ? clearedMap(previous)
       : undefined;
+  if (posting && progress.retired?.length) preventReplay(posting, progress.retired);
   if (posting && splitMap) {
     splitMapping(posting, splitMap);
     if (remaining(posting).length) splitConfig();
@@ -218,41 +223,22 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
       ? postingPrompt(batch) +
         (splitMap ? `\n${splitPost(batch)}` : kickoff.wayfinder ? `\n${planningPost(kickoff, batch)}` : "")
       : original;
-    const prior = previous?.steps[steps.length];
+    const prior = previous?.steps.find((s) => s.name === name);
     if (reviewRole === "review" && prior?.status === "done") {
       steps.push(prior);
       continue;
     }
-    const retry =
-      reviewRole === "review" && prior && prior.status !== "pending"
+    const retry = moving
+      ? undefined
+      : reviewRole === "review" && prior && prior.status !== "pending"
         ? prior
         : !resuming && name === previous?.step
           ? previous
           : undefined;
-    const attempts = [...(retry?.attempts ?? [])];
-    if (retry && retry.status !== "pending") {
-      const { sessionId, error, folder, status, log, handoff } = retry;
-      attempts.push({
-        sessionId: sessionId ?? "",
-        error,
-        folder,
-        status,
-        log,
-        handoff,
-        batch: retry.batch,
-        findings: retry.findings,
-        selections: retry.selections,
-      });
-    }
-    const suffix = retry ? `/${randomUUID()}` : "";
+    const attempts = retry ? archiveAttempt(retry) : (prior?.attempts ?? []);
+    const suffix = retry || moving || attempts.length || progress.retired?.length ? `/${randomUUID()}` : "";
     const parent = `${folder}/steps${suffix}`;
     const dir = `${parent}/${name}`;
-    const inputs =
-      reviewRole === "review"
-        ? []
-        : steps
-            .filter((s) => s.status !== "cancelled" && !skipHandoffs?.includes(s.name.split(".")[0]!))
-            .map((s) => `Read ${directory(s)}/HANDOFF.md (optional: ${directory(s)}/TRANSCRIPT.md)`);
     const history =
       reviewRole === "review"
         ? []
@@ -264,7 +250,6 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
       `\nStep prompt:\n${prompt}`,
       `\nFollow ${folder}/CONTRACT.md.`,
       `Output: ${dir}`,
-      ...inputs,
       ...history,
     ].join("\n");
     message += reviewPrompt(reviewRole, kickoff, steps);
@@ -307,7 +292,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
         ? `Answer each note in a new Handoff and rewrite the complete FINDINGS.json in the new output directory. Preserve earlier versions and IDs. Read ${retry.folder}/${name}/FINDINGS.json.\nPrevious Handoff:\n${retry.handoff}\nHuman notes:\n${refining ? reviewReply(retry.selections!) : JSON.stringify(selection?.items)}`
         : retry && revision
           ? `Revise DRAFT.json and write a new Handoff in the new output directory. Preserve earlier versions. Human selections and notes:\n${JSON.stringify(selection?.items)}\nPrevious Handoff:\n${retry.handoff}`
-          : retry && !batch
+          : (retry || moving) && !batch
             ? earlier
             : undefined;
     if (feedback) message += `\n${feedback}`;
@@ -317,6 +302,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
     else if (retry && !revision) message += `\nPrevious attempt failed: ${retry.error ?? retry.handoff}`;
     steps.push({
       name,
+      recovery: prior?.recovery,
       model,
       review,
       draftReview,
@@ -329,7 +315,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
       prompt: message,
       folder: parent,
       attempts,
-      selections: review ? retry?.selections : undefined,
+      selections: review ? (moving ? prior : retry)?.selections : undefined,
       status: "pending",
       log: join(runDir, `${runId}.${name}${suffix.replace("/", "-")}.jsonl`),
     });
@@ -341,6 +327,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
   const pending = new Map<RunStep, Question[]>();
   const stalled = new Set<RunStep>();
   function snapshot(step: RunStep): Run {
+    if (step.status === "skipped") throw Error("Cannot launch a skipped Step");
     return runView({
       kickoff,
       progress: {
@@ -352,6 +339,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
         generation,
         folder: step.folder,
         attempts: step.attempts,
+        recovery: step.recovery,
         step: step.name,
         log: step.log,
         sessionId: step.sessionId ?? "",
@@ -379,6 +367,18 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
     if (active) publish(snapshot(active));
   }
   async function launch(step: RunStep) {
+    const resume = moving && step.recovery?.mode === "resume";
+    const earlier = steps.slice(0, steps.indexOf(step));
+    if (previous?.rewindFloor !== undefined) step.prompt += recoveryPrompt(previous, step, earlier, resume);
+    if (step.reviewRole !== "review") {
+      for (const prior of earlier) {
+        if (prior.status !== "done" || step.skipHandoffs?.includes(prior.name.split(".")[0]!)) continue;
+        const path = directory(prior);
+        step.prompt += existsSync(join(workspace, path, "HANDOFF.md"))
+          ? `\nRead ${path}/HANDOFF.md (optional: ${path}/TRANSCRIPT.md)`
+          : `\nNo Handoff available for ${prior.name}. Ask Questions if required facts cannot be verified.`;
+      }
+    }
     if (splitMap && step.name === "split") step.prompt += `\nCleared map: ${splitMap}`;
     const review = step.batch && remaining(step.batch).find((item) => item.review);
     await checkPulls(kickoff.pulls, sessionSignal, review);
@@ -428,11 +428,12 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
       sessionSignal,
       ask,
       step.model,
-      revision && step === steps[start] ? previous?.sessionId : undefined,
+      resume ? priorSession(step) : revision && step === steps[start] ? previous?.sessionId : undefined,
       step.batch?.phase === "posting",
       step.reviewRole === "address" ||
         responds(step.name, step.originalPrompt) ||
         fixesCi(step.name, step.originalPrompt),
+      resume,
     );
     step.sessionId = session.sessionId;
     step.status = "running";
@@ -585,7 +586,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
   const sessions = new Set<Session>();
   // Persist the transition out of a Wait before launching its Session.
   const first =
-    hold?.after === 0 || allConfirmed || resuming || current.reviewRole === "review"
+    moving || hold?.after === 0 || allConfirmed || resuming || current.reviewRole === "review"
       ? undefined
       : await launch(current);
   if (first) sessions.add(first);
@@ -756,7 +757,10 @@ function outputFor(log: string) {
 }
 
 export function show(run: Run) {
-  const steps = run.steps?.map((step) => ({ ...step, ...outputFor(step.log) }));
+  const steps = run.steps?.map((step) => ({
+    ...step,
+    ...(step.status === "skipped" ? { output: "", diffs: [] } : outputFor(step.log)),
+  }));
   const { output, diffs } = steps?.find((s) => s.name === run.step) ?? outputFor(run.log);
   return { ...run, steps, output, diffs };
 }

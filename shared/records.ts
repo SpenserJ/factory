@@ -55,6 +55,9 @@ const activation = z.strictObject({
 export type Activation = z.infer<typeof activation>;
 const status = z.enum(["running", "waiting", "done", "blocked", "failed", "cancelled", "gate", "wait"]);
 const attempt = z.strictObject({
+  recovery: z
+    .strictObject({ note: z.string(), bypassed: z.array(z.string()), mode: z.enum(["resume", "fresh"]) })
+    .optional(),
   sessionId: z.string(),
   error: z.string().optional(),
   folder: z.string().optional(),
@@ -80,11 +83,12 @@ const runStep = attempt.extend({
   contract: z.string().optional(),
   folder: z.string(),
   sessionId: z.string().optional(),
-  status: status.or(z.literal("pending")),
+  status: status.or(z.enum(["pending", "skipped"])),
   attempts: z.array(attempt),
 });
 export type RunStep = z.infer<typeof runStep>;
 const hold = z.strictObject({
+  bypassReason: z.string().optional(),
   kind: z.enum(["gate", "wait"]),
   label: z.string(),
   after: z.int(),
@@ -110,6 +114,9 @@ const kickoff = request.omit({ error: true }).extend({
   priorInputs: z.array(z.string()),
 });
 const position = z.strictObject({
+  rewindFloor: z.int().nonnegative().optional(),
+  pastHolds: z.array(hold).optional(),
+  retired: z.array(runStep).optional(),
   hold: hold.optional(),
   remainingHolds: z.array(hold),
 });

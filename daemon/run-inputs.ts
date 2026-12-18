@@ -103,6 +103,7 @@ export async function runInputs(
   if (finished) {
     priorInputs.push(`Read-only inputs from Run ${finished.number} at ${finished.startingSha}:`);
     for (const step of finished.steps) {
+      if (step.status !== "done") continue;
       if (reviewTarget && step.review) {
         const dir = `.factory/runs/${runId}/prior/${step.name}`;
         mkdirSync(join(workspace, dir), { recursive: true });
@@ -143,5 +144,5 @@ export async function runInputs(
     pulls,
   } satisfies Kickoff;
   const plan: Plan = steps;
-  return { kickoff, progress: resolved.progress, plan };
+  return { kickoff, progress: { ...resolved.progress, pastHolds: [], retired: [] }, plan };
 }

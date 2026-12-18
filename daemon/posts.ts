@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import {
   draft,
   results,
@@ -52,6 +53,31 @@ export async function taskPrReceipt(task: Kickoff, batch: Batch, signal: AbortSi
 
 export function remaining(batch: Batch) {
   return batch.items.filter((item) => item.include && !batch.posted.some((p) => p.id === item.id));
+}
+
+export function preventReplay(batch: Batch, retired: RunStep[]) {
+  for (const item of remaining(batch)) {
+    // PR open/update has its own exact-branch lookup and reuse contract.
+    if (item.target.kind === "github-pr") continue;
+    for (const step of retired) {
+      const prior = step.batch;
+      if (!prior) continue;
+      const receipt = prior.posted.find(({ id }) =>
+        prior.items.some(
+          (old) =>
+            old.id === id &&
+            old.content === item.content &&
+            old.title === item.title &&
+            old.note === item.note &&
+            isDeepStrictEqual(old.target, item.target) &&
+            isDeepStrictEqual(old.location, item.location) &&
+            isDeepStrictEqual(old.review, item.review),
+        ),
+      );
+      if (receipt)
+        throw Error(`Already posted at ${receipt.url}. Check the destination and skip or revise ${item.id}.`);
+    }
+  }
 }
 
 function kept(source: RunStep) {

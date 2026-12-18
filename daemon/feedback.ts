@@ -26,7 +26,7 @@ export async function discussion(pr: string, signal: AbortSignal) {
 export function collectFeedback(run: Run, events: Discussion) {
   const current = run.hold!;
   const posted = new Set<string>();
-  for (const step of run.steps) {
+  for (const step of [...run.steps, ...(run.retired ?? [])]) {
     for (const { url } of step.batch?.posted ?? []) {
       const match =
         /^https:\/\/github\.com\/([\w-]+\/[\w.-]+)\/pull\/(\d+)(?:\/files)?#(issuecomment-|discussion_r|pullrequestreview-)(\d+)$/i.exec(

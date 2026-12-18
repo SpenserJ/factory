@@ -52,6 +52,11 @@ export function Flowchart({ run, expanded }: { run: Run; expanded: boolean }) {
               {step.name}: {step.status}
             </h2>
             <AttemptHistory attempts={step.attempts} />
+            {"recovery" in step && step.recovery && (
+              <p>
+                Requested recovery mode: {step.recovery.mode}. {step.recovery.note}
+              </p>
+            )}
             {step.sessionId && (
               <div>
                 Session <code>{step.sessionId}</code>
@@ -88,6 +93,27 @@ export function Flowchart({ run, expanded }: { run: Run; expanded: boolean }) {
           </li>
         ))}
       </ol>
+      {run.pastHolds?.map(
+        (hold, i) =>
+          hold.bypassReason && (
+            <p key={i}>
+              Bypassed {hold.label}: {hold.bypassReason}
+            </p>
+          ),
+      )}
+      {run.retired?.map((step) => (
+        <details key={step.log}>
+          <summary>Historical: {step.name}</summary>
+          <AttemptHistory attempts={step.attempts} />
+          <code>
+            {step.sessionId} {step.log}
+          </code>
+          <pre>{step.handoff ?? step.error}</pre>
+          {step.batch?.posted.map((receipt) => (
+            <p key={receipt.id}>{receipt.url}</p>
+          ))}
+        </details>
+      ))}
     </section>
   );
 }

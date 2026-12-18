@@ -12,10 +12,13 @@ import {
 import { isAbsolute, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
+  checkable,
   draft,
   needs,
   paused,
   pendingGate,
+  recoverable,
+  type RecoveryAction,
   restoreRun,
   serializeRun,
   type Batch,
@@ -34,6 +37,7 @@ import { backoff, schedule } from "./scheduler.ts";
 import { collectFailures, dispatch, enqueue, inspectPr, mergeState, squash, watchedPr } from "./merge.ts";
 import { MissingPullInputsError } from "./run-inputs.ts";
 import { collectFeedback, discussion } from "./feedback.ts";
+import { move } from "./recovery.ts";
 
 const file = join(home, "paused.json");
 
@@ -94,6 +98,7 @@ export function createTasks(
       : run.steps;
     const advanced = {
       ...run,
+      pastHolds: run.pastHolds && [...run.pastHolds, { ...run.hold!, active: undefined }],
       hold,
       remainingHolds,
       steps,
@@ -318,7 +323,12 @@ export function createTasks(
       }
     }
     if (run.status === "done") observe?.(run);
-    stamp(run, Date.now(), previous);
+    // Rescheduling an unchanged Wait does not invalidate a recovery preview.
+    const heartbeat =
+      previous?.poll &&
+      run.poll &&
+      isDeepStrictEqual(run, { ...previous, poll: { ...previous.poll, nextCheck: run.poll.nextCheck } });
+    if (!heartbeat) stamp(run, Math.max(Date.now(), (previous?.updatedAt ?? 0) + 1), previous);
     persist(run);
     remember(run);
     if (!(source === "event" && isStarting(run)) && (run.status === "wait" || watchingGate(run) || checks.has(run.id)))
@@ -390,6 +400,7 @@ export function createTasks(
     record: RequestRecord | Run,
     path: string | null | undefined = record.workspace,
     decision?: Decision,
+    moving = false,
   ): Promise<Run> {
     try {
       const last = runs.get(record.id);
@@ -412,7 +423,7 @@ export function createTasks(
         saveRun(next);
         return next;
       }
-      if ("status" in record && record.hold?.active && record.status !== "wait") {
+      if (!moving && "status" in record && record.hold?.active && record.status !== "wait") {
         checks.get(record.id)?.abort();
         const state = await mergeState(record.hold.pr, signal);
         if (state !== "open") {
@@ -438,11 +449,13 @@ export function createTasks(
         last,
         finished,
         decision,
+        moving,
       );
-      if (last?.status === "wait" && runs.get(record.id) !== last) {
+      if ((moving || last?.status === "wait") && runs.get(record.id) !== last) {
         session.close();
         const latest = runs.get(record.id)!;
         watch(latest);
+        if (moving) throw Error("Run changed. Refresh and try again.");
         return latest;
       }
       try {
@@ -472,6 +485,61 @@ export function createTasks(
       starting.delete(record);
       const latest = runs.get(record.id);
       if (latest && watchingGate(latest) && checks.get(record.id)?.signal.aborted) watch(latest);
+    }
+  }
+
+  async function recover(run: Run, action: RecoveryAction, session?: { stop(): Promise<Run> }) {
+    if (
+      !recoverable(run) ||
+      isStarting(run) ||
+      records.some((r) => r.id === run.id) ||
+      run.runId !== action.runId ||
+      run.updatedAt !== action.updatedAt ||
+      runs.get(run.id) !== run
+    )
+      throw Error("Run changed. Refresh and try again.");
+    if (action.action === "check") {
+      if (!checkable(run)) throw Error("No active Wait to check");
+      return saveRun(
+        {
+          ...run,
+          status: "wait",
+          error: undefined,
+          poll: undefined,
+          generation: (run.generation ?? 0) + 1,
+          hold: { ...run.hold!, intervention: undefined },
+        },
+        "advance",
+      );
+    }
+    // Validate the entire jump before interrupting a Session or poll.
+    let next = move(run, action);
+    starting.set(run, run.workspace);
+    checks.get(run.id)?.abort();
+    try {
+      if (session) {
+        await session.stop();
+        const stopped = runs.get(run.id)!;
+        if (!stopped.stopped || stopped.generation !== run.generation)
+          throw Error("Step changed while stopping. Refresh and try again.");
+        next = move(stopped, action);
+      }
+      const beforeLaunch = runs.get(run.id);
+      try {
+        return await kickoff(next, next.workspace, undefined, true);
+      } catch (error) {
+        if (runs.get(run.id) !== beforeLaunch) throw error;
+        const message = `Cannot start ${next.step}: ${error}`;
+        const step = next.steps.find((s) => s.name === next.step)!;
+        const attempt = randomUUID();
+        step.folder = `.factory/runs/${next.runId}/steps/${attempt}`;
+        step.log = join(runDir, `${next.runId}.${step.name}-${attempt}.jsonl`);
+        step.status = "failed";
+        step.error = message;
+        return saveRun({ ...next, folder: step.folder, log: step.log, status: "failed", error: message }, "advance");
+      }
+    } finally {
+      starting.delete(run);
     }
   }
 
@@ -645,6 +713,7 @@ export function createTasks(
     queue,
     remove,
     kickoff,
+    recover,
     select,
     archive,
     saveRun,

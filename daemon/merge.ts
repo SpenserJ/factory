@@ -242,7 +242,11 @@ export function dispatch(run: Run, hold: Hold) {
   const group = hold.pending?.find((p) => p.due <= Date.now());
   if (!group) return;
   const rule = hold.reactions!.find((r) => r.event === group.event)!;
-  const number = 1 + run.steps.filter((s) => s.name.startsWith(`${rule.step.name}.`) && /\.\d+$/.test(s.name)).length;
+  const number =
+    1 +
+    [...run.steps, ...(run.retired ?? [])].filter(
+      (s) => s.name.startsWith(`${rule.step.name}.`) && /\.\d+$/.test(s.name),
+    ).length;
   const name = `${rule.step.name}.${number}`;
   const active = { name, event: group.event, ids: group.ids };
   return { ...run, step: name, hold: { ...hold, active, pending: hold.pending!.filter((p) => p !== group) } };
