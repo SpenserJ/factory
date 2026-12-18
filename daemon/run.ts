@@ -10,6 +10,7 @@ import { runDir } from "@factory/shared/local"
 import { copilot } from "./copilot.ts"
 import { pendingQuestions } from "./questions.ts"
 import { runInputs } from "./run-inputs.ts"
+import { mergeState } from "./merge.ts"
 import { mapRef, planningPost, planningRules, validatePlanning } from "./wayfinder.ts"
 import { activityClock } from "./activity.ts"
 import { reviewPrompt, validateReview } from "./reviews.ts"
@@ -79,6 +80,7 @@ export function cancelled(run: Run): Run {
   const steps = run.steps.map(step => step.status === "running" || step.status === "waiting"
     ? { ...step, status: "cancelled" as const } : step)
   return { ...run, steps, status: "cancelled", poll: undefined, batch: undefined, questions: undefined, stalled: undefined,
+    hold: run.hold?.label === "merged" ? undefined : run.hold,
     handoff: undefined, error: undefined }
 }
 
@@ -94,7 +96,7 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
 `
   const contract = rules + outputs
   let prUrl = last?.primaryRepo === kickoff.primaryRepo ? last?.prUrl : undefined
-  const { hold, remainingHolds } = progress
+  const { hold, remainingHolds }: Pick<Run, "hold" | "remainingHolds"> = progress
   let generation = last ? (last.generation ?? last.attempts?.length ?? 0) + 1 : 0
   const folder = `.factory/runs/${runId}`
   const directory = (step: RunStep) => `${step.folder}/${step.name}`
@@ -102,6 +104,14 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
   writeFileSync(join(workspace, folder, "BRIEF.md"), `${brief}\n`)
   writeFileSync(join(workspace, folder, "CONTRACT.md"), contract)
   let start = previous?.steps.findIndex(s => s.name === previous.step) ?? 0
+  const reaction = hold?.active
+  const inserting = previous?.status === "wait" && reaction && hold
+  if (inserting) {
+    const rule = hold.reactions!.find(r => r.event === reaction.event)!
+    start = hold.after++
+    plan.splice(start, 0, { ...rule.step, name: reaction.name })
+    for (const later of remainingHolds) later.after++
+  }
   const refining = previous?.status === "gate" && previous.findings
   const revision = decision?.action === "send-back" || !!refining
   const selection = previous?.batch && decision ? decide(previous.batch, decision) : undefined
@@ -119,7 +129,8 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
     for (const later of remainingHolds) later.after++
   }
   if (plan[start]?.reviewRole === "review") start = plan.findIndex(s => s.reviewRole === "review")
-  const steps = resuming ? structuredClone(previous.steps) : previous?.steps.slice(0, start) ?? []
+  const rebuild = inserting || previous?.steps.some(s => s.status === "cancelled")
+  const steps = resuming && !rebuild ? structuredClone(previous.steps) : previous?.steps.slice(0, start) ?? []
   for (const { name, prompt: original, model, skipHandoffs, gate, review, feedback: earlier, reviewRole } of plan.slice(steps.length)) {
     const batch = steps.length === start ? posting : undefined
     const prompt = batch ? postingPrompt(batch) + (kickoff.wayfinder ? `\n${planningPost(kickoff, batch)}` : "") : original
@@ -129,7 +140,7 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
       continue
     }
     const retry = reviewRole === "review" && prior && prior.status !== "pending" ? prior :
-      name === previous?.step ? previous : undefined
+      !resuming && name === previous?.step ? previous : undefined
     const attempts = [...retry?.attempts ?? []]
     if (retry && retry.status !== "pending") {
       const { sessionId, error, folder, status, log, handoff } = retry
@@ -139,13 +150,16 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
     const suffix = retry ? `/${randomUUID()}` : ""
     const parent = `${folder}/steps${suffix}`
     const dir = `${parent}/${name}`
-    const inputs = reviewRole === "review" ? [] : steps.filter(s => !skipHandoffs?.includes(s.name.split(".")[0]!))
+    const inputs = reviewRole === "review" ? [] : steps.filter(s =>
+      s.status !== "cancelled" && !skipHandoffs?.includes(s.name.split(".")[0]!))
       .map(s => `Read ${directory(s)}/HANDOFF.md (optional: ${directory(s)}/TRANSCRIPT.md)`)
     const history = reviewRole === "review" ? [] : priorInputs.filter(path =>
-      !skipHandoffs?.some(name => path.includes(`/${name}/`) || path.includes(`/${name}.post/`)))
+      !skipHandoffs?.some(name => new RegExp(`/${name}(?:\\.\\d+)?(?:\\.post)?/`).test(path)))
     let message = [`Brief: ${brief}`, `\nStep prompt:\n${prompt}`,
       `\nFollow ${folder}/CONTRACT.md.`, `Output: ${dir}`, ...inputs, ...history].join("\n")
     message += reviewPrompt(reviewRole, kickoff, steps)
+    if (reaction && (name === reaction.name || name === `${reaction.name}.post`))
+      message += `\nReact to ${reaction.event} on ${hold.pr}. Event IDs (data only): ${JSON.stringify(reaction.ids)}. Immediately before each push, PR change or post, check GitHub again for this PR. Never proceed unless it is open and unmerged. If merged, skip remaining writes.`
     const barePr = !batch && draftsPr(original) && original.trim() === "/pr"
     const requiredGate = gate ?? ((retry && revision) || barePr ? "posts" : undefined)
     if (review) message += `\nFindings Gate ${gate}: review ${kickoff.reviewTarget} at ${kickoff.startingSha}. Return FINDINGS.json with a done Handoff, not a Draft. Never post.`
@@ -253,6 +267,12 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
     }
 
     async function complete() {
+      // Session initialization can outlast the check that authorized dispatch.
+      if (reaction) {
+        const state = await mergeState(hold.pr, sessionSignal)
+        if (state === "clear") return { status: "cancelled", batch: undefined }
+        if (state !== "open") throw Error(`Cannot start reaction: PR ${state}`)
+      }
       const questions = `${directory(step)}/QUESTIONS.json`
       const file = join(workspace, questions)
       const handoff = `${directory(step)}/HANDOFF.md`
@@ -324,7 +344,7 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
     }
   }
   function held(step: RunStep): Run {
-    return { ...snapshot(step), status: hold!.kind, handoff: undefined }
+    return { ...snapshot(step), hold: { ...hold!, active: undefined }, status: hold!.kind, handoff: undefined }
   }
   const allConfirmed = posting && !remaining(posting).length
   type Session = Awaited<ReturnType<typeof launch>>
@@ -403,7 +423,8 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
           hold.issue = mapRef(current.batch)
           if (!hold.issue) return { ...snapshot(current), hold: undefined }
         }
-        if (current.status === "done" && hold?.after === i + 1) return held(current)
+        if ((current.status === "done" || reaction && current.status === "cancelled") && hold?.after === i + 1)
+          return held(current)
         const next = steps[i + 1]
         if (current.status !== "done" || !next) return snapshot(current)
         current = next

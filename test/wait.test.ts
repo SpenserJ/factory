@@ -11,7 +11,7 @@ const wait = { kind: "wait", condition: "issue-unblocked" }
 const epoch = 1800000000000
 
 function setup(t: TestContext) {
-  const { read, home, adopt, configure, cli, env } = fixture(t)
+  const { read, home, adopt, configure, cli, env, request } = fixture(t)
   const { workspace } = adopt()
   const path = (name: string) => join(home, name)
   function time(seconds: number) {
@@ -55,8 +55,186 @@ test ! -f fail
   }
   configure({ dev: { ...dev, items: [wait, ...dev.items] } })
   writeFileSync(join(workspace, "finish"), "")
-  return { workspace, cli, configure, path, time, calls, queue, reply, until }
+  return { workspace, cli, configure, path, time, calls, queue, reply, until, request }
 }
+
+function mergeWait(t: TestContext) {
+  const context = setup(t)
+  const { configure, path, request } = context
+  const pr = "https://github.com/example/app/pull/12"
+  const wait = { kind: "wait", condition: "merged", pr, reactions: [
+    { event: "review-feedback", debounce: 5, step: { kind: "step", name: "respond", prompt: "/respond {{.issue}}" } },
+    { event: "ci-failed", step: { kind: "step", name: "repair", prompt: "/implement" } },
+  ] }
+  configure({ dev: { ...dev, items: [...dev.items, wait] } })
+  const repo = { full_name: "example/app" }
+  function state(status: string) {
+    writeFileSync(path("response"), "HTTP/2.0 200 OK\n\n" + JSON.stringify({
+      state: status === "merged" ? "closed" : status, merged: status === "merged", number: 12,
+      head: { repo }, base: { repo },
+    }))
+  }
+  state("open")
+  const emit = (task: string, id: string, event = "review-feedback") =>
+    request("POST", `/reactions/${task}`, { id, event })
+  return { ...context, wait, state, emit }
+}
+
+test("merge Wait debounces across restart, serializes arrivals and keeps numbered Handoffs", async t => {
+  const { cli, workspace, queue, until, time, emit, state, configure } = mergeWait(t)
+  const { id } = await queue("app#1")
+  const before = await until(id, r => r.poll?.result === "open")
+  assert.equal(before.hold?.pr, "example/app#12")
+  await emit(id, "one")
+  time(3)
+  await emit(id, "two")
+  await cli("stop")
+  configure({ dev })
+  time(6)
+  const resumed = await until(id, r => r.status === "wait")
+  assert.deepEqual(resumed.hold?.pending, [{ event: "review-feedback", ids: ["one", "two"], due: epoch + 8000 }])
+  await emit(id, "one")
+  renameSync(join(workspace, "finish"), join(workspace, "pause"))
+  time(8)
+  const active = await until(id, r => r.status === "running" && r.step === "respond.1")
+  assert.deepEqual(active.hold?.active?.ids, ["one", "two"])
+  await Promise.all([emit(id, "three"), emit(id, "four"), emit(id, "build", "ci-failed")])
+  time(14)
+  const busy = await until(id, r => r.hold?.pending?.length === 2)
+  assert.equal(busy.steps.length, 2)
+  writeFileSync(join(workspace, "finish"), "")
+  const after = await until(id, r => r.status === "wait" && r.steps.length === 4 && !!r.poll)
+  assert.equal(after.steps[0]!.sessionId, before.sessionId)
+  assert.deepEqual(after.steps.map(s => s.name).sort(), ["implement", "repair.1", "respond.1", "respond.2"])
+  for (const step of after.steps) assert.ok(existsSync(join(workspace, step.folder, step.name, "HANDOFF.md")))
+  await cli("stop")
+  await until(id, r => r.status === "wait")
+  await emit(id, "three")
+  assert.deepEqual((await until(id, r => !!r.hold)).hold?.pending, [])
+  await emit(id, "late")
+  state("merged")
+  time(19)
+  assert.equal((await until(id, r => r.status === "done")).steps.length, 4)
+  await assert.rejects(emit(id, "too-late"), /No matching/)
+})
+
+test("closed PR needs intervention and Retry advances only after confirmed merge", async t => {
+  const { configure, queue, wait, state, until, cli } = mergeWait(t)
+  configure({ dev: { ...dev, items: [...dev.items, wait, { kind: "step", name: "next", prompt: "/next" }] } })
+  state("closed")
+  const { id } = await queue("app#1")
+  const failed = await until(id, r => r.status === "failed")
+  assert.match(failed.error!, /closed/)
+  state("merged")
+  await cli("retry", id)
+  const done = await until(id, r => r.status === "done")
+  assert.equal(done.steps[0]!.sessionId, failed.steps[0]!.sessionId)
+  assert.equal(done.steps[1]!.status, "done")
+})
+
+test("the verified Task PR is watched by default and a missing PR never passes", async t => {
+  const { cli, configure, workspace, path, queue, until, time, state } = mergeWait(t)
+  const wait = { kind: "wait", condition: "merged" }
+  configure({ dev: { ...dev, items: [...dev.items, wait] } })
+  const missing = await queue("app#1")
+  assert.match((await until(missing.id, r => r.status === "failed")).error!, /No recorded Task PR/)
+  configure({ dev: { ...dev, items: [{ kind: "step", name: "pr", prompt: "/pr Open the PR." }, wait] } })
+  renameSync(join(workspace, "finish"), join(workspace, "pause"))
+  const { id } = await queue("app#2")
+  const url = "https://github.com/example/app/pull/12"
+  writeFileSync(join(workspace, "report"), JSON.stringify({ status: "done", produced: [url], prUrl: url }))
+  writeFileSync(path("gh"), `#!/bin/sh
+if test "$4" = repos/example/app/pulls/12; then
+  echo '{"state":"open","head":{"repo":{"full_name":"example/app"},"ref":"factory/${id}"},"base":{"repo":{"full_name":"example/app"}}}'
+  exit
+fi
+test "$5" = repos/example/app/pulls/12 || exit 1
+cat "$FACTORY_HOME/response"
+test ! -f "$FACTORY_HOME/fail"
+`)
+  writeFileSync(join(workspace, "finish"), "")
+  assert.equal((await until(id, r => r.poll?.result === "open")).hold?.pr, "example/app#12")
+  writeFileSync(path("response"), "HTTP/2.0 404 Not Found\n\n{}")
+  writeFileSync(path("fail"), "")
+  time(60)
+  assert.match((await until(id, r => r.status === "failed")).error!, /missing/)
+  renameSync(path("fail"), path("ok"))
+  state("merged")
+  await cli("retry", id)
+  assert.equal((await until(id, r => r.status === "done")).steps.length, 1)
+})
+
+test("Retry after an interrupted reaction preserves queued work and rechecks the PR", async t => {
+  const { workspace, queue, cli, until, emit, state } = mergeWait(t)
+  const { id } = await queue("app#1")
+  await until(id, r => r.poll?.result === "open")
+  renameSync(join(workspace, "finish"), join(workspace, "pause"))
+  await emit(id, "check", "ci-failed")
+  await until(id, r => r.step === "repair.1" && !!r.sessionId)
+  await emit(id, "next", "ci-failed")
+  await cli("stop")
+  const interrupted = await until(id, r => r.status === "failed")
+  assert.deepEqual(interrupted.hold?.pending?.[0]?.ids, ["next"])
+  state("merged")
+  await cli("retry", id)
+  const done = await until(id, r => r.status === "done")
+  assert.equal(done.steps.length, 2)
+  assert.equal(done.steps[1]!.status, "cancelled")
+})
+
+test("a merge before Gate approval prevents posting", async t => {
+  const { workspace, queue, until, emit, state, request } = mergeWait(t)
+  const { id } = await queue("app#1")
+  await until(id, r => r.poll?.result === "open")
+  writeFileSync(join(workspace, "draft"), JSON.stringify({ items: [
+    { id: "reply", target: { kind: "github-pr-comment", locator: "example/app#12" }, content: "Fixed", why: "Feedback" },
+  ] }))
+  await emit(id, "check", "ci-failed")
+  const gate = await until(id, r => r.batch?.phase === "preview")
+  state("merged")
+  await request("POST", `/gate/${id}`, { generation: gate.generation, action: "approve", items: [{ id: "reply", include: true }] })
+  const done = await until(id, r => r.status === "done")
+  assert.deepEqual(done.steps.map(s => s.name), ["implement", "repair.1"])
+  assert.equal(done.batch, undefined)
+})
+
+test("a merge while a reaction Session starts suppresses its prompt", async t => {
+  const { workspace, queue, until, emit, state, configure, wait } = mergeWait(t)
+  configure({ dev: { ...dev, items: [...dev.items, wait, { kind: "step", name: "next", prompt: "/next" }] } })
+  const { id } = await queue("app#1")
+  await until(id, r => r.poll?.result === "open")
+  writeFileSync(join(workspace, "hold-next"), "")
+  await emit(id, "check", "ci-failed")
+  await until(id, () => existsSync(join(workspace, "starting-next")))
+  state("merged")
+  renameSync(join(workspace, "hold-next"), join(workspace, "release"))
+  const done = await until(id, r => r.status === "done")
+  assert.equal(done.steps[1]!.status, "cancelled")
+  assert.ok(!existsSync(join(workspace, done.steps[1]!.folder, "repair.1", "HANDOFF.md.received")))
+  assert.equal(done.steps[2]!.status, "done")
+  assert.doesNotMatch(done.steps[2]!.prompt, /repair\.1|Previous attempt failed/)
+})
+
+test("approved reaction posts return to the same Wait and preserve feedback received at the Gate", async t => {
+  const { workspace, queue, until, emit, request, time } = mergeWait(t)
+  const { id } = await queue("app#1")
+  await until(id, r => r.poll?.result === "open")
+  writeFileSync(join(workspace, "draft"), JSON.stringify({ items: [
+    { id: "reply", target: { kind: "github-pr-comment", locator: "example/app#12" }, content: "Fixed", why: "Feedback" },
+  ] }))
+  await emit(id, "check", "ci-failed")
+  const gate = await until(id, r => r.batch?.phase === "preview")
+  await emit(id, "follow-up")
+  writeFileSync(join(workspace, "report"), JSON.stringify({ status: "done", produced: [],
+    posted: [{ id: "reply", url: "https://github.com/example/app/pull/12#issuecomment-1" }], missing: [] }))
+  await request("POST", `/gate/${id}`, { generation: gate.generation, action: "approve", items: [{ id: "reply", include: true }] })
+  const resumed = await until(id, r => r.status === "wait" && r.step === "repair.1.post")
+  assert.equal(resumed.hold?.active, undefined)
+  assert.deepEqual(resumed.hold?.pending?.[0]?.ids, ["follow-up"])
+  time(5)
+  const after = await until(id, r => r.status === "wait" && r.step === "respond.1")
+  assert.match(after.steps.at(-1)!.prompt, /repair\.1\.post\/HANDOFF\.md/)
+})
 
 test("only confirmed native closure starts the waiting Run, never a paused request", async t => {
   const { workspace, cli, calls, time, queue, reply, until, path } = setup(t)

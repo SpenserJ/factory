@@ -6,7 +6,12 @@ const step = z.strictObject({
   kind: z.literal("step"), name, prompt: text,
   model: text.optional(), skipHandoffs: z.array(name).optional(),
 })
-const condition = z.enum(["map-clear", "issue-unblocked", "ci-passing", "ready-to-merge"])
+const condition = z.enum(["map-clear", "issue-unblocked", "ci-passing", "ready-to-merge", "merged"])
+const event = z.enum(["ci-failed", "review-feedback"])
+export const reactionEvent = z.strictObject({ event, id: text })
+export const reaction = z.strictObject({
+  event, debounce: z.int().nonnegative().optional(), step,
+})
 const item = z.discriminatedUnion("kind", [
   step,
   z.strictObject({ kind: z.literal("parallel"), steps: z.array(step).min(2) }),
@@ -14,10 +19,7 @@ const item = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("wait"), condition, pr: text.optional(),
     issue: name.optional(), intervalSeconds: z.int().positive().max(Math.floor(Number.MAX_SAFE_INTEGER / 1000)).optional(),
-    reactions: z.array(z.strictObject({
-      event: z.enum(["ci-failed", "review-feedback"]),
-      debounce: z.int().nonnegative().optional(), step,
-    })).optional(),
+    reactions: z.array(reaction).optional(),
   }),
 ])
 const param = z.strictObject({
@@ -141,10 +143,10 @@ Read the live GitHub map, linked decisions and ticket. Verify native parentage a
           if (!item.issue && candidates.length === 1) item.issue = candidates[0]
           if (!item.issue || !candidates.includes(item.issue))
             throw Error(`${id}: issue-unblocked must identify a required work-item parameter with issue`)
-        } else if (item.issue || item.intervalSeconds !== undefined)
-          throw Error(`${id}: issue and intervalSeconds require issue-unblocked`)
+        } else if (item.issue || (item.intervalSeconds !== undefined && item.condition !== "merged"))
+          throw Error(`${id}: issue requires issue-unblocked; intervalSeconds requires issue-unblocked or merged`)
         if (item.pr) {
-          if (!["ci-passing", "ready-to-merge"].includes(item.condition))
+          if (!["ci-passing", "ready-to-merge", "merged"].includes(item.condition))
             throw Error(`${id}: pr requires a PR condition`)
           if (!item.pr.includes("{{")) canonical("pr", item.pr)
           templates.push(item.pr)
@@ -295,13 +297,16 @@ export function resolveRequest(config: Config, pipeline: string, args: string[])
     repos.push(repo!)
   }
   for (const item of p.items)
-    if (item.kind === "wait" && item.pr) pulls.add(canonical("pr", render(item.pr)))
+    if (item.kind === "wait" && item.pr && item.condition !== "merged") pulls.add(canonical("pr", render(item.pr)))
   let after = 0
   const [hold, ...remainingHolds] = p.items.flatMap((item, i) => {
     if (item.kind === "step") after++
     if (item.kind === "parallel") after += item.steps.length
     if (item.kind !== "wait" && !(item.kind === "gate" && p.items[i - 1]?.kind !== "step")) return []
     return [{ kind: item.kind, after, label: item.kind === "gate" ? item.name : item.condition,
+      pr: item.kind === "wait" && item.pr ? canonical("pr", render(item.pr)) : undefined,
+      reactions: item.kind === "wait" && item.condition === "merged" ? item.reactions?.map(r =>
+        ({ ...r, step: { ...r.step, prompt: render(r.step.prompt) } })) : undefined,
       issue: item.kind === "wait" && item.issue ? params[item.issue] : undefined,
       intervalSeconds: item.kind === "wait" ? item.intervalSeconds : undefined }]
   })

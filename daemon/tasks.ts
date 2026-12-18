@@ -9,6 +9,7 @@ import { removeWorkspace } from "./workspace.ts"
 import { blockers } from "./blockers.ts"
 import { childTickets, mapRef } from "./wayfinder.ts"
 import { backoff, schedule } from "./scheduler.ts"
+import { dispatch, enqueue, mergeState, watchedPr } from "./merge.ts"
 
 const file = join(home, "paused.json")
 
@@ -33,40 +34,70 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
   const archiving = new Set<string>()
   const checks = new Map<string, AbortController>()
 
+  function watchingGate(run: Run) {
+    return run.hold?.active && pendingGate(run.batch)
+  }
+
+  function intervene(run: Run, reason: string) {
+    const error = run.hold?.pr ? `${run.hold.pr}: PR ${reason}. Resolve and Retry.` :
+      "No recorded Task PR. Requeue with a PR Step or explicit PR."
+    const next: Run = { ...run, status: "failed", error, poll: undefined, batch: undefined,
+      hold: { ...run.hold!, intervention: run.status } }
+    saveRun(next)
+    return next
+  }
+
+  async function advance(run: Run) {
+    const after = run.hold!.after
+    const [hold, ...remainingHolds] = run.remainingHolds
+    const steps = run.hold?.active ? run.steps.map(s =>
+      s.name === run.step && s.status !== "done" ? { ...s, status: "cancelled" as const } : s) : run.steps
+    const advanced = { ...run, hold, remainingHolds, steps, poll: undefined, error: undefined,
+      batch: run.hold?.active ? undefined : run.batch }
+    const next = steps[after]
+    if (hold?.after === after) saveRun({ ...advanced, status: hold.kind }, "advance")
+    else if (!next) finish({ ...advanced, status: "done", handoff: steps.findLast(s => s.status === "done")?.handoff })
+    else return kickoff({ ...advanced, status: "wait", step: next.name })
+    return runs.get(run.id)!
+  }
+
   function watch(run: Run) {
     checks.get(run.id)?.abort()
     checks.delete(run.id)
     const { hold: current, remainingHolds: later, steps } = run
     const issue = current?.issue
     const map = current?.label === "map-clear"
-    if (run.status !== "wait" || !current || (!map && current.label !== "issue-unblocked") || !issue ||
+    const merge = current?.kind === "wait" && current.label === "merged"
+    if ((run.status !== "wait" && !watchingGate(run)) || !current ||
+        (!merge && ((!map && current.label !== "issue-unblocked") || !issue)) ||
         !later || !steps?.length || records.some(r => r.id === run.id && r.number > run.number)) return
     const controller = new AbortController()
     checks.set(run.id, controller)
     const polling = AbortSignal.any([signal, controller.signal])
-    void schedule(polling, run.poll, current.intervalSeconds, () => blockers(issue, polling, map)).then(async poll => {
+    const previous = run.poll?.result === "open" && !current.active && current.pending?.length ?
+      { ...run.poll, nextCheck: Math.min(run.poll.nextCheck, ...current.pending.map(p => p.due)) } : run.poll
+    void schedule(polling, previous, current.intervalSeconds, async () =>
+      merge ? mergeState(current.pr, polling) : blockers(issue!, polling, map)).then(async poll => {
       if (polling.aborted || runs.get(run.id) !== run) return
-      if (poll.result !== "clear") {
+      if (poll.result === "closed" || poll.result === "missing" || poll.result === "unverifiable") {
+        intervene(run, poll.result)
+        return
+      }
+      const reaction = poll.result === "open" && !current.active ? dispatch(run, current) : undefined
+      if (poll.result !== "clear" && !reaction) {
         saveRun({ ...run, poll: Array.isArray(poll.result)
           ? { ...poll, result: "blocked", blockers: poll.result }
           : { ...poll, result: poll.result } })
         return
       }
-      const after = current.after
-      const [hold, ...remainingHolds] = later
-      const advanced = { ...run, hold, remainingHolds, poll: undefined }
-      const next = steps[after]
-      if (hold?.after === after) saveRun({ ...advanced, status: hold.kind })
-      else if (!next) finish({ ...advanced, status: "done", handoff: steps.at(-1)!.handoff })
-      else {
-        try {
-          await kickoff({ ...advanced, step: next.name })
-        } catch (error) {
-          if (polling.aborted) return
-          const failures = (run.poll?.failures ?? 0) + 1
-          saveRun({ ...run, poll: { result: "error", error: `Cannot resume: ${error}`, failures,
-            nextCheck: backoff(current.intervalSeconds, failures) } })
-        }
+      try {
+        if (reaction) await kickoff(reaction)
+        else await advance(run)
+      } catch (error) {
+        if (polling.aborted) return
+        const failures = (run.poll?.failures ?? 0) + 1
+        saveRun({ ...runs.get(run.id)!, poll: { result: "error", error: `Cannot resume: ${error}`, failures,
+          nextCheck: backoff(current.intervalSeconds, failures) } })
       }
     }).catch(error => {
       if (!polling.aborted) console.error(error)
@@ -113,13 +144,20 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
     }))])
   }
 
-  function saveRun(run: Run) {
+  function saveRun(run: Run, source: "snapshot" | "event" | "advance" = "snapshot") {
     const previous = runs.get(run.id)
+    // Session snapshots predate events accepted while the reaction was running.
+    if (source === "snapshot" && previous?.runId === run.runId && previous.hold?.active && run.hold &&
+        (run.hold.active || run.status === "wait" && run.step === previous.step)) {
+      run.hold = { ...run.hold, seen: previous.hold.seen, pending: previous.hold.pending }
+    }
+    if (run.status === "wait" && run.hold?.label === "merged" && !run.hold.pr)
+      run.hold = { ...run.hold, pr: watchedPr(run) }
     if (previous?.batch?.phase !== "complete") queueChildren(run)
     stamp(run, Date.now(), previous)
     persist(run)
     remember(run)
-    if (run.status === "wait" || checks.has(run.id)) watch(run)
+    if (!(source === "event" && isStarting(run)) && (run.status === "wait" || watchingGate(run) || checks.has(run.id))) watch(run)
     notify()
     for (const { id, kind, count } of needs(run)) {
       // The human already knows about blockers and Steps they stopped.
@@ -128,7 +166,16 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
     }
   }
 
-  async function kickoff(record: RequestRecord | Run, path: string | null | undefined = record.workspace, decision?: Decision) {
+  function receive(run: Run, event: Parameters<typeof enqueue>[1]) {
+    const hold = run.hold
+    if (!hold || hold.label !== "merged" || (run.status !== "wait" && !hold.active) ||
+        run.status === "cancelled" || hold.intervention || records.some(r => r.id === run.id)) return false
+    const next = enqueue(hold, event)
+    if (next !== hold) saveRun({ ...run, hold: next }, "event")
+    return true
+  }
+
+  async function kickoff(record: RequestRecord | Run, path: string | null | undefined = record.workspace, decision?: Decision): Promise<Run> {
     try {
       const last = runs.get(record.id)
       if (last && path && path !== last.workspace) throw Error("Cannot replace a Task's Workspace")
@@ -137,6 +184,24 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
       if (workspace && [...archiving].some(root => contains(root, workspace)))
         throw Error("Workspace is being archived")
       starting.set(record, workspace)
+      if ("status" in record && record.hold?.intervention) {
+        const step = record.steps.find(s => s.name === record.step)!
+        const next: Run = { ...record, status: record.hold.intervention,
+          generation: (record.generation ?? 0) + 1, error: undefined, batch: step.batch,
+          hold: { ...record.hold, intervention: undefined } }
+        saveRun(next)
+        return next
+      }
+      if ("status" in record && record.hold?.active && record.status !== "wait") {
+        checks.get(record.id)?.abort()
+        const state = await mergeState(record.hold.pr, signal)
+        if (state !== "open") {
+          const latest = runs.get(record.id)!
+          if (state === "clear") return await advance(latest)
+          if (pendingGate(record.batch)) return intervene(latest, state)
+          throw Error(`Cannot resume reaction: PR ${state}`)
+        }
+      }
       const owned = !last && record.workspaceOwnership === "factory" && path === record.workspace
       const finished = last?.status === "done" ? last : history.get(record.id)?.find(r => r.status === "done")
       const session = await prepare(record, last?.workspace ?? (owned ? undefined : path ?? undefined), signal,
@@ -146,6 +211,12 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
           record.workspaceOwnership = "factory"
           save(records.includes(record) ? records : [...records, record])
         }, last, finished, decision)
+      if (last?.status === "wait" && runs.get(record.id) !== last) {
+        session.close()
+        const latest = runs.get(record.id)!
+        watch(latest)
+        return latest
+      }
       try {
         saveRun(session.run)
       } catch (error) {
@@ -167,6 +238,8 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
       throw error
     } finally {
       starting.delete(record)
+      const latest = runs.get(record.id)
+      if (latest && watchingGate(latest) && checks.get(record.id)?.signal.aborted) watch(latest)
     }
   }
 
@@ -296,7 +369,7 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
       persist(latest?.number === run.number ? latest : run)
     },
     reservations: () => [...starting.keys(), ...records, ...allRuns()],
-    restore, queue, remove, kickoff, select, archive, saveRun, isStarting,
+    restore, queue, remove, kickoff, select, archive, saveRun, isStarting, receive,
     paused: () => records,
     list: () => [
       ...[...runs.values()].filter(run => !run.archived && !records.some(r => r.id === run.id))

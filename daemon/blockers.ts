@@ -4,7 +4,7 @@ import { CheckError } from "./scheduler.ts"
 
 const execute = promisify(execFile)
 
-function retryAt(headers: string) {
+export function retryAt(headers: string) {
   const retry = /^retry-after:\s*(.+)$/im.exec(headers)?.[1]?.trim()
   const reset = /^x-ratelimit-reset:\s*(\d+)/im.exec(headers)?.[1]
   const exhausted = /^x-ratelimit-remaining:\s*0\s*$/im.test(headers)

@@ -18,9 +18,9 @@ export function fixture(t: TestContext) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "factory-")))
   const instance = simulated(home)
   const token = join(home, "token")
-  async function request(method: string, path: string) {
+  async function request(method: string, path: string, body?: object) {
     const response = await fetch(`http://127.0.0.1:${daemonPort(home)}${path}`, {
-      method, headers: { authorization: `Bearer ${readFileSync(token, "utf8")}` },
+      method, body: JSON.stringify(body), headers: { authorization: `Bearer ${readFileSync(token, "utf8")}` },
       redirect: "error", signal: AbortSignal.timeout(8000),
     })
     const result = await response.json()
@@ -39,7 +39,7 @@ export function fixture(t: TestContext) {
     if (existsSync(token)) await request("POST", "/stop").catch(() => instance.cli("stop"))
     rmSync(home, { recursive: true })
   })
-  return { ...instance, read }
+  return { ...instance, read, request }
 }
 
 function stubGitHub(home: string) {

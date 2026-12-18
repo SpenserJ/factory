@@ -27,7 +27,8 @@ Daemon state stays in `~/.factory`. For an isolated setup, `FACTORY_HOME` overri
         ] },
         { "kind": "step", "name": "address-review", "prompt": "/address-review" },
         { "kind": "step", "name": "pr", "prompt": "/pr" },
-        { "kind": "gate", "name": "publish" }
+        { "kind": "gate", "name": "publish" },
+        { "kind": "wait", "condition": "merged" }
       ]
     }
   }
@@ -240,7 +241,7 @@ On startup the daemon warns and skips malformed or incompatible Run records, inc
 
 ## Configuration
 
-Kickoff supports sequential `step` items, one [parallel dev review pair](#independent-dev-reviews), posting and Findings Gates, GitHub or Jira blocker Waits and the Wayfinder chart's `map-clear` Wait. Each Step starts a fresh Session using the Step's `model`, then the optional top-level `defaultModel` if the Step omits it, otherwise Copilot's default. Only a valid `done` Handoff with no pending Gate or Wait starts the next Step. Other Waits and Gates without a preceding Step hold the Run across restarts until cancellation. Pipelines with other parallel groups or `action: merge` can only be paused.
+Kickoff supports sequential `step` items, one [parallel dev review pair](#independent-dev-reviews), posting and Findings Gates, GitHub or Jira blocker Waits, PR merge Waits and the Wayfinder chart's `map-clear` Wait. Each Step starts a fresh Session using the Step's `model`, then the optional top-level `defaultModel` if the Step omits it, otherwise Copilot's default. Only a valid `done` Handoff with no pending Gate or Wait starts the next Step. Other Waits and Gates without a preceding Step hold the Run across restarts until cancellation. Pipelines with other parallel groups or `action: merge` can only be paused.
 
 Place `{ "kind": "wait", "condition": "issue-unblocked" }` before a Step. The Wait uses the only required `work-item` parameter. If there are several, name one with `"issue": "target"`. Set `intervalSeconds` to a positive integer to override the 60-second interval.
 
@@ -249,6 +250,24 @@ An active Run checks immediately without a Session. GitHub requires every native
 The dashboard lists outstanding GitHub issues or Jira keys beside the next check. `factory list` and `factory show` expose the target in `hold.issue`, remaining tickets in `poll.blockers` when blocked, and the last result, error and next check (Unix milliseconds) in `poll`. An incomplete or failed check replaces the list instead of showing stale tickets.
 
 Checks never overlap for a Wait. Errors double the delay up to 32 times the interval, or longer if GitHub requests it. Restart preserves the schedule and remaining plan, including previously held active Jira Waits. Paused requests never poll. Older Waits saved without a target stay held; cancel and requeue an old Run to enable polling.
+
+Place a `merged` Wait after publishing to watch the Task's recorded PR, or set `pr` to a GitHub PR URL or template. The daemon polls without a Session every 60 seconds by default (`intervalSeconds` overrides this). Only GitHub confirmation of a merge releases the Wait. A closed, missing or unverifiable PR needs intervention. Retry checks the same PR without repeating completed Steps. If no PR was recorded, requeue with a PR Step or explicit target.
+
+```json
+{
+  "kind": "wait",
+  "condition": "merged",
+  "reactions": [{
+    "event": "review-feedback",
+    "debounce": 300,
+    "step": { "kind": "step", "name": "respond", "prompt": "Evaluate the supplied feedback and draft any replies." }
+  }]
+}
+```
+
+Trusted producers submit `POST /reactions/<task-id>` with the daemon bearer token and JSON such as `{"event":"review-feedback","id":"comment:123"}`. The daemon does not detect feedback or CI failures itself. Use a stable ID per event kind within the current Wait. Duplicates do not extend the debounce. Each new ID restarts that kind's delay in seconds. Ready groups run one at a time, with separate numbered Handoffs (`respond.1`, `respond.2`). Arrivals during a reaction queue for a later Step. `factory show` and `factory list` expose `hold.pr`, `poll`, `hold.pending` and `hold.active`; the dashboard shows the same state.
+
+Reactions return to the Wait after completion, including any posting Gate. Merge discards pending work. The daemon checks before dispatch, Retry and posting, and instructs trusted Sessions to verify the PR is still open before each push or post. A check cannot undo an external write already in flight.
 
 Open **Inputs** on a Step in the Task flowchart to inspect its first message, model and contract. The first message includes the Brief, assignment, output directory and references to earlier Handoffs. Consult the adjacent transcripts only for details missing from the Handoffs. `skipHandoffs` omits both references for the named Steps. Exclusions are instructions, not filesystem restrictions.
 
@@ -265,7 +284,7 @@ Use `{{.name}}` for params and Pipeline `vars`, and `{{template "name" .}}` for 
 - `step`: `name` (unique even ignoring case), `prompt`, optional `model` and `skipHandoffs` naming earlier Steps with their exact spelling.
 - `parallel`: `steps` containing two or more Steps.
 - `gate`: `name`, optional `action` of `merge`.
-- `wait`: `condition` of `map-clear`, `issue-unblocked`, `ci-passing` or `ready-to-merge`. PR conditions accept a `pr` reference. Optional `reactions` each declare an `event` (`ci-failed` or `review-feedback`), a `step` and optional nonnegative integer `debounce` in seconds.
+- `wait`: `condition` of `map-clear`, `issue-unblocked`, `merged`, `ci-passing` or `ready-to-merge`. PR conditions accept a `pr` reference. Only `merged` runs reactions. Each declares an `event` (`ci-failed` or `review-feedback`), a `step` and optional nonnegative integer `debounce` in seconds.
 
 ## Pull request checks
 
