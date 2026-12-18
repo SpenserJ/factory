@@ -153,8 +153,10 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
       return identity;
     }
     let listing: Promise<z.infer<typeof pull>[]> | undefined;
+    let throughOrder = Infinity;
     async function list() {
       const pages = await read(`${path}?state=open&sort=created&direction=asc&per_page=100`, signal, true);
+      throughOrder = order;
       const candidates = z
         .array(z.array(z.unknown()))
         .nonempty()
@@ -177,6 +179,7 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
     }
     return {
       viewer,
+      includes: (a: Activation) => (a.order ?? 0) <= throughOrder,
       candidates: () => (listing ??= list()),
       reviewed(number: number, fresh: boolean) {
         if (fresh) return reviewed(number);
@@ -186,7 +189,7 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
     };
   }
 
-  const starting = new Set<string>();
+  const starting = new Map<string, string>();
   function selection(a: Activation, shared: ReturnType<typeof pool>, signal: AbortSignal) {
     const { repo, target } = a.rule;
     const path = `repos/${repo}/pulls`;
@@ -237,10 +240,11 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
       const latest = scanConfig();
       if (a.result !== "pending" || !enabled(latest.triggers[a.trigger])) return "cancelled";
       if (reserved(number, latest)) return "skipped";
-      const request = reviewRequest(latest, a.rule, number);
+      // Legacy Activations predate both firing order and resolved input snapshots.
+      const request = reviewRequest(latest, a.rule, number, a.order !== undefined);
       if (request.key[target.pr] !== `${repo}#${number}` || request.reviewTarget !== request.key[target.pr])
         throw Error("Review target changed");
-      starting.add(a.id);
+      starting.set(a.id, id);
       try {
         const queued = tasks.queue({ ...request, pulls: [...request.pulls] }, false, id);
         if (typeof queued === "string") throw Error(queued);
@@ -304,12 +308,12 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
       if (item.result !== "pending" || (item.nextCheck ?? 0) > Date.now()) continue;
       try {
         const result = accepted(item) ? "accepted" : await queue(item.selection, item.id);
-        if (a.result !== "pending") return;
+        if (a.result !== "pending") return settleInterrupted(run, a, item);
         reset(item);
         item.result = result === "cancelled" ? "skipped" : result;
       } catch (error) {
+        if (a.result !== "pending") return settleInterrupted(run, a, item);
         signal.throwIfAborted();
-        if (a.result !== "pending") return;
         if (!accepted(item)) fail(item, error);
         else {
           reset(item);
@@ -337,6 +341,10 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
           : "skipped";
   }
 
+  function settleInterrupted(run: Run, a: Activation, item: Item) {
+    if (item.result === "pending") finish(run, a, a.result);
+  }
+
   function finish(run: Run, a: Activation, result: Activation["result"], error?: string) {
     a.result = result;
     if (result === "cancelled" && a.error) a.error = error ? `${a.error}; ${error}` : a.error;
@@ -346,8 +354,10 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
       delete a.nextCheck;
       for (const item of a.items ?? []) {
         if (item.result !== "pending") continue;
+        const claimed = accepted(item);
+        if (!claimed && starting.get(a.id) === item.id) continue;
         reset(item);
-        if (accepted(item)) {
+        if (claimed) {
           item.result = "accepted";
           item.task = item.id;
           if (item.id === a.id) a.task = item.id;
@@ -368,7 +378,7 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
 
   function reconcile(rules: ReturnType<typeof loadConfig>["triggers"]) {
     for (const { run, a } of entries()) {
-      if (starting.has(a.id) || (a.result !== "pending" && a.result !== "failed")) continue;
+      if (starting.get(a.id) === a.id || (a.result !== "pending" && a.result !== "failed")) continue;
       if (!rules[a.trigger] && !a.rule.selection) {
         if (a.result === "pending") finish(run, a, "skipped", "Trigger removed from configuration");
       } else if (!enabled(rules[a.trigger])) finish(run, a, "cancelled", "Trigger disabled or removed");
@@ -457,7 +467,7 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
       const shared = pool(repo, signal);
       // Include new completions arriving during the read, but never reuse this snapshot for a later poll.
       while (!signal.aborted) {
-        const due = pending(repo).filter(({ a }) => dueAt(a) <= now);
+        const due = pending(repo).filter(({ a }) => shared.includes(a) && dueAt(a) <= now);
         const oldest = due.sort((x, y) => (x.a.order ?? 0) - (y.a.order ?? 0))[0];
         if (!oldest) break;
         if (oldest.a.rule.selection) await poll(oldest.run, oldest.a, shared, signal);
@@ -469,6 +479,7 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
   function restore() {
     for (const { run, a } of entries()) {
       order = Math.max(order, a.order ?? 0);
+      if (a.result === "cancelled" && a.items?.some((item) => item.result === "pending")) finish(run, a, "cancelled");
       if (a.result === "pending" && !a.items && accepted(a)) finish(run, a, "accepted");
     }
     if (entries().some(({ a }) => a.result === "pending" || a.result === "failed")) refresh();

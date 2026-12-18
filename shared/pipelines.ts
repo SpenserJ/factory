@@ -279,14 +279,14 @@ Read the live GitHub map, linked decisions and ticket. Verify native parentage a
   return config;
 }
 
-export function reviewRequest(config: Config, { repo, target }: Trigger, number: number) {
+export function reviewRequest(config: Config, { repo, target }: Trigger, number: number, inputsSnapshotted = false) {
   const pipeline = config.pipelines[target.pipeline];
   if (!pipeline) throw Error(`Unknown Pipeline: ${target.pipeline}`);
   for (const key of Object.keys(target.inputs)) if (!pipeline.params[key]) throw Error(`Unknown target input: ${key}`);
   const args = Object.keys(pipeline.params).map((key) =>
     key === target.pr ? `https://github.com/${repo}/pull/${number}` : (target.inputs[key] ?? ""),
   );
-  const request = resolveRequest(config, target.pipeline, args);
+  const request = resolveRequest(config, target.pipeline, args, inputsSnapshotted);
   if (
     !request.steps?.length ||
     !request.repos.some(
@@ -354,7 +354,7 @@ function workspaceRepo(value: string, index: number, owner?: string, reviewTarge
   return `https://github.com/${pr.replace("#", "/pull/")}`;
 }
 
-export function resolveRequest(config: Config, pipeline: string, args: string[]) {
+export function resolveRequest(config: Config, pipeline: string, args: string[], inputsSnapshotted = false) {
   const p = config.pipelines[pipeline];
   if (!p || !Object.hasOwn(config.pipelines, pipeline)) throw Error(`Unknown Pipeline: ${pipeline}`);
   const entries = Object.entries(p.params);
@@ -362,7 +362,7 @@ export function resolveRequest(config: Config, pipeline: string, args: string[])
   const params: Record<string, string> = {};
   const values: Record<string, string> = {};
   for (const [i, [name, param]] of entries.entries()) {
-    const value = args[i]?.trim() || param.default;
+    const value = args[i]?.trim() || (inputsSnapshotted ? undefined : param.default);
     if (value) {
       params[name] = canonical(param.type, value, config.defaultOwner);
       values[name] = param.type === "pr" ? value : params[name];

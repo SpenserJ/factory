@@ -48,8 +48,7 @@ const args = process.argv.slice(2)
 if (args[0] === "config") {
   if (fs.existsSync(home + "/interrupt")) {
     fs.writeFileSync(home + "/fetching", "")
-    setTimeout(() => process.exit(1), 10000)
-    return
+    while (fs.existsSync(home + "/interrupt")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)
   }
   console.log("https"); process.exit()
 }
@@ -178,6 +177,25 @@ test("two successes share a due scan after restart, oldest wins and keeps its ta
   await cli("stop");
   assert.equal((await get("list")).length, 2);
   assert.equal(scans(), 3);
+});
+
+test("a waiting Trigger does not acquire a new optional default after restart", async (t) => {
+  const { configure, start, inspect, cli, respond, time, get } = searches(t);
+  const configureStyle = (value?: string) => {
+    const params = { ...review.params, style: { type: "string", required: false, default: value } };
+    configure({ dev, review: { ...pipelines.review, params } }, {}, undefined, { next: waiting });
+  };
+  configureStyle();
+  await start();
+  await inspect(([a]) => a?.poll?.result === "empty");
+  await cli("stop");
+  configureStyle("long");
+  respond([[pull(1)]]);
+  time(60);
+  const [accepted] = await inspect(([a]) => a?.result === "accepted");
+  const run = await get("show", accepted!.task!);
+  assert.equal(run.params.style, undefined);
+  assert.doesNotMatch(run.inputs.brief, /long/);
 });
 
 test("cancelling during a shared read leaves the later completion eligible for the same PR", async (t) => {
@@ -648,6 +666,43 @@ test("archived review still reserves the PR on a new head after restart", async 
   await start();
   const next = (await activations(2)).find((item) => item.id !== a.id);
   assert.equal(next?.result, "empty");
+});
+
+test("disabling during kickoff stops the remaining batch even after re-enabling", async (t) => {
+  const { home, finish, start, read, until, respond, activations, enable } = setup(t);
+  const batch = { ...rule, take: 2 };
+  enable({ next: batch });
+  writeFileSync(join(home, "interrupt"), "");
+  respond([[pull(1), pull(2)]]);
+  finish();
+  await start();
+  await until(async () => existsSync(join(home, "fetching")), Boolean);
+  enable({ next: { ...batch, enabled: false } });
+  await read("triggers");
+  enable({ next: batch });
+  unlinkSync(join(home, "interrupt"));
+  const [a] = await activations(1);
+  assert.equal(a?.result, "cancelled");
+  assert.deepEqual(
+    a.items?.map((item) => item.result),
+    ["accepted", "skipped"],
+  );
+  assert.equal((await read("list")).length, 2);
+});
+
+test("a completion after listing sees PRs opened during the previous kickoff", async (t) => {
+  const { home, finish, start, done, until, respond, activations } = setup(t);
+  writeFileSync(join(home, "interrupt"), "");
+  respond([[pull(1)]]);
+  finish();
+  await start();
+  await until(async () => existsSync(join(home, "fetching")), Boolean);
+  respond([[pull(1), pull(2)]]);
+  await done((await start("app#2")).id);
+  unlinkSync(join(home, "interrupt"));
+  const settled = await activations(2);
+  assert.deepEqual(settled.map((a) => a.selection).sort(), [1, 2]);
+  assert.ok(settled.every((a) => a.result === "accepted"));
 });
 
 test("restart reconciles the exact Task during interrupted kickoff", async (t) => {
