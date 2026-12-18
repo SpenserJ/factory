@@ -23,7 +23,15 @@ const item = z.discriminatedUnion("kind", [
 const param = z.strictObject({
   type: z.enum(["work-item", "repo", "project", "url", "pr", "string"]),
   required: z.boolean().default(true),
+  default: text.optional(),
 })
+const literals = z.record(name, text).default({})
+export const trigger = z.strictObject({
+  source: z.strictObject({ pipeline: name, repo: text.optional(), inputs: literals }),
+  repo: text,
+  target: z.strictObject({ pipeline: name, pr: name, inputs: literals }),
+})
+type Trigger = z.infer<typeof trigger>
 const pipeline = z.strictObject({
   params: z.record(name, param),
   key: z.array(name).nonempty().optional(),
@@ -38,6 +46,7 @@ const schema = z.strictObject({
   workspacesRoot: text.optional(),
   snippets: z.record(name, text).default({}),
   pipelines: z.record(name, pipeline),
+  triggers: z.record(name, trigger).default({}),
 })
 type Pipeline = z.infer<typeof pipeline>
 type Config = z.infer<typeof schema>
@@ -87,6 +96,8 @@ export function parseConfig(raw: unknown) {
   if (!Object.keys(config.pipelines).length) throw Error("No pipelines configured")
   const usedSnippets = new Set<string>()
   for (const [id, p] of Object.entries(config.pipelines)) {
+    for (const param of Object.values(p.params))
+      if (param.default) canonical(param.type, param.default, config.defaultOwner)
     const key = keys(p)
     if (!key.length || new Set(key).size !== key.length || key.some(k => !Object.hasOwn(p.params, k)))
       throw Error(`${id}: invalid key ${key.join(", ")}`)
@@ -139,7 +150,36 @@ export function parseConfig(raw: unknown) {
   for (const [key, text] of Object.entries(config.snippets))
     if (!usedSnippets.has(key))
       checkTemplates("snippets", { params: {}, vars: {} }, config.snippets, [text], usedSnippets)
+  for (const [id, rule] of Object.entries(config.triggers)) {
+    const { source, target } = rule
+    const from = config.pipelines[source.pipeline]
+    const to = config.pipelines[target.pipeline]
+    if (!from || !to) throw Error(`${id}: unknown source or target Pipeline`)
+    if (source.repo) source.repo = canonical("repo", source.repo, config.defaultOwner)
+    rule.repo = canonical("repo", rule.repo, config.defaultOwner)
+    for (const [key, value] of Object.entries(source.inputs)) {
+      const input = from.params[key]
+      if (!input) throw Error(`${id}: unknown source input ${key}`)
+      source.inputs[key] = canonical(input.type, value, config.defaultOwner)
+    }
+    if (to.params[target.pr]?.type !== "pr" || !keys(to).includes(target.pr))
+      throw Error(`${id}: selected PR must be a keyed pr input`)
+    for (const key of Object.keys(target.inputs))
+      if (!to.params[key] || key === target.pr) throw Error(`${id}: invalid fixed input ${key}`)
+    const request = reviewRequest(config, rule, 1)
+    if (!request.steps?.length || !request.repos.length || !request.repos.some(repo =>
+      repo.toLowerCase() === rule.repo || repo === `https://github.com/${rule.repo}/pull/1`))
+      throw Error(`${id}: target requires sequential Steps and a checkout of ${rule.repo}`)
+  }
   return config
+}
+
+export function reviewRequest(config: Config, { repo, target }: Trigger, number: number) {
+  const pipeline = config.pipelines[target.pipeline]
+  if (!pipeline) throw Error(`Unknown Pipeline: ${target.pipeline}`)
+  const args = Object.keys(pipeline.params).map(key =>
+    key === target.pr ? `https://github.com/${repo}/pull/${number}` : target.inputs[key] ?? "")
+  return resolveRequest(config, target.pipeline, args)
 }
 
 function canonicalUrl(value: string) {
@@ -206,7 +246,7 @@ export function resolveRequest(config: Config, pipeline: string, args: string[])
   const params: Record<string, string> = {}
   const values: Record<string, string> = {}
   for (const [i, [name, param]] of entries.entries()) {
-    const value = args[i]?.trim()
+    const value = args[i]?.trim() || param.default
     if (value) {
       params[name] = canonical(param.type, value, config.defaultOwner)
       values[name] = param.type === "pr" ? value : params[name]
@@ -238,5 +278,6 @@ export function resolveRequest(config: Config, pipeline: string, args: string[])
       return item.kind === "step" ? [{ ...item, prompt: render(item.prompt),
         gate: next?.kind === "gate" ? next.name : undefined }] : []
     })
-  return { pipeline, params, key, repos, brief: render(p.brief), steps, hold, remainingHolds }
+  const review = Object.keys(key).find(k => p.params[k]!.type === "pr")
+  return { pipeline, params, key, reviewTarget: review && key[review], repos, brief: render(p.brief), steps, hold, remainingHolds }
 }

@@ -41,9 +41,9 @@ export function simulated(home: string) {
   const script = fileURLToPath(new URL("../cli/main.ts", import.meta.url))
   const cli = (...args: string[]) =>
     promisify(execFile)(process.execPath, [script, ...args], { env, timeout: 8000 })
-  function configure(pipelines: object, snippets = {}, defaultModel?: string) {
+  function configure(pipelines: object, snippets = {}, defaultModel?: string, triggers = {}) {
     writeFileSync(join(home, "config.json"), JSON.stringify({
-      defaultOwner: "example", defaultModel, pipelines, snippets, workspacesRoot: join(home, "factory workspaces"),
+      defaultOwner: "example", defaultModel, pipelines, snippets, triggers, workspacesRoot: join(home, "factory workspaces"),
     }))
   }
   function adopt(workspace = realpathSync(mkdtempSync(join(home, "workspace-")))) {

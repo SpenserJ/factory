@@ -20,8 +20,8 @@ export function replace(path: string, body: string) {
   renameSync(tmp, path)
 }
 
-export function createTasks(notify: (data?: string) => void, signal: AbortSignal,
-  activate: (id: string, session: Awaited<ReturnType<typeof prepare>>, saveRun: (run: Run) => void) => void,
+export function createTasks(notify: (data?: string) => void, signal: AbortSignal, finish: (run: Run) => void,
+  activate: (id: string, session: Awaited<ReturnType<typeof prepare>>) => void,
   alert: (kind: string, count: number) => void) {
   let records: RequestRecord[]
   const runs = new Map<string, Run>()
@@ -52,7 +52,7 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
       const advanced = { ...run, hold, remainingHolds, poll: undefined }
       const next = steps[after]
       if (hold?.after === after) saveRun({ ...advanced, status: hold.kind })
-      else if (!next) saveRun({ ...advanced, status: "done", handoff: steps.at(-1)!.handoff })
+      else if (!next) finish({ ...advanced, status: "done", handoff: steps.at(-1)!.handoff })
       else {
         try {
           await kickoff({ ...advanced, step: next.name })
@@ -90,10 +90,14 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
     run.waitingSince = Object.fromEntries(needs(run).map(({ id }) => [id, previous?.waitingSince?.[id] ?? now]))
   }
 
+  function persist(run: Run) {
+    replace(join(runDir, `${run.runId ?? run.id}.json`), JSON.stringify(run))
+  }
+
   function saveRun(run: Run) {
     const previous = runs.get(run.id)
     stamp(run, Date.now(), previous)
-    replace(join(runDir, `${run.runId ?? run.id}.json`), JSON.stringify(run))
+    persist(run)
     remember(run)
     if (run.status === "wait" || checks.has(run.id)) watch(run)
     notify()
@@ -133,7 +137,7 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
         records = records.filter(r => r.id !== record.id)
         try { replace(file, JSON.stringify(records)) } catch (error) { console.error(error) }
       }
-      if (session.run.status === "running") activate(record.id, session, saveRun)
+      if (session.run.status === "running") activate(record.id, session)
       return session.run
     } catch (error) {
       if (records.includes(record)) {
@@ -180,17 +184,19 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
     }
   }
 
-  function queue({ pipeline, params, key, workspace }: Omit<RequestRecord, "id" | "number">, pause: boolean) {
+  function queue({ pipeline, params, key, workspace, reviewTarget }: Omit<RequestRecord, "id" | "number">,
+    pause: boolean, activationId?: string) {
     const matches = (r: RequestRecord) => r.pipeline === pipeline && JSON.stringify(r.key) === JSON.stringify(key)
     if ([...starting.keys()].some(matches)) return "Run in progress"
     const pending = records.find(matches)
     if (pending) return `Already paused: ${pending.id}`
     const existing = [...runs.values()].find(run => !run.archived && matches(run))
+    if (activationId && existing) return "Task already exists"
     if (existing && archiving.has(existing.workspace)) return "Workspace is being archived"
     if (existing && (pendingGate(existing.batch) || !["done", "failed", "cancelled"].includes(existing.status))) return "Run in progress"
     if (existing && workspace && workspace !== existing.workspace) return "Cannot replace a Task's Workspace"
-    const record = { id: existing?.id ?? randomUUID(), number: (existing?.number ?? 0) + 1,
-      pipeline, params, key, workspace: existing?.workspace ?? workspace, workspaceOwnership: existing?.workspaceOwnership }
+    const record = { id: existing?.id ?? activationId ?? randomUUID(), number: (existing?.number ?? 0) + 1,
+      pipeline, params, key, reviewTarget, workspace: existing?.workspace ?? workspace, workspaceOwnership: existing?.workspaceOwnership }
     if (!pause) return kickoff(record)
     save([...records, record])
     return record
@@ -221,7 +227,17 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
     for (const run of runs.values()) watch(run)
   }
 
+  function allRuns() {
+    return [...runs.values(), ...[...history.values()].flat()]
+  }
+
   return {
+    allRuns,
+    saveActivations(run: Run) {
+      const latest = runs.get(run.id)
+      persist(latest?.number === run.number ? latest : run)
+    },
+    reservations: () => [...starting.keys(), ...records, ...allRuns()],
     restore, queue, remove, kickoff, archive, saveRun, isStarting,
     paused: () => records,
     list: () => [

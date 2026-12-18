@@ -77,7 +77,7 @@ async function initialInputs(record: RequestRecord, path: string | undefined, si
     const value = record.params[name] ?? ""
     return param.type === "pr" && value ? `https://github.com/${value.replace("#", "/pull/")}` : value
   })
-  const { repos, brief, steps: plan, key, hold, remainingHolds } = resolveRequest(config, record.pipeline, args)
+  const { repos, brief, steps: plan, key, hold, remainingHolds, reviewTarget: pr } = resolveRequest(config, record.pipeline, args)
   if (JSON.stringify(key) !== JSON.stringify(record.key)) throw Error("Pipeline key changed")
   if (!plan?.length) throw Error("Kickoff requires a Pipeline of sequential Steps with at least one top-level Step")
   const { workspace, repoName } = path ? { workspace: realpathSync(path), repoName: repos[0] }
@@ -95,14 +95,12 @@ async function initialInputs(record: RequestRecord, path: string | undefined, si
   const primary = repoName && checkout(repoName)
   const cwd = primary || workspace
   if (!existsSync(join(cwd, ".git"))) throw Error(`Not a Git repository: ${cwd}`)
-  const param = Object.keys(key).find(name => pipeline.params[name]?.type === "pr")
-  const pr = param && key[param]
   const repo = pr?.split("#")[0]
   const review = repo && (repo === repos[0]?.toLowerCase() ? cwd : checkout(repo))
   if (pr && !review) throw Error(`Missing review checkout: ${repo}`)
   const startingSha = pr && review ? await reviewHead(review, pr, signal) :
     execFileSync("git", ["rev-parse", "--verify", "HEAD"], { cwd, encoding: "utf8" }).trim()
-  return { workspace, startingSha, brief, plan, hold, remainingHolds, pr }
+  return { workspace, startingSha, brief, plan, hold, remainingHolds, pr, primaryRepo: repos[0]?.toLowerCase() }
 }
 
 export async function prepare(record: RequestRecord | Run, path: string | undefined, signal: AbortSignal,
@@ -114,9 +112,9 @@ export async function prepare(record: RequestRecord | Run, path: string | undefi
   const workspaceOwnership = last ? last.workspaceOwnership ?? "adopted" : path ? "adopted" : "factory"
   const runId = previous ? previous.runId ?? previous.id : last ? randomUUID() : record.id
   const resuming = previous?.status === "wait"
-  const { workspace, startingSha, brief, plan: inputsPlan, hold, remainingHolds, pr } = previous?.inputs ? {
+  const { workspace, startingSha, brief, plan: inputsPlan, hold, remainingHolds, pr, primaryRepo } = previous?.inputs ? {
     workspace: realpathSync(previous.workspace),
-    hold: previous.hold && { ...previous.hold }, pr: undefined,
+    hold: previous.hold && { ...previous.hold }, pr: previous.reviewTarget, primaryRepo: previous.primaryRepo,
     remainingHolds: structuredClone(previous.remainingHolds ?? []),
     startingSha: previous.startingSha, brief: previous.inputs.brief,
     plan: previous.steps?.map(s => ({ ...s, prompt: s.originalPrompt })) ??
@@ -223,7 +221,7 @@ export async function prepare(record: RequestRecord | Run, path: string | undefi
   }
   function snapshot(step: RunStep): Run {
     return { id: record.id, number: record.number, runId, hold, remainingHolds, priorInputs,
-      pipeline: record.pipeline, params: record.params, key: record.key,
+      pipeline: record.pipeline, params: record.params, key: record.key, primaryRepo, reviewTarget: pr,
       workspace, workspaceOwnership, startingSha, contract, inputs: { brief, prompt: step.originalPrompt }, steps: structuredClone(steps),
       generation, folder: step.folder, attempts: step.attempts,
       step: step.name, log: step.log, sessionId: step.sessionId ?? "", error: step.error,
