@@ -57,6 +57,7 @@ function classify(task: Task) {
       kind === "Gate" &&
       run?.status === "gate" &&
       !!run.hold?.mergeGate &&
+      !!run.hold.pr &&
       !!run.poll?.readiness &&
       !pendingGate(run.batch);
     const group =
@@ -94,9 +95,10 @@ function gist(text?: string) {
     ?.slice(0, 140);
 }
 
-function MergeGate({ run }: { run: Run }) {
+function MergeGate({ run, report }: { run: Run; report: (message: string) => void }) {
   const action = useMutation({
     mutationFn: () => request(`/merge/${run.id}/${run.runId}/${run.generation}`, "POST"),
+    onError: (error) => report(`${run.hold?.pr}: ${error.message}`),
     onSettled: refresh,
   });
   return (
@@ -108,13 +110,25 @@ function MergeGate({ run }: { run: Run }) {
       <button type="button" disabled={action.isPending} onClick={() => action.mutate()}>
         Merge
       </button>
-      {action.error && <p role="alert">{action.error.message}</p>}
     </div>
   );
 }
 
-function Card({ item, single, now, open }: { item: Row; single: boolean; now: number; open?: () => void }) {
+function Card({
+  item,
+  single,
+  now,
+  open,
+  report,
+}: {
+  item: Row;
+  single: boolean;
+  now: number;
+  open?: () => void;
+  report: (message: string) => void;
+}) {
   const { task, run, kind, since } = item;
+  const identity = `${task.pipeline} · ${Object.values(task.key).join(" / ")}`;
   const [context, setContext] = useState(false);
   const [opened, setOpened] = useState(single);
   const pipeline = useRef<HTMLDetailsElement>(null);
@@ -147,9 +161,7 @@ function Card({ item, single, now, open }: { item: Row; single: boolean; now: nu
       }
     >
       <div className="identity">
-        <strong>
-          {task.pipeline} · {Object.values(task.key).join(" / ")}
-        </strong>
+        <strong>{identity}</strong>
         <span>
           Run {task.number}: {run?.status ?? "paused"}
         </span>
@@ -174,8 +186,14 @@ function Card({ item, single, now, open }: { item: Row; single: boolean; now: nu
       {run?.error && <span role="alert">{run.error}</span>}
       {(run?.hold?.label === "merged" || run?.hold?.mergeGate) &&
         (run.status === "wait" || readiness || run.hold.active || run.hold.intervention) && (
-          <p>
-            {run.hold.mergeGate ? "Merge readiness" : "Wait for merge"}: {run.hold.pr ?? "No recorded PR"}.{" "}
+          <div>
+            {task.key.issue && <p>Implementation issue: {task.key.issue}</p>}
+            {run.prUrl && (
+              <p>
+                Produced PR: <a href={run.prUrl}>{run.prUrl}</a>
+              </p>
+            )}
+            {run.hold.mergeGate ? "Merge readiness" : "Wait for merge"}: {run.hold.pr ?? "No recorded merge target"}.{" "}
             {run.hold.active && (
               <>
                 Active: {run.hold.active.name} ({run.hold.active.event}).{" "}
@@ -186,7 +204,7 @@ function Card({ item, single, now, open }: { item: Row; single: boolean; now: nu
                 Pending: {p.event} ({p.ids.length}), due {new Date(p.due).toLocaleString()}.{" "}
               </span>
             ))}
-          </p>
+          </div>
         )}
       {readiness && (
         <div>
@@ -276,7 +294,7 @@ function Card({ item, single, now, open }: { item: Row; single: boolean; now: nu
             </>
           )}
           {run && item.question && <QuestionCard run={run.id} question={item.question} />}
-          {run && item.merge && <MergeGate key={generation} run={run} />}
+          {run && item.merge && <MergeGate key={generation} run={run} report={report} />}
           {run?.status === "gate" && !!run.findings?.length && (
             <>
               {run.selections && <pre>{run.handoff}</pre>}
@@ -299,7 +317,14 @@ function Card({ item, single, now, open }: { item: Row; single: boolean; now: nu
             </p>
           )}
           {run && gate && (
-            <Gate key={generation} id={run.id} generation={generation} batch={gate} name={current?.gate} />
+            <Gate
+              key={generation}
+              id={run.id}
+              generation={generation}
+              batch={gate}
+              name={current?.gate}
+              onError={(error) => report(`${identity}: ${error.message}`)}
+            />
           )}
         </section>
       </div>
@@ -338,6 +363,7 @@ function Card({ item, single, now, open }: { item: Row; single: boolean; now: nu
 export function Tasks() {
   const queue = useQuery<Task[]>({ queryKey, queryFn: () => request("/tasks"), retry: false });
   const [tab, setTab] = useState("");
+  const [errors, setErrors] = useState<string[]>([]);
   const [target, setTarget] = useState<{ key: string; questionRunId?: string }>();
   const heading = useRef<HTMLHeadingElement>(null);
   const selectedTab = useRef<HTMLButtonElement>(null);
@@ -390,6 +416,7 @@ export function Tasks() {
           <div key={item.key} hidden={!visible.includes(item) || (name === "Done" && !allDone && index >= 3)}>
             <Card
               item={item}
+              report={(message) => setErrors((old) => [...new Set([...old, message])])}
               single={active ? active === item : single}
               now={now}
               open={main && !active ? () => openTask(item) : undefined}
@@ -414,6 +441,14 @@ export function Tasks() {
         {active ? `Task: ${active.task.pipeline} · ${Object.values(active.task.key).join(" / ")}` : "Needs you"}
       </h1>
       {queue.error && <p role="alert">{queue.error.message}</p>}
+      {errors.map((message) => (
+        <p role="alert" key={message}>
+          {message}{" "}
+          <button type="button" onClick={() => setErrors((old) => old.filter((error) => error !== message))}>
+            Dismiss
+          </button>
+        </p>
+      ))}
       {queue.isPending && <p>Loading...</p>}
       {active ? (
         <nav aria-label="Task requests">

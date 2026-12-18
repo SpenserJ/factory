@@ -107,7 +107,19 @@ export function FindingsGate({
 
 const verdicts = { APPROVE: "Approve", REQUEST_CHANGES: "Request changes", COMMENT: "Comment" };
 
-export function Gate({ id, generation, batch, name }: { id: string; generation: number; batch: Batch; name?: string }) {
+export function Gate({
+  id,
+  generation,
+  batch,
+  name,
+  onError,
+}: {
+  id: string;
+  generation: number;
+  batch: Batch;
+  name?: string;
+  onError?: (error: Error) => void;
+}) {
   const reconcile = batch.phase === "reconcile";
   const items = batch.items.filter(
     (item) => !reconcile || (item.include && !batch.posted.some((p) => p.id === item.id)),
@@ -133,6 +145,7 @@ export function Gate({ id, generation, batch, name }: { id: string; generation: 
             : { id, include, note, event },
         ),
       }),
+    onError,
     onSettled: refresh,
   });
   const count = choices.filter((c) => (reconcile ? c.result === "missing" : c.include)).length;
@@ -148,6 +161,12 @@ export function Gate({ id, generation, batch, name }: { id: string; generation: 
             : "Review Draft"}
       </h3>
       {split && <p>File in this order. Send back changes for revision, or deselect all to skip.</p>}
+      {!reconcile && (
+        <p>
+          {count} of {items.length} selected.{" "}
+          {count ? "Only selected posts will be published." : "Continue without posting."}
+        </p>
+      )}
       {items.map((item, i) => {
         const choice = choices[i]!;
         const edit = (change: Partial<typeof choice>) =>
@@ -263,7 +282,7 @@ export function Gate({ id, generation, batch, name }: { id: string; generation: 
           )}
         </>
       )}
-      {action.error && <p role="alert">{action.error.message}</p>}
+      {!onError && action.error && <p role="alert">{action.error.message}</p>}
     </div>
   );
 }

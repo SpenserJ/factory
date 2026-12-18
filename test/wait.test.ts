@@ -409,7 +409,7 @@ test("revalidate on approval, withdraw for reactions and recognize external merg
   const { id } = await queue("app#1");
   const first = await until(id, (r) => r.status === "gate");
   readiness("b".repeat(40));
-  await approve(first);
+  await assert.rejects(approve(first), /Merge readiness changed/);
   const second = await until(id, (r) => r.status === "gate" && r.generation !== first.generation);
   await assert.rejects(approve(first), /no longer pending/);
   await emit(id, "feedback");
@@ -427,7 +427,7 @@ test("merge errors need human action and Retry never reuses approval", async (t)
   const { queue, path, until, calls, approve, cli, state } = readyWait(t);
   writeFileSync(path("reject"), "");
   const { id } = await queue("app#1");
-  await approve(await until(id, (r) => r.status === "gate"));
+  await assert.rejects(approve(await until(id, (r) => r.status === "gate")), /merge denied/);
   assert.match((await until(id, (r) => r.status === "failed")).error!, /merge denied/);
   await cli("retry", id);
   const again = await until(id, (r) => r.status === "gate");
