@@ -4,6 +4,7 @@ import { QueryClientProvider, useMutation, useQuery } from "@tanstack/react-quer
 import type { RequestRecord, Run, RunStep } from "@factory/shared"
 import { client, queryKey, refresh, request } from "./client.ts"
 import { QuestionCard } from "./questions.tsx"
+import { AttemptHistory, RecoveryControls } from "./recovery.tsx"
 import "./style.css"
 
 function Controls({ task }: { task: RequestRecord }) {
@@ -53,27 +54,15 @@ function Flowchart({ run }: { run: Run }) {
   const steps = run.steps ?? [{ ...run, name: run.step }]
   const generation = run.generation ?? run.attempts?.length ?? 0
   const details = useQuery(outputQuery(run.id, generation))
-  const action = useMutation({
-    mutationFn: (command: string) => request(`/${command}/${run.id}/${generation}`, "POST"),
-    onSettled: refresh,
-  })
-  const command = run.status === "blocked" ? "clear" : run.status === "failed" ? "retry" : "stop-step"
   return <section>
     <div>{run.workspace} at <code>{run.startingSha.slice(0, 12)}</code></div>
     {run.stalled && <p role="alert">No Session activity for 15 minutes. The Step is still running.</p>}
-    {run.status !== "done" && <button disabled={action.isPending} onClick={() => action.mutate(command)}>
-      {command === "clear" ? "Clear" : command === "retry" ? "Retry" : "Stop Step"}
-    </button>}
-    {action.error && <p role="alert">{action.error.message}</p>}
+    <RecoveryControls run={run} generation={generation} />
     {details.error && <p role="alert">{details.error.message}</p>}
     <ol aria-label="Pipeline">
       {steps.map(step => <li key={step.name}>
         <h2>{step.name}: {step.status}</h2>
-        {step.attempts?.map((attempt, index) => <details key={attempt.log}>
-          <summary>Attempt {index + 1}: {attempt.status}</summary>
-          <div>Session {attempt.sessionId}, log: <code>{attempt.log}</code></div>
-          <pre>{attempt.handoff ?? attempt.error}</pre>
-        </details>)}
+        <AttemptHistory attempts={step.attempts} />
         {step.sessionId && <div>Session <code>{step.sessionId}</code></div>}
         {"originalPrompt" in step && <details>
           <summary>Inputs</summary>
