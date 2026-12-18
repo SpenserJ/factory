@@ -254,9 +254,9 @@ With `gh` authenticated on github.com, the daemon scans oldest first across all 
 
 Set `"take": 5` alongside `repo` to queue up to five eligible PRs per successful Run, or `"take": "all"` for every eligible PR. Omit `take` for one. Numeric limits must be positive integers. Each scan selects oldest first across all pages, finishes even if fewer qualify, and returns `empty` if none qualify. A failed eligibility read holds selection until recovery rather than allowing newer PRs to jump ahead.
 
-Once selected, `items` records each slot's PR number (`selection`), `result`, any `error` and the accepted `task` ID. Single-item rules also expose `selection` and `task` on the Activation. Each slot is rechecked independently. A lost eligibility check or removed rule skips work without replacement. Accepted Tasks never replay, even if setup leaves a paused request or a Run fails. Inspect them with `list` or `show <id>`.
+After selection, `items` records each Activation item's PR number (`selection`), `result`, any `error` and the accepted `task` ID. Single-item rules also expose `selection` and `task` on the Activation. Each item is rechecked independently. A lost eligibility check or removed rule skips work without replacement. Accepted Tasks never replay, even if setup leaves a paused request or a Run fails. Inspect them with `list` or `show <id>`.
 
-Transient errors remain `pending` and retry with backoff at `nextCheck` (Unix milliseconds), including after restart. Use `pnpm factory triggers retry <activation-id>` to retry a `failed` scan or just the `failed` slots, even while others await automatic retry. The Activation stays `pending` while any slot is pending, then reports `failed` if any failures remain, `accepted` if at least one Task was accepted, or `skipped` if all were skipped.
+Transient errors remain `pending` and retry with backoff at `nextCheck` (Unix milliseconds), including after restart. Use `pnpm factory triggers retry <activation-id>` to retry a `failed` scan or just the `failed` items, even while others await automatic retry. The Activation stays `pending` while any item is pending, then reports `failed` if any failures remain, `accepted` if at least one Task was accepted, or `skipped` if all were skipped.
 
 ## Preview a branch
 

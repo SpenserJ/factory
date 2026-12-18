@@ -63,8 +63,14 @@ const { pages, reviews, current } = JSON.parse(fs.readFileSync(home + "/response
 const path = args.at(-1).split("?")[0]
 const [, , , , number, resource] = path.split("/")
 if (args[0] !== "api" || args.includes("-X")) process.exit(1)
-if (number && !resource && current[number]?.status) {
-  const status = current[number].status
+const response = resource === "reviews" ? reviews[number] : current[number]
+if (response?.error) {
+  console.error(response.error)
+  process.exitCode = 1
+  return
+}
+if (response?.status) {
+  const status = response.status
   if (args.includes("--include")) console.log("HTTP/2.0 " + status + "\\r\\n" + (status === 503 ? "Retry-After: 300\\r\\n" : "") + "\\r\\n{}")
   console.error("gh: unavailable (HTTP " + status + ")")
   process.exitCode = 1
@@ -72,7 +78,7 @@ if (number && !resource && current[number]?.status) {
 }
 function paginated(pages) {
   const headers = args.includes("--include") ? "HTTP/2.0 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n" : ""
-  console.log("[" + pages.map(page => headers + JSON.stringify(page)).join(",") + "]")
+  console.log("[" + pages.map(page => headers + JSON.stringify(page)).join("\\n,") + "]")
 }
 if (path === "user" && fs.existsSync(home + "/hold-scan")) setTimeout(() => process.exit(1), 30000)
 else if (path === "user") console.log('{"login":"Me"}')
@@ -105,7 +111,12 @@ else console.log(JSON.stringify(current[number] ?? pages.flat().find(p => p.numb
       () => read("show", id),
       (run) => run.status === "done",
     );
-  return { get, cli, home, enable, finish, respond, activations, start, done, until, configure, env, read };
+  const time = (seconds: number) => {
+    writeFileSync(join(home, "new"), String(1800000000000 + seconds * 1000));
+    renameSync(join(home, "new"), join(home, "now"));
+    Object.assign(env, { NODE_OPTIONS: `--import=${new URL("clock.mjs", import.meta.url)}` });
+  };
+  return { get, cli, home, enable, finish, respond, activations, start, done, until, configure, time, read };
 }
 
 test("take all finishes empty or queues every distinct eligible PR across pages", async (t) => {
@@ -119,7 +130,7 @@ test("take all finishes empty or queues every distinct eligible PR across pages"
   assert.deepEqual(empty.items, []);
   respond(
     [
-      [pull(7), pull(4), pull(3), pull(6), pull(5)],
+      [{ ...pull(7), title: "x,HTTP/1.1 200 y" }, pull(4), pull(3), pull(6), pull(5)],
       [pull(1), pull(3), pull(2)],
     ],
     { 2: [[opinion("APPROVED")]] },
@@ -168,14 +179,38 @@ test("unknown eligibility holds the scan before freezing a short batch", async (
   );
 });
 
-test("two failures in five slots retry independently without seven starts", async (t) => {
-  const { enable, finish, start, respond, activations, get, cli, env, home, read, until } = setup(t);
-  const time = (seconds: number) => {
-    writeFileSync(join(home, "new"), String(1800000000000 + seconds * 1000));
-    renameSync(join(home, "new"), join(home, "now"));
-  };
+test("selection survives a connection failure and honors Retry-After across restart", async (t) => {
+  const { finish, start, respond, activations, cli, time, read, until, home } = setup(t);
+  const pages = [[pull(1), pull(2)]];
+  const current = async (): Promise<Activation> => (await read("triggers")).activations[0];
   time(0);
-  Object.assign(env, { NODE_OPTIONS: `--import=${new URL("clock.mjs", import.meta.url)}` });
+  respond(pages, { 1: { error: "error connecting to api.github.com" } });
+  finish();
+  await start();
+  const offline = await until(current, (a) => !!a?.error);
+  assert.equal(offline.result, "pending");
+  assert.equal(offline.items, undefined);
+  assert.equal(offline.nextCheck, 1800000120000);
+  respond(pages, { 1: { status: 503 } });
+  time(120);
+  const delayed = await until(current, (a) => a.failures === 2);
+  assert.equal(delayed.nextCheck, 1800000420000);
+  assert.equal(delayed.items, undefined);
+  await cli("stop");
+  respond(pages);
+  time(419);
+  assert.deepEqual(await current(), delayed);
+  assert.equal(readFileSync(join(home, "reads"), "utf8").match(/pulls\?state/g)?.length, 2);
+  time(420);
+  const [complete] = await activations(1);
+  assert.equal(complete?.result, "accepted");
+  assert.equal(complete.selection, 1);
+  assert.equal(complete.error, undefined);
+});
+
+test("two failures in five items retry independently without seven starts", async (t) => {
+  const { enable, finish, start, respond, activations, get, cli, time, home, read, until } = setup(t);
+  time(0);
   enable({ next: { ...rule, take: 5 } });
   const pages = [
     [pull(7), pull(6), pull(4)],

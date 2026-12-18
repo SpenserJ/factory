@@ -39,17 +39,17 @@ async function read(path: string, signal: AbortSignal, paginate = false): Promis
   }).catch((error: NodeJS.ErrnoException & { stdout?: string; stderr?: string; killed?: boolean }) => {
     const output = error.stdout ?? "";
     const detail = error.stderr?.trim() || error.message;
-    const status = /HTTP (\d{3})/.exec(detail)?.[1] ?? [...output.matchAll(/HTTP\/[\d.]+ (\d{3})/g)].at(-1)?.[1];
+    const status = /HTTP (\d{3})/.exec(detail)?.[1] ?? [...output.matchAll(/^[[,]?HTTP\/[\d.]+ (\d{3})/gm)].at(-1)?.[1];
     const after = retryAt(output);
     if (error.killed || after || /^(408|429|5\d\d)$/.test(status ?? "")) throw new CheckError(detail, after);
     throw Error(detail);
   });
   // gh includes a header block for each page, inside the slurped array.
-  return JSON.parse(stdout.replace(/(^|[[,]\s*|\])HTTP\/[\d.]+ \d{3}[^\n]*\n(?:[^\r\n]+\r?\n)*\r?\n/gm, "$1"));
+  return JSON.parse(stdout.replace(/^([[,]?)HTTP\/[\d.]+ \d{3}[^\n]*\n(?:[^\r\n]+\r?\n)*\r?\n/gm, "$1"));
 }
 
 function transient(detail: string) {
-  return /rate limit|timeout|timed out|connection (reset|refused)|network is unreachable|unexpected EOF|temporary failure|no such host|ECONNRESET|ETIMEDOUT|EAI_AGAIN|HTTP (408|429|5\d\d)\b/i.test(
+  return /rate limit|timeout|timed out|error connecting to|connection (reset|refused)|network is unreachable|unexpected EOF|temporary failure|no such host|ECONNRESET|ETIMEDOUT|EAI_AGAIN|HTTP (408|429|5\d\d)\b/i.test(
     detail,
   );
 }
@@ -186,7 +186,7 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
       }
     } catch (error) {
       signal.throwIfAborted();
-      // A durable request or Run owns this slot even if kickoff threw.
+      // A durable request or Run owns this item even if kickoff threw.
       if (!accepted()) return fail(item, error);
     }
     reset(item);
