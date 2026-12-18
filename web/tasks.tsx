@@ -47,6 +47,9 @@ export function Tasks() {
         <strong>{task.pipeline}</strong>
         <div>Run {task.number}: {"status" in task ? task.status : "paused"}</div>
         {"status" in task && task.status === task.hold?.kind && <div>{task.hold.label}</div>}
+        {"status" in task && task.status === "wait" && task.poll && <div>
+          {task.hold?.issue}: {task.poll.error ?? task.poll.result}. Next check: {new Date(task.poll.nextCheck).toLocaleString()}
+        </div>}
         {Object.entries(task.params).map(([name, value]) =>
           <div key={name}>{name}: <code>{value}</code></div>)}
       </div>
