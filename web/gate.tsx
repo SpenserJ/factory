@@ -1,0 +1,61 @@
+import { useState } from "react"
+import { useMutation } from "@tanstack/react-query"
+import type { Batch, Decision } from "@factory/shared"
+import { refresh, request } from "./client.ts"
+
+export function Gate({ id, generation, batch, name }: {
+  id: string, generation: number, batch: Batch, name?: string
+}) {
+  const reconcile = batch.phase === "reconcile"
+  const items = batch.items.filter(item => !reconcile ||
+    (item.include && !batch.posted.some(p => p.id === item.id)))
+  const [choices, setChoices] = useState(() => items.map(({ id, include, note }) =>
+    ({ id, include, note: note ?? "", result: "", url: "" })))
+  const action = useMutation({
+    mutationFn: (action: Decision["action"]) => request(`/gate/${id}`, "POST", {
+      generation, action, items: choices.map(({ id, include, note, result, url }) =>
+        reconcile ? { id, include: result === "missing", url: result === "posted" ? url : undefined }
+          : { id, include, note }),
+    }),
+    onSettled: refresh,
+  })
+  const count = choices.filter(c => reconcile ? c.result === "missing" : c.include).length
+  return <div className="question">
+    <h3>{name ?? "Posting Gate"}: {reconcile ? "Confirm uncertain posts" :
+      batch.phase === "revise" ? "Material changes require renewed approval" : "Review Draft"}</h3>
+    {items.map((item, i) => {
+      const choice = choices[i]!
+      const edit = (change: Partial<typeof choice>) =>
+        setChoices(old => old.map((c, j) => j === i ? { ...c, ...change } : c))
+      return <fieldset key={item.id} disabled={action.isPending}>
+        <legend>{item.id}: {item.target.kind} at {item.target.locator}</legend>
+        <pre>{item.content}</pre>
+        <p>Why: {item.why}</p>
+        {reconcile ? <>
+          {item.note && <p>Approved edits: {item.note}</p>}
+          <label>Result <select value={choice.result} onChange={e => edit({ result: e.target.value })}>
+            <option value="">Check destination first</option>
+            <option value="posted">Already posted</option>
+            <option value="missing">Missing</option>
+          </select></label>
+          {choice.result === "posted" && <label>Posted URL <input type="url" value={choice.url}
+            onChange={e => edit({ url: e.target.value })} /></label>}
+        </> : <>
+          <label><input type="checkbox" checked={choice.include}
+            onChange={e => edit({ include: e.target.checked })} />Include</label>
+          <label>Notes or edits<textarea value={choice.note} onChange={e => edit({ note: e.target.value })} /></label>
+        </>}
+      </fieldset>
+    })}
+    {reconcile ? <button disabled={action.isPending || choices.some(c => !c.result || (c.result === "posted" && !c.url))}
+      onClick={() => action.mutate("reconcile")}>{count ? `Retry ${count} missing` : "Record completion"}</button>
+      : <>
+        <button disabled={action.isPending} onClick={() => action.mutate("approve")}>
+          {choices.some(c => c.include && c.note.trim()) ? "Approve with edits" : "Approve"} ({count})
+        </button>
+        {batch.phase === "preview" && <button disabled={action.isPending}
+          onClick={() => action.mutate("send-back")}>Send back</button>}
+      </>}
+    {action.error && <p role="alert">{action.error.message}</p>}
+  </div>
+}

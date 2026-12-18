@@ -212,7 +212,12 @@ export function resolveRequest(config: Config, pipeline: string, args: string[])
   const repos = p.repos.map((repo, index) => workspaceRepo(render(repo), index, config.defaultOwner))
   for (const item of p.items)
     if (item.kind === "wait" && item.pr) canonical("pr", render(item.pr))
-  const steps = p.items.every(item => item.kind === "step")
-    ? p.items.map(item => ({ ...item, prompt: render(item.prompt) })) : undefined
+  const steps = p.items.every((item, i) => item.kind === "step" ||
+    (item.kind === "gate" && !item.action && p.items[i - 1]?.kind === "step"))
+    ? p.items.flatMap((item, i) => {
+      const next = p.items[i + 1]
+      return item.kind === "step" ? [{ ...item, prompt: render(item.prompt),
+        gate: next?.kind === "gate" ? next.name : undefined }] : []
+    }) : undefined
   return { pipeline, params, key, repos, brief: render(p.brief), steps }
 }

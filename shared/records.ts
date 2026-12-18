@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { question } from "./questions.ts"
+import { batch } from "./posts.ts"
 
 const workspace = z.string().trim().min(1).optional()
 export const start = z.strictObject({ workspace: workspace.nullable() })
@@ -16,8 +17,10 @@ const attempt = z.strictObject({
   sessionId: z.string(), error: z.string().optional(), folder: z.string().optional(),
   status, log: z.string(),
   handoff: z.string().optional(),
+  batch: batch.optional(),
 })
 const runStep = attempt.extend({
+  gate: z.string().optional(), feedback: z.string().optional(),
   name: z.string(), prompt: z.string(), originalPrompt: z.string(), model: z.string().optional(),
   skipHandoffs: z.array(z.string()).optional(), contract: z.string().optional(), folder: z.string(),
   sessionId: z.string().optional(), status: status.or(z.literal("pending")), attempts: z.array(attempt),

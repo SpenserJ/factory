@@ -6,7 +6,7 @@ import { createInterface } from "node:readline"
 import { setTimeout as wait } from "node:timers/promises"
 
 assert.deepEqual(process.argv.slice(2, 4), ["--acp", "--stdio"])
-const sessionId = `copilot-${process.pid}`
+let sessionId = `copilot-${process.pid}`
 const send = body => console.log(JSON.stringify({ jsonrpc: "2.0", ...body }))
 let promptId, handoff, forms
 let questions, repairs = 0
@@ -23,7 +23,10 @@ for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params, result } = JSON.parse(line)
   if (method === "initialize") {
     forms = params.clientCapabilities.elicitation?.form
-    send({ id, result: { protocolVersion: 1, agentCapabilities: {} } })
+    send({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: existsSync("resume") } } })
+  } else if (method === "session/load") {
+    sessionId = params.sessionId
+    send({ id, result: {} })
   } else if (method === "session/new") {
     assert.equal(params.cwd, process.cwd())
     if (existsSync("other/lib/pin")) execFileSync("workspaces", ["add", "other/extra"])
@@ -74,7 +77,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     const contract = message.match(/^Follow (\.factory\/[\w/-]+\/CONTRACT\.md)\.$/m)[1]
     if (existsSync("retry")) assert.ok(message.includes(readFileSync("retry", "utf8")))
     const instructions = readFileSync(contract, "utf8")
-    const dir = message.match(/^Output: (\.factory\/[\w/-]+)$/m)[1]
+    const dir = message.match(/^Output: (\.factory\/[\w/.-]+)$/m)[1]
     handoff = `${dir}/HANDOFF.md`
     writeFileSync(`${handoff}.received`, JSON.stringify({ message, instructions, args: process.argv.slice(4) }))
     const chunk = text => send({ method: "session/update", params: { sessionId, update: {
@@ -89,6 +92,15 @@ for await (const line of createInterface({ input: process.stdin })) {
     const mode = existsSync("block-review") && assignment === "/review" ? "blocked" : readFileSync("finish", "utf8")
     if (mode === "hold-next") writeFileSync("hold-next", "")
     if (mode === "exit") process.exit(1)
+    if (assignment === "/implement" && existsSync("draft"))
+      writeFileSync(`${dir}/DRAFT.json`, readFileSync("draft"))
+    if (assignment === "/factory-post") {
+      const report = JSON.parse(readFileSync("report", "utf8"))
+      if (report.status === "blocked") writeFileSync(`${dir}/DRAFT.json`, readFileSync("draft"))
+      writeFileSync(handoff, `---\n${JSON.stringify(report)}\n---\n## Produced\nPosts\n## Decisions and why\nApproved\n## Open items\nNone\n`)
+      send({ id, result: { stopReason: "end_turn" } })
+      continue
+    }
     if (mode === "conflict") {
       questions = `${dir}/QUESTIONS.json`
       writeFileSync(questions, "{}")

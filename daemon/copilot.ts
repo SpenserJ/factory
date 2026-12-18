@@ -24,13 +24,16 @@ function items(schema: ElicitationSchema): Question["items"] {
 }
 
 export async function copilot(cwd: string, update: (event: SessionNotification) => void, signal: AbortSignal,
-  ask: (message: string, items: Question["items"]) => Promise<Answers>, model?: string) {
+  ask: (message: string, items: Question["items"]) => Promise<Answers>, model?: string, resume?: string) {
   const args = ["--acp", "--stdio"]
   if (model) args.push("--model", model)
   const child = spawn("copilot", args, { cwd, stdio: ["pipe", "pipe", "inherit"], signal })
   const exited = new Promise<void>(resolve => child.once("close", () => resolve()))
+  let replaying = false
   const connection = client()
-    .onNotification("session/update", ({ params }) => update(params))
+    .onNotification("session/update", ({ params }) => {
+      if (!replaying) update(params)
+    })
     .onRequest("elicitation/create", async ({ params }) => {
       if (params.mode !== "form") return { action: "decline" }
       const schema = params.requestedSchema as ElicitationSchema
@@ -53,10 +56,24 @@ export async function copilot(cwd: string, update: (event: SessionNotification) 
   }
   try {
     const options = { cancellationSignal: AbortSignal.timeout(60000), stopWaitingOnCancel: true }
-    await connection.agent.request("initialize", {
+    const { agentCapabilities } = await connection.agent.request("initialize", {
       protocolVersion: PROTOCOL_VERSION, clientCapabilities: { elicitation: { form: {} } },
     }, options)
-    const { sessionId } = await connection.agent.request("session/new", { cwd, mcpServers: [] }, options)
+    let sessionId: string | undefined
+    if (resume && (agentCapabilities?.sessionCapabilities?.resume || agentCapabilities?.loadSession)) {
+      try {
+        replaying = true
+        const method = agentCapabilities.sessionCapabilities?.resume ? "session/resume" : "session/load"
+        await connection.agent.request(method, { sessionId: resume, cwd, mcpServers: [] }, options)
+        sessionId = resume
+      } catch (error) {
+        signal.throwIfAborted()
+        console.warn("Cannot resume drafting Session, starting fresh", error)
+      } finally {
+        replaying = false
+      }
+    }
+    sessionId ??= (await connection.agent.request("session/new", { cwd, mcpServers: [] }, options)).sessionId
     return {
       sessionId, close, exited,
       async prompt(text: string) {

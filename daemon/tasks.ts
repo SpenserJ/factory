@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { paused, runSchema, type RequestRecord, type Run } from "@factory/shared"
+import { paused, runSchema, type Decision, type RequestRecord, type Run } from "@factory/shared"
 import { home } from "@factory/shared/local"
 import { failed, prepare, runDir } from "./run.ts"
 
@@ -31,7 +31,7 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
     notify()
   }
 
-  async function kickoff(record: RequestRecord | Run, path: string | null | undefined = record.workspace) {
+  async function kickoff(record: RequestRecord | Run, path: string | null | undefined = record.workspace, decision?: Decision) {
     starting.add(record)
     try {
       const owned = record.workspaceOwnership === "factory" && path === record.workspace
@@ -41,7 +41,7 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
           record.workspace = workspace
           record.workspaceOwnership = "factory"
           save(records.includes(record) ? records : [...records, record])
-        })
+        }, decision)
       try {
         saveRun(session.run)
       } catch (error) {
@@ -93,7 +93,7 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
     for (const name of readdirSync(runDir)) {
       if (!name.endsWith(".json")) continue
       const run = runSchema.parse(JSON.parse(readFileSync(join(runDir, name), "utf8")))
-      if (run.status === "running" || run.status === "waiting")
+      if (run.status === "running" || (run.status === "waiting" && run.batch?.phase !== "preview"))
         saveRun(failed(run, "Daemon restarted during Step"))
       else runs.set(run.id, run)
     }

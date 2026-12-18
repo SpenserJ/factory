@@ -1,17 +1,19 @@
 import { useQuery } from "@tanstack/react-query"
-import type { Run } from "@factory/shared"
+import { pendingGate, type Run } from "@factory/shared"
 import { outputQuery } from "./output.ts"
 import { QuestionCard } from "./questions.tsx"
+import { Gate } from "./gate.tsx"
 import { AttemptHistory, RecoveryControls } from "./recovery.tsx"
 
 export function Flowchart({ run }: { run: Run }) {
   const steps = run.steps ?? [{ ...run, name: run.step }]
   const generation = run.generation ?? run.attempts?.length ?? 0
   const details = useQuery(outputQuery(run.id, generation))
+  const gate = pendingGate(run.batch)
   return <section>
     <div>{run.workspace} at <code>{run.startingSha.slice(0, 12)}</code></div>
     {run.stalled && <p role="alert">No Session activity for 15 minutes. The Step is still running.</p>}
-    <RecoveryControls run={run} generation={generation} />
+    {!gate && <RecoveryControls run={run} generation={generation} />}
     {details.error && <p role="alert">{details.error.message}</p>}
     <ol aria-label="Pipeline">
       {steps.map(step => <li key={step.name}>
@@ -30,6 +32,9 @@ export function Flowchart({ run }: { run: Run }) {
           <QuestionCard key={question.id} run={run.id} question={question} />)}
         {step.error && <p role="alert">{step.error}</p>}
         {step.handoff && <><h3>Handoff</h3><pre>{step.handoff}</pre></>}
+        {step.batch?.posted.map(p => <p key={p.id}>{p.id}: <a href={p.url}>{p.url}</a></p>)}
+        {step.name === run.step && gate && <Gate key={generation} id={run.id} generation={generation}
+          batch={gate} name={"gate" in step ? step.gate : undefined} />}
       </li>)}
     </ol>
   </section>
