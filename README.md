@@ -349,3 +349,8 @@ The checks run independently. `pnpm test` builds the UI in test mode, runs Vites
 Run `pnpm test:unit web/questions.spec.tsx` for Question replies or `pnpm test:unit web/gate.spec.tsx` for Posting Gate selection, approval counts, edits and Skip posting. These jsdom tests check rendered controls and outgoing requests without a build, daemon or browser. The Gate demos and daemon tests still check posting Session effects.
 
 Vitest runs `*.spec.ts` and `*.spec.tsx` in Node by default. Add `// @vitest-environment jsdom` for rendered controls. `node:test` runs `test/*.test.ts` and `test/demos/*.test.ts` against the test build.
+
+Run `pnpm test:unit test/archive.spec.ts` without a build or Chrome. `withDaemon` runs the production HTTP handler in a Node worker thread with a disposable home, simulated Suite, GitHub CLI and Copilot, and real files. The archive checks are split by behavior:
+
+- `test/archive.spec.ts` verifies that simultaneous daemons cannot see each other's Tasks and that disposable homes are removed after success and failure. It checks clean deletion, Adopted Workspace retention, redirected symlink protection, dirty keep/delete and unexpected content. It verifies refusal IDs, rejected confirmations for active, re-queued and superseded Runs, file contents, saved Runs, list visibility and fresh Task identity.
+- `test/browser-tasks.test.ts` checks confirmation on the current Run, refusal messages, when force deletion is offered, reload, cancellation, retry, keep and delete. After a real daemon restart it checks the archived Task by ID, its absence from `list` and a fresh Task at Run 1.

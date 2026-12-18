@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  rmdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -24,18 +25,42 @@ export const dev = {
   items: [{ kind: "step", name: "implement", prompt: "/implement" }],
 };
 
+function fixtureHome() {
+  // Probe in a child so fixture setup stays synchronous and the real CLI still starts the daemon.
+  const probe = `
+    const server = require("node:net").createServer();
+    server.on("error", (error) => {
+      if (error.code !== "EADDRINUSE") throw error;
+      process.exitCode = 2;
+    });
+    server.listen(Number(process.argv[1]), "127.0.0.1", () => server.close());
+  `;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "factory-")));
+    const result = spawnSync(process.execPath, ["-e", probe, String(daemonPort(home))]);
+    if (result.status === 0) return home;
+    rmdirSync(home);
+    if (result.status !== 2) throw result.error ?? Error(result.stderr.toString());
+  }
+  throw Error("Could not find a free fixture daemon port");
+}
+
+export function daemonRequest(home: string, method: string, path: string, body?: object) {
+  return fetch(`http://127.0.0.1:${daemonPort(home)}${path}`, {
+    method,
+    body: JSON.stringify(body),
+    headers: { authorization: `Bearer ${readFileSync(join(home, "token"), "utf8")}` },
+    redirect: "error",
+    signal: AbortSignal.timeout(8000),
+  });
+}
+
 export function fixture(t: TestContext) {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), "factory-")));
+  const home = fixtureHome();
   const instance = simulated(home);
   const token = join(home, "token");
   async function request(method: string, path: string, body?: object) {
-    const response = await fetch(`http://127.0.0.1:${daemonPort(home)}${path}`, {
-      method,
-      body: JSON.stringify(body),
-      headers: { authorization: `Bearer ${readFileSync(token, "utf8")}` },
-      redirect: "error",
-      signal: AbortSignal.timeout(8000),
-    });
+    const response = await daemonRequest(home, method, path, body);
     const result = await response.json();
     if (!response.ok) throw Error(String(result));
     return result;
@@ -50,7 +75,8 @@ export function fixture(t: TestContext) {
   instance.configure({ dev });
   t.after(async () => {
     if (existsSync(token)) await request("POST", "/stop").catch(() => instance.cli("stop"));
-    rmSync(home, { recursive: true });
+    // A Session can finish writing after the daemon acknowledges /stop.
+    rmSync(home, { recursive: true, maxRetries: 3 });
   });
   return { ...instance, read, request };
 }
@@ -83,8 +109,8 @@ export function preview(t: TestContext) {
   return { cli, cwd, script };
 }
 
-export function simulated(home: string) {
-  const env = { ...process.env, FACTORY_HOME: home, PATH: `${home}:${process.env.PATH}` };
+export function simulated(home: string, base: NodeJS.ProcessEnv = process.env) {
+  const env = { ...base, FACTORY_HOME: home, PATH: `${home}:${process.env.PATH}` };
   const script = fileURLToPath(new URL("../cli/main.ts", import.meta.url));
   const cli = (...args: string[]) => promisify(execFile)(process.execPath, [script, ...args], { env, timeout: 8000 });
   function configure(pipelines: object, snippets = {}, defaultModel?: string, triggers = {}) {

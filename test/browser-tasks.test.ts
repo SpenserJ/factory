@@ -1,76 +1,55 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { browserContext } from "./browser.ts";
 import { fixture } from "./fixture.ts";
 
-for (const scenario of ["clean", "adopted", "redirected", "keep", "delete", "content"]) {
-  test(`archive a done Task: ${scenario}`, async (t) => {
-    const { read, cli, home, suite, adopt } = fixture(t);
+for (const scenario of ["redirected", "dirty"]) {
+  test(`recover from archive refusal: ${scenario}`, async (t) => {
+    const { read, cli, home, suite } = fixture(t);
     suite();
-    const args = scenario === "adopted" ? ["--workspace", adopt().workspace] : [];
-    const { id, workspace } = JSON.parse((await cli("queue", "dev", "app#1", ...args)).stdout);
+    const { id, workspace } = JSON.parse((await cli("queue", "dev", "app#1")).stdout);
     const page = await (await browserContext(t)).newPage();
     page.setDefaultTimeout(5000);
     await page.goto((await cli("open", "--print")).stdout.trim());
     const button = (name: string) => page.getByRole("button", { name, exact: true });
-    const post = (choice: string) => page.request.post(`${new URL(page.url()).origin}/archive/${id}/${id}/${choice}`);
     await page.getByText("Working now").waitFor();
-    assert.equal((await post("confirm")).status(), 409);
     writeFileSync(join(workspace, "finish"), "");
-    if (scenario === "clean") {
+    if (scenario === "dirty") {
       await button("Archive").waitFor();
-      await cli("queue", "--paused", "dev", "app#1");
-      assert.equal((await post("confirm")).status(), 409);
-      await cli("start", id);
+      await cli("queue", "dev", "app#1");
       await page.getByText("Run 2: done").waitFor();
-      assert.equal((await post("confirm")).status(), 409);
-      assert.ok(existsSync(workspace));
     }
     await button("Archive").click();
-    const removal = join(home, "removal");
-    assert.ok(!existsSync(removal));
+    assert.ok(!existsSync(join(home, "removal")));
     if (scenario === "redirected") {
       renameSync(workspace, join(home, "outside"));
       symlinkSync(join(home, "outside"), workspace);
-    }
-    const dirty = scenario === "keep" || scenario === "delete";
-    if (dirty) writeFileSync(join(workspace, "dirty"), "");
-    if (scenario === "content") writeFileSync(join(workspace, "stray"), "");
-    assert.equal((await post("delete")).status(), 409);
-    await button("Confirm archive").click();
-    if (scenario === "redirected") {
+      await button("Confirm archive").click();
       await page
         .getByRole("alert")
         .filter({ hasText: /expected factory Workspace/ })
         .waitFor();
       assert.equal(await button("Delete anyway").count(), 0);
       await button("Keep Workspace").click();
-    }
-    if (scenario === "content") {
-      await page.getByText(/unpushed commits have not been checked/).waitFor();
-      await button("Delete anyway").click();
-    }
-    if (dirty) {
+    } else {
+      writeFileSync(join(workspace, "dirty"), "");
+      await button("Confirm archive").click();
       const reason = page.getByRole("alert").filter({ hasText: /Uncommitted edits/ });
       await reason.waitFor();
       assert.equal(await page.getByText(/have not been checked/).count(), 0);
-      assert.doesNotMatch(readFileSync(removal, "utf8"), /--force/);
-      const stale = (await read("show", id)).archiveRefusal.id;
       await page.reload();
       await reason.waitFor();
       await button("Cancel").click();
       await button("Archive").click();
+      writeFileSync(join(workspace, "stray"), "");
       await button("Confirm archive").click();
-      await reason.waitFor();
-      assert.equal((await post(`delete/${stale}`)).status(), 409);
-      assert.ok(existsSync(workspace));
-      await button(scenario === "keep" ? "Keep Workspace" : "Delete anyway").click();
+      await page.getByText(/unpushed commits have not been checked/).waitFor();
+      await button("Delete anyway").click();
     }
     await page.getByText("No paused Tasks").waitFor();
-    assert.equal(existsSync(workspace), !["clean", "delete", "content"].includes(scenario));
-    assert.equal(existsSync(removal), dirty || ["clean", "content"].includes(scenario));
+    assert.equal(existsSync(workspace), scenario === "redirected");
     await cli("stop");
     assert.deepEqual(await read("list"), []);
     assert.equal((await read("show", id)).archived, true);
