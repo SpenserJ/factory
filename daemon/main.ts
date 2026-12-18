@@ -14,6 +14,7 @@ const tickets = new Set<string>()
 const session = randomBytes(32).toString("hex")
 const cookie = `factory_${port}=${session}`
 const listeners = new Set<ServerResponse>()
+const alertListeners = new Set<ServerResponse>()
 const ui = process.env.FACTORY_UI
 const web = ui === "dev" ? pathToFileURL(`${home}/dist/`)
   : new URL(ui === "test" ? "../dist/test/" : "../web/dist/", import.meta.url)
@@ -32,6 +33,10 @@ const tasks = createTasks(notify, shutdown.signal, (id, session, saveRun) => {
     await session.stop(cancel)
     return finished
   } })
+}, (kind, count) => {
+  // Deliver only live transitions, to one permission-enabled page.
+  const stream = alertListeners.values().next().value
+  stream?.write(`event: alert\ndata: ${JSON.stringify({ kind, count })}\n\n`)
 })
 
 function stop() {
@@ -71,10 +76,14 @@ const server = createServer(async (req, res) => {
       res.once("finish", stop)
       return send(200, "Stopped")
     }
-    if (method === "GET" && url === "/events") {
+    if (method === "GET" && (url === "/events" || url === "/events?alerts=1")) {
       res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store" })
       listeners.add(res)
-      res.on("close", () => listeners.delete(res))
+      if (url === "/events?alerts=1") alertListeners.add(res)
+      res.on("close", () => {
+        listeners.delete(res)
+        alertListeners.delete(res)
+      })
       res.write("data: connected\n\n")
       return
     }

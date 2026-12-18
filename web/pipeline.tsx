@@ -1,22 +1,36 @@
 import { useQuery } from "@tanstack/react-query"
-import { pendingGate, type Run } from "@factory/shared"
-import { outputQuery } from "./output.ts"
-import { QuestionCard } from "./questions.tsx"
-import { Gate } from "./gate.tsx"
-import { ArchiveControls, AttemptHistory, RecoveryControls } from "./recovery.tsx"
+import type { Run } from "@factory/shared"
+import { outputQuery, type Output } from "./output.ts"
+import { AttemptHistory } from "./recovery.tsx"
 
-export function Flowchart({ run }: { run: Run }) {
+function SessionOutput({ data, expanded }: { data?: Output, expanded: boolean }) {
+  if (!data) return null
+  const patches = Array.from(data.output.matchAll(/^```(?:diff|patch)[ \t]*\r?\n([\s\S]*?)^```/gm))
+  return <>
+    {data.output && <details open={expanded}>
+      <summary>Session output</summary><pre>{data.output}</pre>
+    </details>}
+    <details>
+      <summary>Diff ({data.diffs.length + patches.length})</summary>
+      {!data.diffs.length && !patches.length && <p>No recorded diffs</p>}
+      {data.diffs.map(({ path, before, after }, i) => <div key={i}>
+        <code>{path}</code>
+        <pre><del>{before}</del>{"\n"}<ins>{after}</ins></pre>
+      </div>)}
+      {patches.map((match, i) => <pre key={i}>{match[1]}</pre>)}
+    </details>
+  </>
+}
+
+export function Flowchart({ run, expanded }: { run: Run, expanded: boolean }) {
   const steps = run.steps ?? [{ ...run, name: run.step }]
   const generation = run.generation ?? run.attempts?.length ?? 0
   const details = useQuery(outputQuery(run.id, generation))
-  const gate = pendingGate(run.batch)
   return <section>
     <div>{run.workspace} at <code>{run.startingSha.slice(0, 12)}</code></div>
-    {run.stalled && <p role="alert">No Session activity for 15 minutes. The Step is still running.</p>}
-    {run.status === "done" ? <ArchiveControls key={run.runId ?? run.id} run={run} /> : <RecoveryControls run={run} generation={generation} />}
     {details.error && <p role="alert">{details.error.message}</p>}
     <ol aria-label="Pipeline">
-      {steps.map(step => <li key={step.name}>
+      {steps.map(step => <li key={step.name} id={`${run.id}-${step.name}`}>
         <h2>{step.name}: {step.status}</h2>
         <AttemptHistory attempts={step.attempts} />
         {step.sessionId && <div>Session <code>{step.sessionId}</code></div>}
@@ -27,14 +41,9 @@ export function Flowchart({ run }: { run: Run }) {
           {step.contract && <><h3>Brief</h3><pre>{run.inputs?.brief}</pre></>}
           <h3>Contract</h3><pre>{step.contract ?? run.contract}</pre>
         </details>}
-        {details.data?.[step.name] && <pre>{details.data[step.name]}</pre>}
-        {step.name === run.step && run.questions?.map(question =>
-          <QuestionCard key={question.id} run={run.id} question={question} />)}
-        {step.error && <p role="alert">{step.error}</p>}
+        <SessionOutput data={details.data?.[step.name]} expanded={expanded && step.name === run.step} />
         {step.handoff && <><h3>Handoff</h3><pre>{step.handoff}</pre></>}
         {step.batch?.posted.map(p => <p key={p.id}>{p.id}: <a href={p.url}>{p.url}</a></p>)}
-        {step.name === run.step && gate && <Gate key={generation} id={run.id} generation={generation}
-          batch={gate} name={"gate" in step ? step.gate : undefined} />}
       </li>)}
     </ol>
   </section>
