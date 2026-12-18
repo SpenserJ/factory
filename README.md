@@ -346,4 +346,6 @@ To opt into pre-commit checks, run `git config --local core.hooksPath .githooks`
 
 The checks run independently. `pnpm test` builds the UI in test mode, runs Vitest, then runs the CLI, API, browser and demo tests with `node:test`. The **Tests** job uses Google Chrome preinstalled on GitHub's Ubuntu runner and sets `TEST_CONCURRENCY=2` to run up to two `node:test` files at once. This setting does not affect Vitest. Locally, omit it to use Node's default parallelism. Without Chrome, run `pnpm exec playwright install --with-deps chromium` and omit `CHROME_CHANNEL`.
 
-Run `pnpm test:unit web/questions.spec.tsx` to exercise Question replies without a build, daemon or browser. Vitest runs `*.spec.ts` and `*.spec.tsx` in Node by default. Add `// @vitest-environment jsdom` for rendered controls. `node:test` runs `test/*.test.ts` and `test/demos/*.test.ts` against the test build.
+Run `pnpm test:unit web/questions.spec.tsx` for Question replies or `pnpm test:unit web/gate.spec.tsx` for Posting Gate selection, approval counts, edits and Skip posting. These jsdom tests check rendered controls and outgoing requests without a build, daemon or browser. The Gate demos and daemon tests still check posting Session effects.
+
+Vitest runs `*.spec.ts` and `*.spec.tsx` in Node by default. Add `// @vitest-environment jsdom` for rendered controls. `node:test` runs `test/*.test.ts` and `test/demos/*.test.ts` against the test build.
