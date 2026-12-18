@@ -131,12 +131,14 @@ test("opens the exact request from a row or button and keeps sibling replies ind
   await user.type(later.getByRole("textbox"), "Later reply");
   expect(screen.getAllByRole("article")).toHaveLength(3);
   await user.click(later.getByRole("button", { name: "Open Task" }));
+  expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
   expect(screen.getByRole("heading", { name: "Second reviewer" })).toBeDefined();
   expect(screen.getAllByRole("list", { name: "Pipeline" })).toHaveLength(1);
   expect(screen.queryByRole("textbox", { name: "A" })).toBeNull();
   await user.click(button("Question 1: First reviewer"));
   await user.type(screen.getByRole("textbox", { name: "A" }), "First reply");
   await user.click(button("Back to queue"));
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: /All · 3/ }));
   await user.click(screen.getByText("Question · 10m"));
   expect(screen.getByRole("textbox")).toHaveProperty("value", "Later reply");
   await user.click(button("Preview reply"));
@@ -144,4 +146,33 @@ test("opens the exact request from a row or button and keeps sibling replies ind
   expect(posts).toEqual(["/answer/review/later"]);
   await user.click(button("Question 1: First reviewer"));
   expect(screen.getByRole("textbox", { name: "A" })).toHaveProperty("value", "First reply");
+});
+
+test("shows shared recovery actions only in Task view for concurrent Questions", async () => {
+  const { user } = await queue([review]);
+  expect(screen.queryByRole("button", { name: "Stop Step" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Cancel Run" })).toBeNull();
+  await user.click(screen.getByText("Question · 10m"));
+  expect(screen.getByRole("button", { name: "Stop Step" })).toBeDefined();
+  expect(screen.getByRole("button", { name: "Cancel Run" })).toBeDefined();
+});
+
+test("refetch selects the oldest pending sibling, then returns to the selected Pipeline", async () => {
+  const current = structuredClone(review);
+  const { user } = await queue([current, dev]);
+  await user.click(screen.getByRole("button", { name: /Review · 2/ }));
+  await user.click(screen.getByText("Question · 10m"));
+  await user.type(screen.getByRole("textbox"), "Later reply");
+  await user.click(screen.getByRole("button", { name: "Preview reply" }));
+  current.questions.shift();
+  await user.click(screen.getByRole("button", { name: "Send reply" }));
+  await screen.findByRole("textbox", { name: "A" });
+  expect(screen.getByRole("button", { name: "Back to queue" })).toBeDefined();
+  await user.type(screen.getByRole("textbox", { name: "A" }), "One");
+  await user.type(screen.getByRole("textbox", { name: "B" }), "Two");
+  await user.click(screen.getByRole("button", { name: "Preview reply" }));
+  current.questions.shift();
+  await user.click(screen.getByRole("button", { name: "Send reply" }));
+  const tab = await screen.findByRole("button", { name: /Review · 0/ });
+  expect(document.activeElement).toBe(tab);
 });

@@ -118,7 +118,8 @@ function Card({ item, single, now, open }: { item: Row; single: boolean; now: nu
   const [context, setContext] = useState(false);
   const [opened, setOpened] = useState(single);
   const pipeline = useRef<HTMLDetailsElement>(null);
-  const anchor = item.question && run && (run.questions?.length ?? 0) > 1 ? `${run.id}-${item.question.id}` : run?.id;
+  const shared = (run?.questions?.length ?? 0) > 1;
+  const anchor = shared && item.question && run ? `${run.id}-${item.question.id}` : run?.id;
   const gate = pendingGate(run?.batch);
   const readiness = run?.poll?.readiness;
   const generation = run?.generation ?? run?.attempts?.length ?? 0;
@@ -268,8 +269,11 @@ function Card({ item, single, now, open }: { item: Row; single: boolean; now: nu
             <Controls task={task} />
           ) : run.status === "done" ? (
             <ArchiveControls run={run} />
-          ) : (
-            <RecoveryControls run={run} generation={generation} />
+          ) : shared && open ? null : (
+            <>
+              {shared && <p>These controls affect all reviewers in this Run.</p>}
+              <RecoveryControls run={run} generation={generation} />
+            </>
           )}
           {run && item.question && <QuestionCard run={run.id} question={item.question} />}
           {run && item.merge && <MergeGate key={generation} run={run} />}
@@ -334,7 +338,10 @@ function Card({ item, single, now, open }: { item: Row; single: boolean; now: nu
 export function Tasks() {
   const queue = useQuery<Task[]>({ queryKey, queryFn: () => request("/tasks"), retry: false });
   const [tab, setTab] = useState("");
-  const [target, setTarget] = useState<string>();
+  const [target, setTarget] = useState<{ key: string; questionRunId?: string }>();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const selectedTab = useRef<HTMLButtonElement>(null);
+  const previous = useRef<string | undefined>(undefined);
   const [allDone, setAllDone] = useState(false);
   const [now, setNow] = useState(Date.now);
   const openAll = useCallback(() => {
@@ -347,12 +354,22 @@ export function Tasks() {
   const selected = tabs.includes(tab) ? tab : "";
   const pending = items.filter((i) => i.kind).sort((a, b) => a.since - b.since);
   const count = pending.length;
-  const active = pending.find((item) => item.key === target);
+  const active = pending.find((item) => item.key === target?.key);
+  if (target && !active) {
+    const next =
+      target.questionRunId && pending.find((item) => item.question && item.run?.runId === target.questionRunId);
+    setTarget(next ? { ...target, key: next.key } : undefined);
+  }
   const siblings = active ? pending.filter((item) => item.task === active.task) : [];
   function openTask(item: Row) {
-    setTarget(item.key);
+    setTarget({ key: item.key, questionRunId: item.question ? item.run?.runId : undefined });
     window.scrollTo(0, 0);
   }
+  useEffect(() => {
+    if (previous.current === active?.key) return;
+    previous.current = active?.key;
+    (active ? heading.current : selectedTab.current)?.focus();
+  }, [active?.key]);
   useEffect(() => {
     document.title = `(${count}) Needs you | Software Factory`;
     const timer = window.setInterval(() => setNow(Date.now()), 15000);
@@ -393,7 +410,9 @@ export function Tasks() {
         <strong>Software Factory{import.meta.env.MODE === "production" ? "" : ` / ${import.meta.env.MODE}`}</strong>
         <Alerts openAll={openAll} />
       </header>
-      <h1>{active ? `Task: ${active.task.pipeline} · ${Object.values(active.task.key).join(" / ")}` : "Needs you"}</h1>
+      <h1 ref={heading} tabIndex={-1}>
+        {active ? `Task: ${active.task.pipeline} · ${Object.values(active.task.key).join(" / ")}` : "Needs you"}
+      </h1>
       {queue.error && <p role="alert">{queue.error.message}</p>}
       {queue.isPending && <p>Loading...</p>}
       {active ? (
@@ -413,7 +432,13 @@ export function Tasks() {
           {tabs.map((key) => {
             const rows = pending.filter((i) => !key || i.task.pipeline === key);
             return (
-              <button type="button" key={key} aria-pressed={selected === key} onClick={() => setTab(key)}>
+              <button
+                type="button"
+                key={key}
+                ref={selected === key ? selectedTab : undefined}
+                aria-pressed={selected === key}
+                onClick={() => setTab(key)}
+              >
                 {key ? key.charAt(0).toUpperCase() + key.slice(1) : "All"} · {rows.length}
                 {rows[0] && <small>oldest {age(now, rows[0].since)}</small>}
               </button>

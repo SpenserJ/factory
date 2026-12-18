@@ -87,7 +87,7 @@ On approval a fresh posting Session uses `gh` to open the PR or reuse an exact o
 
 `factory open` starts on **All**. Each Pipeline tab counts pending requests and shows the oldest wait. Concurrent Questions get separate rows, but a Question with several fields counts once. **Quick** lists Retry and eligible Merge decisions, **Read, then decide** lists other Gates and blockers, and **Needs thought** lists Questions. Each group shows the oldest requests first and unknown ages last.
 
-Act inline or click a row or **Open Task** to see that request with its Pipeline. Switch between pending Questions in the Task, or choose **Back to queue** to return to the selected tab. Expand Context or follow a Handoff link to inspect a Step. Session diffs show recorded tool edits and fenced `diff` or `patch` blocks, not a Git snapshot.
+Act inline or click a row or **Open Task** to see that request with its Pipeline. When several Questions share a Run, use Task view for **Stop Step** and **Cancel Run**. Both affect all reviewers in that Run. Switch between pending Questions or answer one to see the oldest remaining sibling. **Back to queue** returns to the selected tab. Expand Context or follow a Handoff link to inspect a Step. Session diffs show recorded tool edits and fenced `diff` or `patch` blocks, not a Git snapshot.
 
 Running, Waiting (including paused Tasks) and Done stay visible across tabs. Expand a Pipeline to see its Steps, inputs, output and Handoffs. Done includes cancelled Runs and initially shows the latest three.
 
