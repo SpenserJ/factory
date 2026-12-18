@@ -36,7 +36,7 @@ export function createTasks(notify: (data?: string) => void, signal: AbortSignal
     checks.delete(run.id)
     const { hold: current, remainingHolds: later, steps } = run
     const issue = current?.issue
-    if (run.status !== "wait" || current?.label !== "issue-unblocked" || !issue?.includes("#") ||
+    if (run.status !== "wait" || current?.label !== "issue-unblocked" || !issue ||
         !later || !steps?.length || records.some(r => r.id === run.id && r.number > run.number)) return
     const controller = new AbortController()
     checks.set(run.id, controller)

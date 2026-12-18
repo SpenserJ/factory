@@ -19,6 +19,7 @@ Daemon state stays in `~/.factory`. For an isolated setup, `FACTORY_HOME` overri
       "repos": ["SpenserJ/workflows"],
       "brief": "Resolve {{.issue}}",
       "items": [
+        { "kind": "wait", "condition": "issue-unblocked" },
         { "kind": "step", "name": "implement", "prompt": "/implement {{.issue}}" },
         { "kind": "step", "name": "review", "prompt": "/code-review", "skipHandoffs": ["implement"] }
       ]
@@ -180,11 +181,13 @@ On startup the daemon warns and skips malformed or incompatible Run records, inc
 
 ## Configuration
 
-Kickoff supports sequential `step` items, posting Gates and GitHub blocker Waits. Each Step starts a fresh Session using the Step's `model`, then the optional top-level `defaultModel` if the Step omits it, otherwise Copilot's default. Only a valid `done` Handoff with no pending Gate or Wait starts the next Step. Other Waits and Gates without a preceding Step hold the Run across restarts until cancellation. Pipelines with parallel Steps or `action: merge` can only be paused.
+Kickoff supports sequential `step` items, posting Gates and GitHub or Jira blocker Waits. Each Step starts a fresh Session using the Step's `model`, then the optional top-level `defaultModel` if the Step omits it, otherwise Copilot's default. Only a valid `done` Handoff with no pending Gate or Wait starts the next Step. Other Waits and Gates without a preceding Step hold the Run across restarts until cancellation. Pipelines with parallel Steps or `action: merge` can only be paused.
 
-Place `{ "kind": "wait", "condition": "issue-unblocked" }` before a Step to check native GitHub blockers with authenticated `gh`. The Wait uses the only required `work-item` parameter. If there are several, name one with `"issue": "target"`. Set `intervalSeconds` to a positive integer to override the 60-second interval.
+Place `{ "kind": "wait", "condition": "issue-unblocked" }` before a Step. The Wait uses the only required `work-item` parameter. If there are several, name one with `"issue": "target"`. Set `intervalSeconds` to a positive integer to override the 60-second interval.
 
-An active Run checks immediately without a Session and continues only when GitHub confirms every blocker is closed, including when there are none. Checks never overlap for a Wait. Errors double the delay up to 32 times the interval, or longer if GitHub requests it. `factory list` and `factory show` expose the target in `hold.issue` and the last result, error and next check (Unix milliseconds) in `poll`. Restart preserves the schedule and remaining plan. Paused requests never poll. Jira and older Waits saved without a target stay held; cancel and requeue an old Run to enable polling.
+An active Run checks immediately without a Session. GitHub requires every native blocker to be closed (`gh`). Jira requires every "is blocked by" link to point to a work item in the Done category, regardless of status name (`acli`). Other links do not count. No blockers passes immediately. Unknown status or incomplete data holds the Run. Authenticate the relevant CLI on the daemon's PATH. For `pnpm factory queue dev ABC-123`, use the intended active Jira site in `acli` and configure `dev.repos` for the project. Expand the Pipeline in the dashboard to read the `implement` Handoff.
+
+Checks never overlap for a Wait. Errors double the delay up to 32 times the interval, or longer if GitHub requests it. `factory list` and `factory show` expose the target in `hold.issue` and the last result, error and next check (Unix milliseconds) in `poll`. Restart preserves the schedule and remaining plan, including previously held active Jira Waits. Paused requests never poll. Older Waits saved without a target stay held; cancel and requeue an old Run to enable polling.
 
 Open **Inputs** on a Step in the Task flowchart to inspect its first message, model and contract. The first message includes the Brief, assignment, output directory and references to earlier Handoffs. Consult the adjacent transcripts only for details missing from the Handoffs. `skipHandoffs` omits both references for the named Steps. Exclusions are instructions, not filesystem restrictions.
 

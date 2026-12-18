@@ -19,7 +19,31 @@ function retryAt(headers: string) {
     !retry ? 0 : /^\d+$/.test(retry) ? Date.now() + Number(retry) * 1000 : Date.parse(retry) || 0)
 }
 
+async function jiraBlockers(issue: string, signal: AbortSignal) {
+  const { stdout } = await execute("acli", ["jira", "workitem", "view", issue, "--json", "--fields", "issuelinks"],
+    { signal, timeout: 30000 })
+  const item = JSON.parse(stdout)
+  const links = item?.fields?.issuelinks
+  if (item?.key !== issue || !Array.isArray(links)) return "unknown"
+  let blocked = false
+  for (const link of links) {
+    const inward = link?.inwardIssue
+    const outward = link?.outwardIssue
+    if ((inward == null) === (outward == null)) return "unknown"
+    const linked = inward ?? outward
+    if (typeof linked !== "object" || Array.isArray(linked)) return "unknown"
+    const label = inward ? link.type?.inward : link.type?.outward
+    if (typeof label !== "string" || !label.trim()) return "unknown"
+    if (label.trim().toLowerCase() !== "is blocked by") continue
+    const category = linked.fields?.status?.statusCategory?.key
+    if (category === "new" || category === "indeterminate") blocked = true
+    else if (category !== "done") return "unknown"
+  }
+  return blocked ? "blocked" : "clear"
+}
+
 export async function blockers(issue: string, signal: AbortSignal) {
+  if (!issue.includes("#")) return jiraBlockers(issue, signal)
   const [owner, repo, number] = issue.split(/[/#]/)
   const { stdout } = await execute("gh", ["api", "graphql", "--hostname", "github.com", "--include",
     "-f", `query=${query}`, "-f", `owner=${owner}`, "-f", `repo=${repo}`, "-F", `number=${number}`],
