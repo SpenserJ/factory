@@ -14,7 +14,7 @@ const pull = pullIdentity.extend({
   created_at: z.iso.datetime(), state: z.enum(["open", "closed"]), draft: z.boolean(), user: author,
 })
 
-function candidate(value: unknown) {
+function parseCandidate(value: unknown) {
   if (pullIdentity.safeParse(value).success) return pull.parse(value)
 }
 
@@ -79,7 +79,7 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
     if (!a.selection) {
       const pages = await read(`${path}?state=open&sort=created&direction=asc&per_page=100`, signal, true)
       const candidates = z.array(z.array(z.unknown())).nonempty().parse(pages).flat()
-        .map(candidate).filter(pr => pr !== undefined)
+        .map(parseCandidate).filter(pr => pr !== undefined)
       candidates.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.number - b.number)
       for (const candidate of candidates) {
         if (!await eligible(candidate)) continue
@@ -89,7 +89,7 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
       }
     }
     if (!a.selection) return "empty"
-    const current = candidate(await read(`${path}/${a.selection}`, signal))
+    const current = parseCandidate(await read(`${path}/${a.selection}`, signal))
     if (!current || current.number !== a.selection || !await eligible(current)) return "skipped"
     signal.throwIfAborted()
     const latest = loadConfig()

@@ -8,12 +8,14 @@ import { checkPulls, createWorkspace, reviewComments, reviewHead } from "./works
 
 type Plan = Pick<RunStep, "name" | "prompt" | "model" | "skipHandoffs" | "gate" | "feedback" | "review" | "reviewRole">[]
 
+export class MissingPullInputsError extends Error {}
+
 export async function runInputs(record: RequestRecord | Run, path: string | undefined, signal: AbortSignal,
   created: (workspace: string) => void, last?: Run, finished?: Run) {
   if (path !== undefined && !isAbsolute(path)) throw Error("Supply an absolute Workspace path")
   if ("status" in record) {
     const { kickoff, progress } = recoverInputs(record)
-    if (!kickoff.pulls) throw Error("Original PR inputs unknown. Start a fresh Run.")
+    if (!kickoff.pulls) throw new MissingPullInputsError("Original PR inputs unknown. Start a fresh Run.")
     // Verify before committing a transition out of a Wait or Gate.
     if (record.status === "wait" || record.status === "gate") await checkPulls(kickoff.pulls, signal)
     kickoff.workspace = realpathSync(kickoff.workspace)
