@@ -45,18 +45,22 @@ function fixtureHome() {
   throw Error("Could not find a free fixture daemon port");
 }
 
+export function daemonRequest(home: string, method: string, path: string, body?: object) {
+  return fetch(`http://127.0.0.1:${daemonPort(home)}${path}`, {
+    method,
+    body: JSON.stringify(body),
+    headers: { authorization: `Bearer ${readFileSync(join(home, "token"), "utf8")}` },
+    redirect: "error",
+    signal: AbortSignal.timeout(8000),
+  });
+}
+
 export function fixture(t: TestContext) {
   const home = fixtureHome();
   const instance = simulated(home);
   const token = join(home, "token");
   async function request(method: string, path: string, body?: object) {
-    const response = await fetch(`http://127.0.0.1:${daemonPort(home)}${path}`, {
-      method,
-      body: JSON.stringify(body),
-      headers: { authorization: `Bearer ${readFileSync(token, "utf8")}` },
-      redirect: "error",
-      signal: AbortSignal.timeout(8000),
-    });
+    const response = await daemonRequest(home, method, path, body);
     const result = await response.json();
     if (!response.ok) throw Error(String(result));
     return result;
@@ -105,8 +109,8 @@ export function preview(t: TestContext) {
   return { cli, cwd, script };
 }
 
-export function simulated(home: string) {
-  const env = { ...process.env, FACTORY_HOME: home, PATH: `${home}:${process.env.PATH}` };
+export function simulated(home: string, base: NodeJS.ProcessEnv = process.env) {
+  const env = { ...base, FACTORY_HOME: home, PATH: `${home}:${process.env.PATH}` };
   const script = fileURLToPath(new URL("../cli/main.ts", import.meta.url));
   const cli = (...args: string[]) => promisify(execFile)(process.execPath, [script, ...args], { env, timeout: 8000 });
   function configure(pipelines: object, snippets = {}, defaultModel?: string, triggers = {}) {
