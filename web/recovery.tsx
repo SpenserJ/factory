@@ -1,6 +1,32 @@
+import { useState } from "react"
 import { useMutation } from "@tanstack/react-query"
 import type { Run } from "@factory/shared"
 import { refresh, request } from "./client.ts"
+
+export function ArchiveControls({ run }: { run: Run }) {
+  const [confirming, setConfirming] = useState(false)
+  const refusal = run.archiveRefusal
+  const action = useMutation({
+    mutationFn: (choice: string) => request(`/archive/${run.id}/${choice}${refusal ? `/${refusal.id}` : ""}`, "POST"),
+    onSuccess: () => setConfirming(false),
+    onSettled: refresh,
+  })
+  return <>
+    {refusal ? <>
+      <p role="alert">Workspace removal refused: {refusal.message}</p>
+      {refusal.canForce && <button disabled={action.isPending} onClick={() => action.mutate("delete")}>Delete anyway</button>}
+      <button disabled={action.isPending} onClick={() => action.mutate("keep")}>Keep Workspace</button>
+      <button disabled={action.isPending} onClick={() => action.mutate("cancel")}>Cancel</button>
+    </> : confirming ? <>
+      <p>Archive this Task? {run.workspaceOwnership === "factory"
+        ? "The factory will try to delete this Workspace after checking for local work."
+        : "The Workspace will be kept."}</p>
+      <button disabled={action.isPending} onClick={() => action.mutate("confirm")}>Confirm archive</button>
+      <button disabled={action.isPending} onClick={() => setConfirming(false)}>Cancel</button>
+    </> : <button onClick={() => setConfirming(true)}>Archive</button>}
+    {action.error && <p role="alert">{action.error.message}</p>}
+  </>
+}
 
 export function RecoveryControls({ run, generation }: { run: Run, generation: number }) {
   const action = useMutation({
@@ -9,9 +35,9 @@ export function RecoveryControls({ run, generation }: { run: Run, generation: nu
   })
   const command = run.status === "blocked" ? "clear" : run.status === "failed" ? "retry" : "stop-step"
   return <>
-    {run.status !== "done" && <button disabled={action.isPending} onClick={() => action.mutate(command)}>
+    <button disabled={action.isPending} onClick={() => action.mutate(command)}>
       {command === "clear" ? "Clear" : command === "retry" ? "Retry" : "Stop Step"}
-    </button>}
+    </button>
     {action.error && <p role="alert">{action.error.message}</p>}
   </>
 }

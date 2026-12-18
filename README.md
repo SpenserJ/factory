@@ -46,7 +46,11 @@ If setup fails after creation, even an immediate queue keeps the request paused 
 
 Only start trusted Workspaces. The daemon launches a signed-in `copilot --acp --stdio` at the Workspace root and grants tool requests automatically. The contract tells Copilot not to post externally or merge unless the current Step's `prompt` explicitly requests that action. The Brief alone cannot authorize it. For example, `"/pr Push the branch and open a pull request."` authorizes publishing the PR, not merging it. These are instructions, not enforced permissions.
 
-The starting SHA comes from the Suite's primary checkout or, for adopted Workspaces, the first declared `owner/repo` directory or the Git root itself. The factory never deletes the Workspace.
+The starting SHA comes from the Suite's primary checkout or, for adopted Workspaces, the first declared `owner/repo` directory or the Git root itself.
+
+For a done Task, select **Archive** in the browser and confirm. Archiving hides the Task from the browser and `list`, releases its key, and keeps its Run accessible by ID. Adopted Workspaces are never deleted. For factory-created Workspaces under the current `workspacesRoot`, the daemon requests checked removal from the Suite (`remove --yes --json`). This also removes Workspace-local transcripts and Handoffs. The Suite may flag `.factory/` as unexpected content unless configured as `knownContent`.
+
+If removal fails, the Task stays visible with the reason. **Keep Workspace** archives without deleting anything. **Cancel** leaves the Task unarchived. Only when the Suite reports a bypassable refusal does **Delete anyway** appear. It skips content and Git checks and can discard uncommitted changes and unpushed commits.
 
 Each Run keeps `BRIEF.md` and a shared `CONTRACT.md` under `.factory/runs/<id>/`. Each Step has its own `HANDOFF.md` and `TRANSCRIPT.md` under `steps/<name>/`, with separate directories for retries. **Transcripts include prompts, visible agent output and human replies.** Keep `.factory/` out of version control. Run records and raw ACP logs stay in daemon storage.
 

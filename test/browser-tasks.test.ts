@@ -1,9 +1,66 @@
 import assert from "node:assert/strict"
-import { writeFileSync } from "node:fs"
+import { existsSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import test from "node:test"
 import { chromium } from "playwright"
 import { fixture } from "./fixture.ts"
+
+for (const scenario of ["clean", "adopted", "redirected", "keep", "delete"]) {
+  test(`archive a done Task: ${scenario}`, async t => {
+    const { cli, home, suite, adopt } = fixture(t)
+    suite()
+    const args = scenario === "adopted" ? ["--workspace", adopt().workspace] : []
+    const { id, workspace } = JSON.parse((await cli("queue", "dev", "app#1", ...args)).stdout)
+    const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL })
+    t.after(() => browser.close())
+    const page = await browser.newPage()
+    page.setDefaultTimeout(5000)
+    await page.goto((await cli("open", "--print")).stdout.trim())
+    const button = (name: string) => page.getByRole("button", { name, exact: true })
+    const post = (choice: string) => page.request.post(`${new URL(page.url()).origin}/archive/${id}/${choice}`)
+    await page.getByText("Working now").waitFor()
+    assert.equal((await post("confirm")).status(), 409)
+    writeFileSync(join(workspace, "finish"), "")
+    await button("Archive").click()
+    const removal = join(home, "removal")
+    assert.ok(!existsSync(removal))
+    if (scenario === "redirected") {
+      renameSync(workspace, join(home, "outside"))
+      symlinkSync(join(home, "outside"), workspace)
+    }
+    const dirty = scenario === "keep" || scenario === "delete"
+    if (dirty) writeFileSync(join(workspace, "dirty"), "")
+    assert.equal((await post("delete")).status(), 409)
+    await button("Confirm archive").click()
+    if (scenario === "redirected") {
+      await page.getByRole("alert").filter({ hasText: /expected factory Workspace/ }).waitFor()
+      assert.equal(await button("Delete anyway").count(), 0)
+      await button("Keep Workspace").click()
+    }
+    if (dirty) {
+      const reason = page.getByRole("alert").filter({ hasText: /Uncommitted edits/ })
+      await reason.waitFor()
+      assert.doesNotMatch(readFileSync(removal, "utf8"), /--force/)
+      const stale = JSON.parse((await cli("show", id)).stdout).archiveRefusal.id
+      await page.reload()
+      await reason.waitFor()
+      await button("Cancel").click()
+      await button("Archive").click()
+      await button("Confirm archive").click()
+      await reason.waitFor()
+      assert.equal((await post(`delete/${stale}`)).status(), 409)
+      assert.ok(existsSync(workspace))
+      await button(scenario === "keep" ? "Keep Workspace" : "Delete anyway").click()
+    }
+    await page.getByText("No paused Tasks").waitFor()
+    assert.equal(existsSync(workspace), !["clean", "delete"].includes(scenario))
+    assert.equal(existsSync(removal), dirty || scenario === "clean")
+    await cli("stop")
+    assert.deepEqual(JSON.parse((await cli("list")).stdout), [])
+    assert.equal(JSON.parse((await cli("show", id)).stdout).archived, true)
+    await cli("queue", "--paused", "dev", "app#1")
+  })
+}
 
 test("browser Start reports setup errors, then streams the Step through its Handoff", async t => {
   const { cli, adopt, suite, home } = fixture(t)

@@ -88,6 +88,14 @@ const server = createServer(async (req, res) => {
       const run = tasks.run(url.slice(6))
       if (run) return send(200, show(run))
     }
+    const archive = url?.match(/^\/archive\/([^/]+)\/(confirm|delete|keep|cancel)(?:\/([^/]+))?$/)
+    if (method === "POST" && archive) {
+      const [, id, action, refusal] = archive
+      const run = tasks.run(id!)
+      if (!run) return send(404, "Run not found")
+      const conflict = await tasks.archive(run, action!, refusal)
+      return conflict ? send(409, conflict) : send(200, tasks.run(run.id))
+    }
     const recovery = url?.match(/^\/(stop-step|retry|clear)\/([^/]+)(?:\/(\d+))?$/)
     if (method === "POST" && recovery) {
       const [, command, id, expected] = recovery

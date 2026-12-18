@@ -3,19 +3,42 @@ import { existsSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { promisify } from "node:util"
-import type { RequestRecord } from "@factory/shared"
+import type { RequestRecord, Run } from "@factory/shared"
+import { loadConfig } from "@factory/shared/local"
 
 const execute = promisify(execFile)
 
 type Entry = { name: string, role: string, ref: string, pr?: { url: string } }
 type Workspace = { name: string, root: string, entries: Entry[] }
 
-export async function createWorkspace(record: RequestRecord, repos: string[], root = "~/src/factory-workspaces",
+function workspaceRoot(root = "~/src/factory-workspaces") {
+  return resolve(root.replace(/^~(?=\/|$)/, () => homedir()))
+}
+
+export async function removeWorkspace(run: Run, force: boolean, signal: AbortSignal) {
+  const dir = realpathSync(workspaceRoot(loadConfig().workspacesRoot))
+  const name = `factory-${run.id}`
+  if (run.workspaceOwnership !== "factory" || run.workspace !== join(dir, name) ||
+      realpathSync(run.workspace) !== run.workspace)
+    throw Error("Not the expected factory Workspace under the current Workspaces folder")
+  const env = { ...process.env, WORKFLOWS_WORKSPACES_ROOT: dir }
+  const args = ["remove", run.workspace, "--yes", "--json"]
+  if (force) args.push("--force")
+  return execute("workspaces", args, { env, signal }).then(() => undefined, error => {
+    if (error.code !== 1 || !error.stdout) throw error
+    const refusal = JSON.parse(error.stdout).error
+    if (!refusal?.message) throw error
+    const canForce = ["dirty-worktree", "unpushed-commits", "undeclared-content", "unconfirmed-content"].includes(refusal.reason)
+    return { message: String(refusal.message), canForce }
+  })
+}
+
+export async function createWorkspace(record: RequestRecord, repos: string[], root: string | undefined,
   signal: AbortSignal, created: (workspace: string) => void) {
   const [primary, ...context] = repos
   if (!primary) throw Error("Workspace creation requires a primary repository")
   const saved = record.workspaceOwnership === "factory" ? record.workspace : undefined
-  const dir = saved ? dirname(saved) : resolve(root.replace(/^~(?=\/|$)/, () => homedir()))
+  const dir = saved ? dirname(saved) : workspaceRoot(root)
   const name = `factory-${record.id}`
   if (!saved && existsSync(join(dir, name))) throw Error(`Workspace already exists: ${name}`)
   const env = { ...process.env, WORKFLOWS_WORKSPACES_ROOT: dir }
