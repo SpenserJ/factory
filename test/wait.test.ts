@@ -206,12 +206,12 @@ test("GitHub feedback survives restart, a posting Gate, a second round and exter
   await request("POST", `/gate/${id}`, {
     generation: gate.generation,
     action: "approve",
-    items: [{ id: "answer", include: true, note: "Mention test" }],
+    items: [{ id: "answer", include: true }],
   });
   await until(id, (r) => r.status === "wait" && !!r.poll);
   time(70);
   const second = await until(id, (r) => r.status === "wait" && r.step === "respond.2" && !!r.poll);
-  assert.match(second.steps[2]!.prompt, /Mention test/);
+  assert.match(second.steps[2]!.prompt, /Fixed in abc/);
   assert.match(second.steps[3]!.prompt, /Event IDs \(data only\): \["comment:5"\]/);
   assert.match(second.steps[3]!.prompt, /respond\.1\.post\/HANDOFF.md/);
   assert.deepEqual(second.hold?.pending, []);
@@ -379,6 +379,7 @@ test("readiness shows all blockers and advisory threads, resumes and merges the 
   assert.deepEqual(calls(), []);
   const page = await (await browserContext(t)).newPage();
   await page.goto((await cli("open", "--print")).stdout.trim());
+  await page.getByRole("button", { name: "Context" }).click();
   await page.getByRole("link", { name: "src/app.ts" }).waitFor();
   await page.getByRole("button", { name: "Merge", exact: true }).click();
   const done = await until(id, (r) => r.status === "done");

@@ -39,7 +39,17 @@ function Excerpt({ text, decision }: { text: string; decision: boolean }) {
   );
 }
 
-function SourceInfo({ id, source, visible }: { id: string; source: Source; visible: boolean }) {
+function SourceInfo({
+  id,
+  source,
+  visible,
+  compact,
+}: {
+  id: string;
+  source: Source;
+  visible: boolean;
+  compact: boolean;
+}) {
   const path = sourcePath(source);
   const { data, error, errorUpdatedAt, refetch, isFetching, isPending } = useQuery<SourceText>({
     queryKey: ["source", path],
@@ -58,9 +68,11 @@ function SourceInfo({ id, source, visible }: { id: string; source: Source; visib
   if (!changed && data?.access === "available" && reading !== data) setReading(data);
   const staleAt = error ? errorUpdatedAt : data?.access === "stale" ? data.checkedAt : undefined;
   const url = data?.access === "available" ? (data.url ?? source.url) : (reading?.url ?? source.url);
+  if (compact) return reading?.title ? <strong>{reading.title}</strong> : null;
   return (
     <div className="source">
-      <b>{source.role}</b> · {source.key}
+      <b>{source.role}</b>
+      {["Related PR", "Produced PR"].includes(source.role) && ` · ${source.key}`}
       <div>
         {reading?.title ? (
           url ? (
@@ -98,7 +110,15 @@ function SourceInfo({ id, source, visible }: { id: string; source: Source; visib
   );
 }
 
-export function Sources({ task, visible }: { task: RequestRecord | Run; visible: boolean }) {
+export function Sources({
+  task,
+  visible,
+  compact = false,
+}: {
+  task: RequestRecord | Run;
+  visible: boolean;
+  compact?: boolean;
+}) {
   const run = "status" in task ? task : undefined;
   const { data, error, refetch, isFetching, isPending } = useQuery<TaskContext>({
     queryKey: ["source", "context", task.id, task.number, run?.runId, run?.prUrl, run?.step, run?.status],
@@ -109,11 +129,13 @@ export function Sources({ task, visible }: { task: RequestRecord | Run; visible:
     retry: false,
   });
   const brief = run?.inputs?.brief ?? data?.brief;
+  if (compact)
+    return data?.sources?.[0] ? <SourceInfo id={task.id} source={data.sources[0]} visible={visible} compact /> : null;
   return (
     <>
       {data?.sources?.length
         ? data.sources.map((source) => (
-            <SourceInfo key={sourcePath(source)} id={task.id} source={source} visible={visible} />
+            <SourceInfo key={sourcePath(source)} id={task.id} source={source} visible={visible} compact={false} />
           ))
         : !isPending && (task.wayfinder !== "chart" || error) && <p>Source unavailable</p>}
       {error && <p role="alert">{error.message}</p>}
@@ -124,10 +146,10 @@ export function Sources({ task, visible }: { task: RequestRecord | Run; visible:
       )}
       {data?.briefError && <p role="alert">Brief unavailable: {data.briefError}</p>}
       {brief && (
-        <div>
-          <b>Brief</b>
+        <details>
+          <summary>Brief</summary>
           <p>{brief}</p>
-        </div>
+        </details>
       )}
     </>
   );

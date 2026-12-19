@@ -23,8 +23,7 @@ test("send one reply to the native Question and resume the Session in place", as
   await page.getByLabel("Notes").fill("Go ahead");
   await page.getByText("Preview reply").click();
   await page.getByText("Send reply").click();
-  await page.getByRole("button", { name: "Full path" }).click();
-  await page.getByText("implement: done").waitFor();
+  await page.getByText("Run 1: done").waitFor();
   const transcript = readFileSync(join(workspace, ".factory/runs", id, "steps/implement/TRANSCRIPT.md"), "utf8");
   assert.match(
     transcript,
@@ -42,15 +41,16 @@ test("a repaired Questions file continues the Session with one labeled message",
   page.setDefaultTimeout(5000);
   await page.goto((await cli("open", "--print")).stdout.trim());
   await page.getByText(/Local only/).waitFor();
-  await page.getByRole("button", { name: "Full path" }).click();
-  await page.getByText("review: pending").waitFor();
+  await page.getByText("Open Task").click();
+  await page.getByRole("button", { name: "review: pending" }).waitFor();
   writeFileSync(join(workspace, "finish"), "");
   await page.getByText("Use recommendation").click();
   await page.getByLabel("Reason").fill("No server");
   await page.getByText("Preview reply").click();
   await page.getByText("Send reply").click();
-  await page.getByText("implement: done").waitFor();
-  await page.getByText("review: done").waitFor();
+  await page.getByText("Run 1: done").click();
+  await page.getByRole("button", { name: "implement: done" }).waitFor();
+  await page.getByRole("button", { name: "review: done" }).waitFor();
   const transcript = readFileSync(join(workspace, ".factory/runs", id, "steps/implement/TRANSCRIPT.md"), "utf8");
   assert.match(transcript, /Working now.*Repair .*QUESTIONS.json.*Database.*SQLite.*No server/s);
   assert.equal(transcript.split("No server").length, 2);

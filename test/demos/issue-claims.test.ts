@@ -97,7 +97,7 @@ async function sourceTask(t: Parameters<typeof fixture>[0], name: string, initia
   const { id } = JSON.parse((await cli("queue", "dev", "app#42", "--workspace", workspace)).stdout);
   const { page, shot } = await record(t, name);
   await page.goto((await cli("open", "--print")).stdout.trim());
-  await page.getByText("running: implement").waitFor();
+  await page.getByText("Run 1: running").waitFor();
   writeFileSync(join(workspace, "finish"), "");
   await page.getByText("Run 1: done").waitFor();
   return { id, page, shot, setIssues, read };

@@ -43,6 +43,7 @@ test("Task detail previews a move during a Question and hides recovery after suc
   await page.goto((await cli("open", "--print")).stdout.trim());
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   await page.getByText("Run 1: waiting").waitFor();
+  await button("Open Task").click();
   await button("Restart Step").click();
   await page.getByText(/Previous Sessions: copilot-/).waitFor();
   await page.getByRole("combobox", { name: "Session" }).selectOption("resume");
@@ -52,7 +53,7 @@ test("Task detail previews a move during a Question and hides recovery after suc
   await page.getByLabel("Optional instructions").fill("Check local edits");
   await button("Confirm move").click();
   await page.getByText("Run 1: done").waitFor();
-  await button("Full path").click();
+  await page.getByText("Run 1: done").click();
   await button("implement: skipped").waitFor();
   await button("review: done").waitFor();
   assert.equal(await button("Restart Step").count(), 0);
@@ -67,15 +68,13 @@ for (const scenario of ["redirected", "dirty"]) {
     page.setDefaultTimeout(5000);
     await page.goto((await cli("open", "--print")).stdout.trim());
     const button = (name: string) => page.getByRole("button", { name, exact: true });
-    await button("Full path").click();
-    await button("implement: running").click();
-    await button("Session output").click();
-    await page.getByText("Working now").waitFor();
+    await page.getByText("Run 1: running").waitFor();
     writeFileSync(join(workspace, "finish"), "");
+    await page.getByText("Run 1: done").click();
     if (scenario === "dirty") {
       await button("Archive").waitFor();
       await cli("queue", "dev", "app#1");
-      await page.getByText("Run 2: done").waitFor();
+      await page.getByText("Run 2: done").click();
     }
     await button("Archive").click();
     assert.ok(!existsSync(join(home, "removal")));
@@ -96,6 +95,7 @@ for (const scenario of ["redirected", "dirty"]) {
       await reason.waitFor();
       assert.equal(await page.getByText(/have not been checked/).count(), 0);
       await page.reload();
+      await page.getByText("Run 2: done").click();
       await reason.waitFor();
       await button("Cancel").click();
       await button("Archive").click();
@@ -104,7 +104,7 @@ for (const scenario of ["redirected", "dirty"]) {
       await page.getByText(/unpushed commits have not been checked/).waitFor();
       await button("Delete anyway").click();
     }
-    await page.getByText("No paused Tasks").waitFor();
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
     assert.equal(existsSync(workspace), scenario === "redirected");
     await cli("stop");
     assert.deepEqual(await read("list"), []);
@@ -125,6 +125,7 @@ test("browser Start reports setup errors, then streams the Step through its Hand
   page.setDefaultTimeout(5000);
   await page.goto((await cli("open", "--print")).stdout.trim());
   const path = page.getByLabel("Workspace path");
+  await page.getByText("Run 1: paused").click();
   await path.fill("");
   await page.getByRole("button", { name: "Start" }).click();
   await page
@@ -138,21 +139,24 @@ test("browser Start reports setup errors, then streams the Step through its Hand
     .filter({ hasText: /ENOENT/ })
     .waitFor();
   await page.reload();
+  await page.getByText("Run 1: paused").click();
   await page
     .getByRole("alert")
     .filter({ hasText: /ENOENT/ })
     .waitFor();
   await path.fill(workspace);
   await page.getByRole("button", { name: "Start" }).click();
-  await page.getByRole("button", { name: "Full path" }).click();
-  await page.getByText("implement: running").click();
-  await page.getByRole("button", { name: "Session output" }).click();
+  await page.getByText("Run 1: running").click();
   await page.getByText("Working now").waitFor();
   await page.route("**/runs/*", (route) => route.abort());
   writeFileSync(join(workspace, "continue"), "");
   await page.getByText("Working now, still running").waitFor();
   writeFileSync(join(workspace, "finish"), "");
-  await page.getByText(/No changes needed/).waitFor();
+  await page.getByRole("dialog").getByText("Run 1: done").waitFor();
+  await page
+    .locator(".pane .markdown")
+    .getByText(/No changes needed/)
+    .waitFor();
 });
 
 test("one-time open shows live queue and removal releases the key", async (t) => {
@@ -163,11 +167,11 @@ test("one-time open shows live queue and removal releases the key", async (t) =>
   const page = await (await browserContext(t)).newPage();
   page.setDefaultTimeout(5000);
   await page.goto(url);
-  await page.getByText("No paused Tasks").waitFor();
+  await page.getByText("Nothing needs you here.").waitFor();
   assert.equal((await fetch(url)).status, 401);
   await cli("queue", "--paused", "dev", "app#2");
-  await page.getByText("dev · example/app#2", { exact: true }).waitFor();
+  await page.getByText("dev · example/app#2", { exact: true }).click();
   await page.getByRole("button", { name: "Remove" }).click();
-  await page.getByText("No paused Tasks").waitFor();
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
   await cli("queue", "--paused", "dev", "app#2");
 });

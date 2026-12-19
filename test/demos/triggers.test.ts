@@ -72,21 +72,23 @@ esac
   const { id } = JSON.parse((await cli("queue", "dev", "app#42", "--workspace", workspace)).stdout);
   const { page, click, shot } = await record(t, name);
   await page.goto((await cli("open", "--print")).stdout.trim());
-  await page.getByText("running: implement").waitFor();
+  await page.getByText("Run 1: running").waitFor();
   const activations = async () => (await read("triggers")).activations;
   await shot("running");
   writeFileSync(join(workspace, "finish"), "");
   if (blocked) {
+    await click(page.getByText("Run 1: wait", { exact: true }));
     await page.getByText("example/app#42: Waiting for issue blockers to clear.").waitFor();
     await page.getByText("Still blocked.").waitFor();
     assert.deepEqual(await activations(), []);
     await shot("blocked");
+    await click(page.getByText("Back to queue"));
     response(home, "CLOSED");
   }
   await page.getByText("Run 1: done").waitFor();
   const review = page.getByRole("article").filter({ hasText: "other/lib#7" });
-  await click(review.getByRole("button", { name: "Full path" }));
-  await review.getByText("inspect: running").waitFor();
+  await click(review.getByText("Run 1: running"));
+  await page.getByRole("button", { name: "inspect: running" }).waitFor();
   const [activation] = await activations();
   assert.equal(activation.sourceRun, id);
   assert.equal(activation.result, "accepted");

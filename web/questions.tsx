@@ -137,17 +137,20 @@ export function QuestionCard({ run, question }: { run: Source; question: Questio
   return (
     <div className="question" ref={card}>
       <h3>{question.message}</h3>
-      <SessionContext
-        run={run}
-        question={question}
-        jump={() =>
-          card.current?.querySelector<HTMLElement>("fieldset input, fieldset textarea, pre[tabindex]")?.focus()
-        }
-      />
+      <details>
+        <summary>Conversation</summary>
+        <SessionContext
+          run={run}
+          question={question}
+          jump={() =>
+            card.current?.querySelector<HTMLElement>("fieldset input, fieldset textarea, pre[tabindex]")?.focus()
+          }
+        />
+      </details>
       {preview ? (
         <>
           <pre tabIndex={-1}>{formatReply(question.items, answers)}</pre>
-          <button type="button" disabled={send.isPending} onClick={() => send.mutate()}>
+          <button className="primary" type="button" disabled={send.isPending} onClick={() => send.mutate()}>
             Send reply
           </button>
           <button type="button" disabled={send.isPending} onClick={() => setPreview(false)}>
@@ -215,7 +218,7 @@ export function QuestionCard({ run, question }: { run: Source; question: Questio
               </fieldset>
             );
           })}
-          <button type="button" disabled={!complete} onClick={() => setPreview(true)}>
+          <button className="primary" type="button" disabled={!complete} onClick={() => setPreview(true)}>
             Preview reply
           </button>
         </>

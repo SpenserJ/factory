@@ -23,15 +23,18 @@ test("distinguish same-titled Tasks and expand their source", async (t) => {
     });
   });
   await page.goto((await cli("open", "--print")).stdout.trim());
-  const first = page.getByRole("article").filter({ hasText: "one/app#7" });
-  const second = page.getByRole("article").filter({ hasText: "two/app#7" });
+  await page.getByText("Improve exports").first().waitFor();
+  await shot("queue");
+  await click(page.getByText("dev · two/app#7"));
+  const first = page.getByRole("dialog");
+  await first.getByText("Add PDF exports. Keep existing reports working.").waitFor();
+  await click(page.getByText("Back to queue"));
+  await click(page.getByText("dev · one/app#7"));
   await first.getByText("Add CSV exports. Keep existing reports working.").waitFor();
-  await second.getByText("Add PDF exports. Keep existing reports working.").waitFor();
   assert.equal(
     await first.getByRole("link", { name: "Improve exports" }).getAttribute("href"),
     "https://github.com/one/app/issues/7",
   );
-  await shot("queue");
   await click(first.getByRole("button", { name: "Show source" }));
   await first.getByText(/Include a download action/).waitFor();
   await shot("expanded");

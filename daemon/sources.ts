@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
+  pendingGate,
   sourcePath,
   type RequestRecord,
   type Run,
@@ -16,6 +17,40 @@ import { issueRef, postedMap } from "./wayfinder.ts";
 import { z } from "zod";
 
 const execute = promisify(execFile);
+
+export async function reviewHunks(run: Run) {
+  const item = pendingGate(run.batch)?.items.find((item) => item.review);
+  if (!item?.review || !item.commit || item.target.locator !== run.reviewTarget)
+    throw Error("Review no longer pending");
+  const endpoint = `repos/${item.target.locator.replace("#", "/pulls/")}`;
+  const api = async (path: string, ...args: string[]) =>
+    (
+      await execute("gh", ["api", "--hostname", "github.com", path, ...args], {
+        timeout: 15000,
+        maxBuffer: 8 * 1024 * 1024,
+      })
+    ).stdout;
+  const check = async () => {
+    if ((await api(endpoint, "--jq", ".head.sha")).trim() !== item.commit) throw Error("PR head changed");
+  };
+  await check();
+  const pages = await api(`${endpoint}/files?per_page=100`, "--paginate", "--slurp");
+  await check();
+  const files = z
+    .array(z.array(z.object({ filename: z.string(), patch: z.string().nullish() })))
+    .parse(JSON.parse(pages))
+    .flat();
+  return item.review.comments.map(({ path, line, side, start_line }) => {
+    const patch = files.find((file) => file.filename === path)?.patch;
+    return patch?.split(/\n(?=@@ )/).find((hunk) => {
+      const range = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(hunk);
+      if (!range) return false;
+      const offset = side === "LEFT" ? 1 : 3;
+      const first = Number(range[offset]);
+      return first <= (start_line ?? line) && line < first + Number(range[offset + 1] ?? 1);
+    });
+  });
+}
 
 export function taskContext(task: RequestRecord | Run): TaskContext {
   const config = loadConfig();

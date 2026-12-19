@@ -244,7 +244,8 @@ test("Gate survives restart, versions send-backs, and retries only known missing
   assert.match(revised.steps![0]!.prompt, /Shorter/);
   await gate(preview, "approve", choices, 409);
   put("report", { status: "failed", produced: [first.url], posted: [first], missing: ["second"] });
-  const partial = await gate(revised, "approve", [choices[0]!, { ...choices[1], note: "Add date" }]);
+  await gate(revised, "approve", [choices[0]!, { ...choices[1], note: "Add date" }], 400);
+  const partial = await gate(revised, "approve", choices);
   assert.notEqual(partial.sessionId, revised.sessionId);
   assert.equal(partial.batch?.phase, "retry");
   for (const destination of ["implement", "next"]) {
@@ -274,7 +275,7 @@ test("Gate survives restart, versions send-backs, and retries only known missing
   assert.ok(message.includes(skill));
   assert.match(readFileSync(skill, "utf8"), /^name: factory-post$/m);
   assert.doesNotMatch(post.prompt, /Body first/);
-  assert.match(post.prompt, /Add date/);
+  assert.doesNotMatch(post.prompt, /Add date/);
   assert.deepEqual(post.batch?.posted, [first, second]);
   assert.ok(post.handoff?.includes(first.url) && post.handoff.includes(second.url));
 });
@@ -350,15 +351,15 @@ test("material changes return to approval without allowing Clear", async (t) => 
   assert.deepEqual(done.steps![1]!.batch?.posted, [first, second]);
 });
 
-test("human confirmation of a missing item preserves known receipts and approved edits", async (t) => {
+test("human confirmation of a missing item preserves known receipts and approved content", async (t) => {
   const { put, gate, preview } = await setup(t);
   put("report", { status: "failed", produced: [first.url], posted: [first], missing: [], uncertain: ["second"] });
-  const failed = await gate(preview, "approve", [choices[0]!, { ...choices[1], note: "Fix spelling" }]);
+  const failed = await gate(preview, "approve", choices);
   assert.equal(failed.batch?.phase, "reconcile");
   await gate(failed, "reconcile", choices, 400);
   put("report", { status: "done", produced: [second.url], posted: [second], missing: [] });
   const done = await gate(failed, "reconcile", [choices[1]!]);
   assert.doesNotMatch(done.steps![1]!.prompt, /Body first/);
-  assert.match(done.steps![1]!.prompt, /Fix spelling/);
+  assert.match(done.steps![1]!.prompt, /Body second/);
   assert.deepEqual(done.steps![1]!.batch?.posted, [first, second]);
 });

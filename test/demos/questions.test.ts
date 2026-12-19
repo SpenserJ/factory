@@ -29,6 +29,7 @@ async function question(t: TestContext, mode: "exchange" | "foreign-ask") {
 
 test("review earlier Session history and jump to the follow-up reply", async (t) => {
   const { page, click, shot } = await question(t, "exchange");
+  await click(page.getByText("Conversation", { exact: true }));
   await click(page.getByRole("button", { name: "Tool activity" }));
   await page.getByText("Inspect", { exact: true }).waitFor();
   await shot("initial");
@@ -36,6 +37,7 @@ test("review earlier Session history and jump to the follow-up reply", async (t)
   await click(page.getByText("Preview reply"));
   await click(page.getByText("Send reply"));
   await page.getByRole("heading", { name: "Next" }).waitFor();
+  await click(page.getByText("Conversation", { exact: true }));
   await page.getByText(/Yes\s+in full/).waitFor();
   await shot("follow-up");
   await click(page.getByRole("button", { name: "Earlier Session history" }));
@@ -57,6 +59,7 @@ test("review earlier Session history and jump to the follow-up reply", async (t)
 
 test("preview a reply without borrowing another Session's context", async (t) => {
   const { page, click, shot } = await question(t, "foreign-ask");
+  await click(page.getByText("Conversation", { exact: true }));
   await page.getByText("Recent context unavailable").waitFor();
   assert.equal(
     await page

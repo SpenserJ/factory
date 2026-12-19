@@ -107,6 +107,7 @@ fi
 
 test("review readiness and merge the approved PR", async (t) => {
   const demo = await task(t, "ready-to-merge-approved");
+  await demo.click(demo.page.getByRole("button", { name: "Context" }));
   await demo.page.getByText("Merge status: CLEAN. Approvals: APPROVED.").waitFor();
   await demo.page.getByText("Open threads: 1").waitFor();
   await demo.shot("ready");

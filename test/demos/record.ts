@@ -41,10 +41,8 @@ function presentation() {
   const redact = () => {
     for (const input of document.querySelectorAll<HTMLInputElement>('input[name="workspace"]'))
       input.style.color = "transparent";
-    for (const label of document.querySelectorAll("article .details > details > section > div:first-child")) {
-      const replacement = "Workspace: example/app at synthetic revision";
-      if (label.textContent !== replacement) label.textContent = replacement;
-    }
+    for (const label of document.querySelectorAll(".path code"))
+      if (label.textContent?.startsWith("/")) label.textContent = "~/workspaces/example/app";
   };
   new MutationObserver(redact).observe(document, { childList: true, subtree: true, characterData: true });
   addEventListener("mousemove", (event) => {
@@ -62,9 +60,8 @@ function presentation() {
   });
 }
 
-export async function record(t: TestContext, name: string) {
+export async function record(t: TestContext, name: string, size = { width: 1280, height: 800 }) {
   const output = process.env.FACTORY_DEMO_DIR;
-  const size = { width: 1280, height: 800 };
   const context = await browserContext(t, { viewport: size, recordVideo: output ? { dir: output, size } : undefined });
   const page = await context.newPage();
   if (output) t.after(async () => renameSync(await page.video()!.path(), join(output, `${name}.webm`)));
@@ -77,9 +74,9 @@ export async function record(t: TestContext, name: string) {
     await target.click({ position, delay: 450 });
     await wait(200);
   }
-  async function shot(state: string) {
+  async function shot(state: string, fullPage = true) {
     if (!output) return;
-    await page.screenshot({ path: join(output, `${name}-${state}.png`), fullPage: true });
+    await page.screenshot({ path: join(output, `${name}-${state}.png`), fullPage });
     await wait(1500); // Hold the state long enough to read in the recording.
   }
   return { page, click, shot };
@@ -91,6 +88,6 @@ export async function pausedTask(t: TestContext, name: string) {
   const { id } = JSON.parse((await cli("queue", "--paused", "dev", "app#42", "--workspace", workspace)).stdout);
   const { page, click, shot } = await record(t, name);
   await page.goto((await cli("open", "--print")).stdout.trim());
-  await page.getByText("dev · example/app#42", { exact: true }).waitFor();
+  await click(page.getByText("dev · example/app#42", { exact: true }));
   return { page, click, shot, workspace, show: () => read("show", id) };
 }

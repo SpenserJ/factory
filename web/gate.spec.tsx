@@ -42,7 +42,8 @@ test("split previews show labels and require Send back for changes except Skip a
     </QueryClientProvider>,
   );
   const second = within(screen.getByRole("group", { name: "b: github-issue at example/app" }));
-  for (const text of ["Finish", "Blocked by: a", "Labels: ready-for-agent", slice.content])
+  expect(second.getByRole("link")).toHaveProperty("href", "https://github.com/example/app/issues/1");
+  for (const text of ["Finish", "Blocked by: a", "Labels: ready-for-agent"])
     expect(second.getByText(text)).toBeDefined();
   await user.type(second.getByRole("textbox"), "Rename");
   expect(screen.getByRole("button", { name: "Approve (2)" })).toHaveProperty("disabled", true);
@@ -84,7 +85,7 @@ function preview() {
   return { user, requests, plan, checks };
 }
 
-test("approve only the selected Draft with its edited note", async () => {
+test("notes on included or excluded items require a revised preview", async () => {
   const { user, requests, plan, checks } = preview();
   const includePlan = plan.getByRole("checkbox", { name: "Include" });
   const includeChecks = checks.getByRole("checkbox", { name: "Include" });
@@ -94,12 +95,12 @@ test("approve only the selected Draft with its edited note", async () => {
   await user.click(includeChecks);
   expect(screen.getByRole("button", { name: "Approve (2)" })).toBeDefined();
   await user.type(plan.getByRole("textbox", { name: "Notes or edits" }), "Confirm date");
-  expect(screen.getByRole("button", { name: "Approve with edits (2)" })).toBeDefined();
+  expect(screen.getByRole("button", { name: "Approve (2)" })).toHaveProperty("disabled", true);
   await user.click(includePlan);
-  expect(screen.getByRole("button", { name: "Approve (1)" })).toBeDefined();
+  expect(screen.getByRole("button", { name: "Approve (1)" })).toHaveProperty("disabled", true);
   await user.type(checks.getByRole("textbox", { name: "Notes or edits" }), "Mention CI");
   expect(requests).toHaveLength(0);
-  await user.click(screen.getByRole("button", { name: "Approve with edits (1)" }));
+  await user.click(screen.getByRole("button", { name: "Send back" }));
   await waitFor(() =>
     expect(requests).toEqual([
       {
@@ -107,7 +108,7 @@ test("approve only the selected Draft with its edited note", async () => {
         method: "POST",
         body: {
           generation: 3,
-          action: "approve",
+          action: "send-back",
           items: [
             { id: "plan", include: false, note: "Confirm date" },
             { id: "checks", include: true, note: "Mention CI" },

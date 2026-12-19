@@ -1,15 +1,18 @@
 /// <reference types="vite/client" />
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { handoffSummary, needs, pendingGate, type RequestRecord, type Run } from "@factory/shared";
 import { client, queryKey, refresh, request } from "./client.ts";
 import { Alerts } from "./alerts.tsx";
-import { Triggers } from "./triggers.tsx";
 import { FindingsGate, Gate } from "./gate.tsx";
 import { QuestionCard } from "./questions.tsx";
-import { Flowchart, StepProgress, useExpansion } from "./pipeline.tsx";
+import { Flowchart, InlinePath, StepProgress, useExpansion } from "./pipeline.tsx";
+import { Triggers } from "./triggers.tsx";
 import { identity, Sources } from "./sources.tsx";
-import { ArchiveControls, AttemptHistory, RecoveryControls } from "./recovery.tsx";
+import { outputQuery } from "./output.ts";
+import { Markdown } from "./markdown.tsx";
+import { ArchiveControls, AttemptHistory, RecoveryControls, RecoveryDetails } from "./recovery.tsx";
 
 function Controls({ task }: { task: RequestRecord }) {
   const action = useMutation({
@@ -96,12 +99,8 @@ function MergeGate({ run, onError }: { run: Run; onError: (error: Error) => void
     onSettled: refresh,
   });
   return (
-    <div className="question">
-      <h3>
-        {run.hold?.mergeGate}: squash {run.hold?.pr}
-      </h3>
-      <p>Review any open threads before merging. They do not independently block Merge.</p>
-      <button type="button" disabled={action.isPending} onClick={() => action.mutate()}>
+    <div>
+      <button className="primary" type="button" disabled={action.isPending} onClick={() => action.mutate()}>
         Merge
       </button>
       {action.error && <p role="alert">{action.error.message}</p>}
@@ -134,208 +133,441 @@ function WaitDetails({ run: { hold, poll } }: { run: Run }) {
   );
 }
 
+function Conversation({ run, generation }: { run: Run; generation: number }) {
+  const [open, setOpen] = useState(false);
+  const result = useQuery({ ...outputQuery(run.id, generation, run.runId), enabled: open });
+  const output = result.data?.[run.step];
+  const text = output?.sessionOutput ?? output?.output;
+  return (
+    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>Conversation</summary>
+      {open &&
+        (result.error ? (
+          <p role="alert">{result.error.message}</p>
+        ) : result.isPending ? (
+          <p>Loading...</p>
+        ) : output?.runId === run.runId && output?.generation === run.generation && text ? (
+          <Markdown>{text}</Markdown>
+        ) : (
+          <p>Session output unavailable</p>
+        ))}
+    </details>
+  );
+}
+
+function Workspace({ path }: { path: string }) {
+  const [result, setResult] = useState("");
+  return (
+    <div className="path">
+      <code title={path}>{path}</code>
+      <button
+        type="button"
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(path);
+            setResult("Copied");
+          } catch {
+            setResult("Copy failed");
+          }
+        }}
+      >
+        {result || "Copy path"}
+      </button>
+    </div>
+  );
+}
+
+function usePanel(active: boolean, content: ReactNode) {
+  const inline = useRef<HTMLDivElement>(null);
+  const pane = useRef<HTMLDivElement>(null);
+  const [host] = useState(() => document.createElement("div"));
+  // Move the existing form or source passage without remounting its state.
+  useLayoutEffect(() => {
+    const slot = inline.current;
+    if (slot) slot.style.minHeight = active ? `${slot.offsetHeight}px` : "";
+    const target = (active ? pane : inline).current;
+    if (target && host.parentNode !== target) target.append(host);
+  });
+  return { inline: <div ref={inline} />, pane: <div ref={pane} />, content: createPortal(content, host) };
+}
+
+function keepFocus(this: HTMLDialogElement, event: KeyboardEvent) {
+  if (event.key !== "Tab") return;
+  const stops = Array.from(
+    this.querySelectorAll<HTMLElement>(
+      'button:enabled,input:enabled,textarea:enabled,select:enabled,a[href],summary,[tabindex="0"]',
+    ),
+  ).filter((el) => el.getClientRects().length);
+  const index = stops.findIndex((el) => el === document.activeElement);
+  if (index < 0 || (event.shiftKey ? index === 0 : index === stops.length - 1)) {
+    event.preventDefault();
+    stops.at(event.shiftKey ? -1 : 0)?.focus();
+  }
+}
+
 function Card({
   item,
-  single,
   expansion,
+  active,
+  close,
+  siblings,
   now,
   visible,
   open,
   report,
 }: {
   item: Row;
-  single: boolean;
   expansion: ReturnType<typeof useExpansion>;
+  active: boolean;
+  close: () => void;
+  siblings: Row[];
   now: number;
   visible: boolean;
-  open?: () => void;
+  open: (row: Row) => void;
   report: (message: string) => void;
 }) {
   const { task, run, kind, since } = item;
   const reportGateError = (error: Error) => report(`${identity(task)}: ${error.message}`);
-  const context = expansion(JSON.stringify([task.id, run?.runId, task.number, "context"]));
+  const [context, setContext] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const modal = dialog.current;
+    if (modal) {
+      modal.showModal();
+      modal.addEventListener("keydown", keepFocus);
+      modal.querySelector("h1")?.focus();
+    }
+    return () => {
+      modal?.removeEventListener("keydown", keepFocus);
+      modal?.close();
+    };
+  }, [active]);
   const shared = (run?.questions?.length ?? 0) > 1;
-  const anchor = shared && item.question && run ? `${run.id}-${item.question.id}` : run?.id;
   const gate = pendingGate(run?.batch);
   const readiness = run?.poll?.readiness;
   const generation = run?.generation ?? run?.attempts?.length ?? 0;
   const steps = run?.steps ?? [];
   const index = steps.findIndex((step) => step.name === run?.step);
   const current = steps[index];
-  const quick = kind === "Failure";
-  const compact = quick && !context["aria-expanded"];
+  const quick = item.group === "Quick";
+  const contextStep = item.question?.context;
+  const step =
+    contextStep &&
+    contextStep.runId === run?.runId &&
+    contextStep.generation === run.generation &&
+    steps.some((s) => s.name === contextStep.step && s.sessionId === contextStep.sessionId)
+      ? contextStep.step
+      : run?.step;
+  const cause = current?.error || run?.error || handoffSummary(current?.handoff, "openItems");
+  const overview = (
+    <>
+      <div className="identity">
+        <strong>{identity(task)}</strong>
+        <span>
+          Run {task.number}: {run?.status ?? "paused"}
+        </span>
+        {kind && (
+          <b>
+            {kind} · {age(now, since)}
+          </b>
+        )}
+        <span>{step}</span>
+      </div>
+      <Sources task={task} visible={visible} />
+      {task.workspace && <Workspace path={task.workspace} />}
+      {run?.stalled && <p role="alert">No Session activity for 15 minutes. The Step is still running.</p>}
+      {run && (quick || active || shared) && <StepProgress run={run} />}
+      {quick && !active && current?.handoff && <pre>{current.handoff}</pre>}
+      {!quick && kind !== "Blocked" && current?.handoff && <p>{handoffSummary(current.handoff)}</p>}
+      {Object.entries(task.params)
+        .filter(([name]) => !(name in task.key))
+        .map(([name, value]) => (
+          <div key={name}>
+            {name}: <code>{value}</code>
+          </div>
+        ))}
+      {item.merge && (
+        <p>Squash {run?.hold?.pr}. Review any open threads before merging. They do not independently block Merge.</p>
+      )}
+    </>
+  );
+  const status = (
+    <>
+      {(run?.hold?.label === "merged" || run?.hold?.mergeGate) &&
+        (run.status === "wait" || readiness || run.hold.active || run.hold.intervention) && (
+          <div>
+            {task.key.issue && <p>Implementation issue: {task.key.issue}</p>}
+            {run.prUrl && (
+              <p>
+                Produced PR: <a href={run.prUrl}>{run.prUrl}</a>
+              </p>
+            )}
+            {run.hold.mergeGate ? "Merge readiness" : "Wait for merge"}: {run.hold.pr ?? "No recorded merge target"}.{" "}
+            {run.hold.active && (
+              <>
+                Active: {run.hold.active.name} ({run.hold.active.event}).{" "}
+              </>
+            )}
+            {run.hold.pending?.map((p) => (
+              <span key={p.event}>
+                Pending: {p.event} ({p.ids.length}), due {new Date(p.due).toLocaleString()}.{" "}
+              </span>
+            ))}
+          </div>
+        )}
+      {readiness && (
+        <div>
+          <p>
+            Head <code>{readiness.sha.slice(0, 12)}</code>. Merge status: {readiness.mergeStatus}. Approvals:{" "}
+            {readiness.review}.
+          </p>
+          <p>Open threads: {readiness.threads.length}</p>
+          {readiness.threads.map((thread) => (
+            <p key={thread.url}>
+              <a href={thread.url}>{thread.path}</a>
+            </p>
+          ))}
+        </div>
+      )}
+      {(run?.status === "wait" || (run?.hold?.active && gate)) && <WaitDetails run={run} />}
+    </>
+  );
+  const secondary = (
+    <>
+      {!run ? (
+        <Controls task={task} />
+      ) : run.status === "done" ? (
+        <ArchiveControls run={run} />
+      ) : (
+        <>
+          {shared && <p>These controls affect all reviewers in this Run.</p>}
+          <RecoveryControls run={run} generation={generation} />
+        </>
+      )}
+    </>
+  );
+  const decision = (
+    <>
+      {run && item.question && <QuestionCard run={run} question={item.question} />}
+      {run && item.merge && <MergeGate key={generation} run={run} onError={reportGateError} />}
+      {run?.status === "gate" && !!run.findings?.length && (
+        <>
+          {run.selections && run.handoff && (
+            <details>
+              <summary>Revision Handoff</summary>
+              <pre>{run.handoff}</pre>
+            </details>
+          )}
+          <FindingsGate
+            key={generation}
+            id={run.id}
+            generation={generation}
+            findings={run.findings}
+            draftReview={steps[index + 1]?.draftReview}
+            selections={run.selections}
+          />
+        </>
+      )}
+      {run?.wayfinder && gate && (
+        <p>
+          {run.wayfinder === "chart"
+            ? "Include the map with its tickets."
+            : "Approve the resolution, decision and close together."}{" "}
+          New tickets will be queued paused after publication.
+        </p>
+      )}
+      {run && gate && (
+        <Gate
+          key={generation}
+          id={run.id}
+          runId={run.runId}
+          generation={generation}
+          batch={gate}
+          name={current?.gate}
+          onError={reportGateError}
+        />
+      )}
+      {run && kind === "Gate" && !item.merge && <Conversation run={run} generation={generation} />}
+    </>
+  );
+  const history = (
+    <>
+      {task.history?.map((run) => (
+        <details key={run.number}>
+          <summary>
+            Run {run.number}: {run.status}
+          </summary>
+          <code>{run.startingSha}</code>
+          {(run.steps ?? [{ ...run, name: run.step }]).map((step) => (
+            <section key={step.name}>
+              <h3>
+                {step.name}: {step.status}
+              </h3>
+              <AttemptHistory attempts={step.attempts} />
+              <code>
+                {step.folder}/{step.name}
+              </code>
+              <pre>{step.handoff ?? step.error}</pre>
+            </section>
+          ))}
+        </details>
+      ))}
+    </>
+  );
+  const originButton = useRef<HTMLButtonElement>(null);
+  const openButton = (
+    <button ref={originButton} type="button" onClick={() => open(item)}>
+      Open Task
+    </button>
+  );
+  const completed = steps.filter((s) => s.status === "done").length;
+  const form = usePanel(active, decision);
+  function openRow(event: React.MouseEvent) {
+    if (
+      active ||
+      !(event.target instanceof Element) ||
+      event.target.closest("a,button,input,textarea,select,label,fieldset,details,pre,dialog,.inline-path") ||
+      window.getSelection()?.toString()
+    )
+      return;
+    originButton.current?.focus({ preventScroll: true });
+    open(item);
+  }
+  const info = usePanel(
+    active,
+    (active || (kind && (!quick || context))) && (
+      <>
+        {overview}
+        {status}
+      </>
+    ),
+  );
   return (
-    // biome-ignore lint/a11y/useKeyWithClickEvents: Open Task provides the same action for keyboard users.
-    <article
-      aria-label={item.question?.message}
-      className={compact ? "compact" : ""}
-      onClick={
-        open &&
-        ((event) => {
-          if (
-            !(event.target instanceof Element) ||
-            event.target.closest("a, button, input, textarea, select, label, fieldset, details, pre, .details")
-          )
-            return;
-          if (!window.getSelection()?.toString()) open();
-        })
-      }
-    >
-      <div className="decision">
-        <section>
-          <div className="identity">
+    <>
+      {/* biome-ignore lint/a11y/useKeyWithClickEvents: Open Task provides equivalent keyboard access. */}
+      <article aria-hidden={active} aria-label={item.question?.message} onClick={openRow}>
+        {!kind ? (
+          <button className="background" type="button" onClick={() => open(item)}>
+            <Sources task={task} visible={visible} compact />
             <strong>{identity(task)}</strong>
             <span>
               Run {task.number}: {run?.status ?? "paused"}
             </span>
-            {kind && (
-              <b>
-                {kind} · {age(now, since)}
-              </b>
-            )}
-            {run && <span>{run.status === run.hold?.kind ? run.hold.label : run.step}</span>}
-            {open && (
-              <button type="button" onClick={open}>
-                Open Task
-              </button>
-            )}
-            {quick && (
-              <button type="button" {...context}>
+            <span>
+              {run?.status === "wait" ? run.hold?.label : step} {run?.updatedAt && age(now, run.updatedAt)}
+            </span>
+            {run?.poll?.error && <span role="alert">{run.poll.error}</span>}
+            {run?.poll?.blockers?.length ? <span>Waiting on {run.poll.blockers.join(", ")}</span> : null}
+            {run?.stalled && <span role="alert">No Session activity for 15 minutes</span>}
+            {steps.length > 0 && <progress aria-label="Completed Steps" value={completed} max={steps.length} />}
+          </button>
+        ) : quick && run ? (
+          <>
+            <div className="quick">
+              <div>
+                <strong>
+                  {item.merge ? (
+                    `Merge ${run.hold?.pr}`
+                  ) : (
+                    <>
+                      Retry {step}:{" "}
+                      <span role="alert" aria-label={step}>
+                        {cause || "Failure details unavailable"}
+                      </span>
+                    </>
+                  )}
+                </strong>
+                <div>
+                  <span>{identity(task)}</span> · {age(now, since)}{" "}
+                  {item.merge && `· Squash · ${readiness?.threads.length} open threads`}
+                </div>
+              </div>
+              {item.merge ? form.inline : !active && <RecoveryControls run={run} generation={generation} quick />}
+              <button type="button" aria-expanded={context} onClick={() => setContext(!context)}>
                 Context
               </button>
-            )}
-          </div>
-          <Sources task={task} visible={visible} />
-          {run?.stalled && <p role="alert">No Session activity for 15 minutes. The Step is still running.</p>}
-          {run && <StepProgress run={run} />}
-          {(run?.hold?.label === "merged" || run?.hold?.mergeGate) &&
-            (run.status === "wait" || readiness || run.hold.active || run.hold.intervention) && (
-              <div>
-                {task.key.issue && <p>Implementation issue: {task.key.issue}</p>}
-                {run.prUrl && (
-                  <p>
-                    Produced PR: <a href={run.prUrl}>{run.prUrl}</a>
-                  </p>
-                )}
-                {run.hold.mergeGate ? "Merge readiness" : "Wait for merge"}: {run.hold.pr ?? "No recorded merge target"}
-                .{" "}
-                {run.hold.active && (
-                  <>
-                    Active: {run.hold.active.name} ({run.hold.active.event}).{" "}
-                  </>
-                )}
-                {run.hold.pending?.map((p) => (
-                  <span key={p.event}>
-                    Pending: {p.event} ({p.ids.length}), due {new Date(p.due).toLocaleString()}.{" "}
-                  </span>
-                ))}
-              </div>
-            )}
-          {readiness && (
-            <div>
-              <p>
-                Head <code>{readiness.sha.slice(0, 12)}</code>. Merge status: {readiness.mergeStatus}. Approvals:{" "}
-                {readiness.review}.
-              </p>
-              <p>Open threads: {readiness.threads.length}</p>
-              {readiness.threads.map((thread) => (
-                <p key={thread.url}>
-                  <a href={thread.url}>{thread.path}</a>
-                </p>
-              ))}
             </div>
-          )}
-          {(run?.status === "wait" || (run?.hold?.active && gate)) && <WaitDetails run={run} />}
-          {kind && !compact && run && (
-            <>
-              <h2>Context</h2>
-              {Object.entries(task.params)
-                .filter(([name]) => !(name in task.key))
-                .map(([name, value]) => (
-                  <div key={name}>
-                    {name}: <code>{value}</code>
-                  </div>
-                ))}
-              {kind === "Question" && <p>The Session needs your answer to continue.</p>}
-              {kind === "Gate" && (
-                <p>{gate ? "Review the proposed posts before continuing." : "The Pipeline is at a Gate."}</p>
-              )}
-              {kind !== "Blocked" && current?.status !== "failed" && current?.handoff && (
-                <p>{handoffSummary(current.handoff)}</p>
-              )}
-            </>
-          )}
-        </section>
-        <section>
-          {!run ? (
-            <Controls task={task} />
-          ) : run.status === "done" ? (
-            <ArchiveControls run={run} />
-          ) : shared && open ? null : (
-            <>
-              {shared && <p>These controls affect all reviewers in this Run.</p>}
-              <RecoveryControls run={run} generation={generation} />
-            </>
-          )}
-          {run && item.question && <QuestionCard run={run} question={item.question} />}
-          {run && item.merge && <MergeGate key={generation} run={run} onError={reportGateError} />}
-          {run?.status === "gate" && !!run.findings?.length && (
-            <>
-              {run.selections && <pre>{run.handoff}</pre>}
-              <FindingsGate
-                key={generation}
-                id={run.id}
-                generation={generation}
-                findings={run.findings}
-                draftReview={steps[index + 1]?.draftReview}
-                selections={run.selections}
-              />
-            </>
-          )}
-          {run?.wayfinder && gate && (
-            <p>
-              {run.wayfinder === "chart"
-                ? "Include the map with its tickets."
-                : "Approve the resolution, decision and close together."}{" "}
-              New tickets will be queued paused after publication.
-            </p>
-          )}
-          {run && gate && (
-            <Gate
-              key={generation}
-              id={run.id}
-              generation={generation}
-              batch={gate}
-              name={current?.gate}
-              onError={reportGateError}
-            />
-          )}
-        </section>
-      </div>
-      <div className="details" hidden={compact && !single}>
-        {run && <Flowchart run={run} expansion={expansion} anchor={anchor} />}
-        {task.history?.map((run) => (
-          <details key={run.number}>
-            <summary>
-              Run {run.number}: {run.status}
-            </summary>
-            <code>{run.startingSha}</code>
-            {(run.steps ?? [{ ...run, name: run.step }]).map((step) => (
-              <section key={step.name}>
-                <h3>
-                  {step.name}: {step.status}
-                </h3>
-                <AttemptHistory attempts={step.attempts} />
-                <code>
-                  {step.folder}/{step.name}
-                </code>
-                <pre>{step.handoff ?? step.error}</pre>
+            {context && (
+              <section className="context">
+                {info.inline}
+                {openButton}
               </section>
-            ))}
-          </details>
-        ))}
-      </div>
-    </article>
+            )}
+          </>
+        ) : (
+          <div className="decision">
+            <section className="context">
+              {info.inline}
+              {openButton}
+            </section>
+            <section>
+              {kind === "Blocked" && run && !active && (
+                <>
+                  <h3>{step} is blocked</h3>
+                  <RecoveryDetails run={run} />
+                  <p>Resolve the blocker before continuing this Run.</p>
+                </>
+              )}
+              {form.inline}
+            </section>
+          </div>
+        )}
+        {run && (!quick || context) && (
+          <InlinePath run={run} expansion={expansion} anchor={item.question ? `${run.id}-${item.question.id}` : run.id} />
+        )}
+        {form.content}
+        {info.content}
+      </article>
+      {active && (
+        <dialog
+          aria-label={`Task: ${identity(task)}`}
+          ref={dialog}
+          onCancel={(e) => {
+            e.preventDefault();
+            close();
+          }}
+        >
+          <header>
+            <h1 tabIndex={-1}>Task: {identity(task)}</h1>
+            <button type="button" onClick={close}>
+              Back to queue
+            </button>
+          </header>
+          {run ? (
+            <Flowchart
+              run={run}
+              expansion={expansion}
+              stepName={step ?? run.step}
+              kind={kind}
+              overview={
+                <>
+                  {info.pane}
+                  {history}
+                </>
+              }
+              controls={secondary}
+            >
+              {siblings.length > 1 && (
+                <nav aria-label="Task requests">
+                  {siblings.map((row, i) => (
+                    <button type="button" key={row.key} aria-pressed={row.key === item.key} onClick={() => open(row)}>
+                      Question {i + 1}: {row.question?.message}
+                    </button>
+                  ))}
+                </nav>
+              )}
+              {form.pane}
+            </Flowchart>
+          ) : (
+            <section className="context">
+              {info.pane}
+              {secondary}
+              {history}
+            </section>
+          )}
+        </dialog>
+      )}
+    </>
   );
 }
 
@@ -345,7 +577,8 @@ export function Tasks() {
   const [tab, setTab] = useState("");
   const [errors, setErrors] = useState<string[]>([]);
   const [target, setTarget] = useState<{ key: string; questionRunId?: string }>();
-  const heading = useRef<HTMLHeadingElement>(null);
+  const origin = useRef<HTMLElement | null>(null);
+  const positions = useRef(new Map<string, number>());
   const selectedTab = useRef<HTMLButtonElement>(null);
   const previous = useRef<string | undefined>(undefined);
   const [allDone, setAllDone] = useState(false);
@@ -360,7 +593,7 @@ export function Tasks() {
   const selected = tabs.includes(tab) ? tab : "";
   const pending = items.filter((i) => i.kind).sort((a, b) => a.since - b.since);
   const count = pending.length;
-  const active = pending.find((item) => item.key === target?.key);
+  const active = items.find((item) => item.key === target?.key);
   if (target && !active) {
     const next =
       target.questionRunId && pending.find((item) => item.question && item.run?.runId === target.questionRunId);
@@ -368,48 +601,56 @@ export function Tasks() {
   }
   const siblings = active ? pending.filter((item) => item.task === active.task) : [];
   function openTask(item: Row) {
+    if (!active) origin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setTarget({ key: item.key, questionRunId: item.question ? item.run?.runId : undefined });
-    window.scrollTo(0, 0);
   }
   useEffect(() => {
     if (previous.current === active?.key) return;
     previous.current = active?.key;
     void client.invalidateQueries({ queryKey: ["source"] });
-    (active ? heading.current : selectedTab.current)?.focus();
+    if (!active)
+      (origin.current?.isConnected && origin.current !== document.body ? origin.current : selectedTab.current)?.focus({
+        preventScroll: true,
+      });
   }, [active?.key]);
   useEffect(() => {
     document.title = `(${count}) Needs you | Software Factory`;
     const timer = window.setInterval(() => setNow(Date.now()), 15000);
     return () => window.clearInterval(timer);
   }, [count]);
-  const single = !!active || items.length === 1;
+  useLayoutEffect(() => {
+    window.scrollTo(0, positions.current.get(selected) ?? 0);
+  }, [selected]);
   function group(name: string) {
     const main = effort.includes(name);
     const rows = (main ? pending : items).filter((i) => i.group === name);
-    const visible = rows.filter((i) => (active ? i === active : !main || !selected || i.task.pipeline === selected));
     if (name === "Done") rows.sort((a, b) => (b.run?.updatedAt ?? 0) - (a.run?.updatedAt ?? 0));
+    const visible = rows.filter((i) => !selected || i.task.pipeline === selected);
     return (
-      <section key={name} hidden={(main || !!active) && !visible.length}>
-        <h2 hidden={!!active}>
+      <section key={name} hidden={!visible.length}>
+        <h2>
           {name} · {visible.length}
         </h2>
-        {rows.map((item, index) => {
-          const shown = visible.includes(item) && (name !== "Done" || allDone || index < 3);
+        {rows.map((item) => {
+          const shown =
+            visible.includes(item) && (name !== "Done" || allDone || visible.indexOf(item) < 3 || active === item);
           return (
-            <div key={item.key} hidden={!shown} id={item.first ? `task-${item.task.id}` : undefined} tabIndex={-1}>
+            <div key={item.key} hidden={!shown} aria-hidden={!!active && active !== item} id={item.first ? `task-${item.task.id}` : undefined} tabIndex={-1}>
               <Card
                 item={item}
-                single={single}
+                expansion={expansion}
                 visible={shown}
                 report={(message) => setErrors((old) => [...new Set([...old, message])])}
-                expansion={expansion}
+                active={active === item}
+                siblings={siblings}
+                close={() => setTarget(undefined)}
                 now={now}
-                open={main && !active ? () => openTask(item) : undefined}
+                open={openTask}
               />
             </div>
           );
         })}
-        {name === "Done" && rows.length > 3 && (
+        {name === "Done" && visible.length > 3 && (
           <button type="button" onClick={() => setAllDone(!allDone)}>
             {allDone ? "Show fewer" : "Show all"}
           </button>
@@ -421,11 +662,14 @@ export function Tasks() {
     <>
       <header>
         <strong>Software Factory{import.meta.env.MODE === "production" ? "" : ` / ${import.meta.env.MODE}`}</strong>
+        <b>{count} need you</b>
+        {sidebar.map((name) => (
+          <span key={name}>
+            {items.filter((item) => item.group === name).length} {name.toLowerCase()}
+          </span>
+        ))}
         <Alerts openAll={openAll} />
       </header>
-      <h1 ref={heading} tabIndex={-1}>
-        {active ? `Task: ${identity(active.task)}` : "Needs you"}
-      </h1>
       {queue.error && <p role="alert">{queue.error.message}</p>}
       {errors.map((message) => (
         <p role="alert" key={message}>
@@ -436,7 +680,7 @@ export function Tasks() {
         </p>
       ))}
       {queue.isPending && <p>Loading...</p>}
-      {!active && queue.data && (
+      {queue.data && (
         <Triggers
           tasks={queue.data}
           reveal={(id) => {
@@ -446,38 +690,27 @@ export function Tasks() {
           }}
         />
       )}
-      {active ? (
-        <nav aria-label="Task requests">
-          <button type="button" onClick={() => setTarget(undefined)}>
-            Back to queue
-          </button>
-          {siblings.length > 1 &&
-            siblings.map((item, index) => (
-              <button type="button" key={item.key} aria-pressed={active === item} onClick={() => openTask(item)}>
-                Question {index + 1}: {item.question?.message}
-              </button>
-            ))}
-        </nav>
-      ) : (
-        <nav aria-label="Pipelines">
-          {tabs.map((key) => {
-            const rows = pending.filter((i) => !key || i.task.pipeline === key);
-            return (
-              <button
-                type="button"
-                key={key}
-                ref={selected === key ? selectedTab : undefined}
-                aria-pressed={selected === key}
-                onClick={() => setTab(key)}
-              >
-                {key ? key.charAt(0).toUpperCase() + key.slice(1) : "All"} · {rows.length}
-                {rows[0] && <small>oldest {age(now, rows[0].since)}</small>}
-              </button>
-            );
-          })}
-        </nav>
-      )}
-      <div className={single ? "single" : "board"}>
+      <nav aria-label="Pipelines">
+        {tabs.map((key) => {
+          const rows = pending.filter((i) => !key || i.task.pipeline === key);
+          return (
+            <button
+              type="button"
+              key={key}
+              ref={selected === key ? selectedTab : undefined}
+              aria-pressed={selected === key}
+              onClick={() => {
+                positions.current.set(selected, window.scrollY);
+                setTab(key);
+              }}
+            >
+              {key ? key.charAt(0).toUpperCase() + key.slice(1) : "All"} · {rows.length}
+              {rows[0] && <small>oldest {age(now, rows[0].since)}</small>}
+            </button>
+          );
+        })}
+      </nav>
+      <div className="board">
         <div>
           {queue.data && !pending.some((i) => !selected || i.task.pipeline === selected) && (
             <p>Nothing needs you here.</p>
@@ -486,7 +719,6 @@ export function Tasks() {
         </div>
         <aside>{sidebar.map(group)}</aside>
       </div>
-      {queue.data?.length === 0 && <p>No paused Tasks</p>}
     </>
   );
 }

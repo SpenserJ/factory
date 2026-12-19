@@ -58,6 +58,7 @@ async function task(t: Parameters<typeof fixture>[0], name: string, report: obje
   const { id } = JSON.parse((await cli("queue", "--paused", "dev", "app#42", "--workspace", workspace)).stdout);
   const { page, click, shot } = await record(t, name);
   await page.goto((await cli("open", "--print")).stdout.trim());
+  await click(page.getByText("Run 1: paused"));
   await click(page.getByRole("button", { name: "Start" }));
   await page.getByRole("heading", { name: "publish: Review Draft" }).waitFor();
   return {

@@ -6,9 +6,7 @@ import { pausedTask } from "./record.ts";
 test("stop and retry a simulated Step", async (t) => {
   const { page, click, shot, workspace } = await pausedTask(t, "retry");
   await click(page.getByRole("button", { name: "Start" }));
-  await click(page.getByRole("button", { name: "Full path" }));
-  await click(page.getByText("implement: running"));
-  await click(page.getByRole("button", { name: "Session output" }));
+  await click(page.getByText("Run 1: running"));
   await page.getByText("Working now").waitFor();
   await shot("running");
   await click(page.getByRole("button", { name: "Stop Step" }));
@@ -19,6 +17,6 @@ test("stop and retry a simulated Step", async (t) => {
   await shot("stopped");
   writeFileSync(join(workspace, "finish"), "");
   await click(page.getByRole("button", { name: "Retry", exact: true }));
-  await page.getByText("implement: done").waitFor();
+  await page.getByText("Run 1: done").waitFor();
   await shot("done");
 });

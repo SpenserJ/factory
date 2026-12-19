@@ -137,6 +137,8 @@ export function decide(batch: Batch, decision: Decision): Batch {
   });
   if (decision.action === "approve" && splitApproval(batch, items) === "send-back")
     throw Error("Send back split changes for a revised Draft");
+  if (decision.action === "approve" && items.some((item) => item.note))
+    throw Error("Send back notes for a revised Draft before approval");
   return {
     items: reconcile ? batch.items : items,
     posted,

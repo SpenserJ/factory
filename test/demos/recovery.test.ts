@@ -21,15 +21,16 @@ test("move a waiting Run to its next Step", async (t) => {
   await page.goto((await cli("open", "--print")).stdout.trim());
   await page.getByText("Run 1: waiting").waitFor();
   await shot("waiting");
+  await click(page.getByText("Open Task"));
   await click(page.getByRole("button", { name: "Move to Step" }));
   await page.getByText(/Skip: implement/).waitFor();
   await page.getByLabel("Optional instructions").fill("Continue with the review");
   await shot("move-preview");
   await click(page.getByRole("button", { name: "Confirm move" }));
   await page.getByText("Run 1: done").waitFor();
-  await click(page.getByRole("button", { name: "Full path" }));
-  await page.getByText("implement: skipped").waitFor();
-  await page.getByText("review: done").waitFor();
+  await click(page.getByText("Run 1: done"));
+  await page.getByRole("button", { name: "implement: skipped" }).waitFor();
+  await page.getByRole("button", { name: "review: done" }).waitFor();
   assert.deepEqual(
     (await read("show", id)).steps.map((step: { status: string }) => step.status),
     ["skipped", "done"],
@@ -47,6 +48,7 @@ test("restart a waiting Step with a fresh Session", async (t) => {
   await page.goto((await cli("open", "--print")).stdout.trim());
   await page.getByText("Run 1: waiting").waitFor();
   const before = await read("show", id);
+  await click(page.getByText("Open Task"));
   await click(page.getByRole("button", { name: "Restart Step" }));
   await page.getByText(/Previous Sessions: copilot-/).waitFor();
   await page.getByRole("combobox", { name: "Session" }).selectOption("fresh");
@@ -57,8 +59,7 @@ test("restart a waiting Step with a fresh Session", async (t) => {
   const after = await read("show", id);
   assert.notEqual(after.steps[0].sessionId, before.steps[0].sessionId);
   assert.equal(after.steps[0].attempts[0].sessionId, before.steps[0].sessionId);
-  await click(page.getByRole("button", { name: "Full path" }));
-  await click(page.getByText("implement: done"));
+  await click(page.getByText("Run 1: done"));
   await page.getByText(/Attempt 1:/).waitFor();
   await shot("restarted");
 });
@@ -107,11 +108,12 @@ cat "$FACTORY_HOME/response"
   const { id } = JSON.parse((await cli("queue", "dev", "app#44", "--workspace", workspace)).stdout);
   const { page, click, shot } = await record(t, "recovery-check");
   await page.goto((await cli("open", "--print")).stdout.trim());
-  await page.getByText("Waiting on example/lib#17.").waitFor();
+  await click(page.getByText("Run 1: wait", { exact: true }));
+  await page.getByRole("dialog").getByText("Waiting on example/lib#17.").waitFor();
   await shot("blocked");
   reply([]);
   await click(page.getByRole("button", { name: "Check now" }));
-  await page.getByText("Run 1: done").waitFor();
+  await page.getByRole("dialog").getByText("Run 1: done").waitFor();
   const run = await read("show", id);
   assert.equal(run.steps[0].status, "done");
   await shot("cleared");

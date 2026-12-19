@@ -193,6 +193,24 @@ test("settled findings become one review with an overridable verdict and pinned 
     { path: "api.yaml", line: 10, start_line: 8, side: "LEFT", start_side: "LEFT", body: draftComment },
   ]);
   assert.doesNotMatch(preview.steps[1]!.prompt, /Dropped/);
+  const hunks = new URL(`/review-hunks/${preview.id}/${preview.runId}/${preview.generation}`, page.url()).href;
+  const gh = join(home, "gh");
+  const original = readFileSync(gh);
+  const patch = "@@ -1 +1 @@\n-old\n+new\n@@ -8,3 +8 @@\n-first\n-second\n-third\n+replacement";
+  writeFileSync(
+    gh,
+    `#!/bin/sh
+case "$4" in
+  repos/other/lib/pulls/42) echo '${preview.startingSha}' ;;
+  repos/other/lib/pulls/42/files*) printf '%s' '${JSON.stringify([[{ filename: "api.yaml", patch }]])}' ;;
+  *) exit 1 ;;
+esac
+`,
+  );
+  assert.deepEqual(await (await page.request.get(hunks)).json(), [patch.slice(patch.indexOf("@@ -8"))]);
+  writeFileSync(gh, "#!/bin/sh\necho changed\n");
+  assert.equal((await page.request.get(hunks)).status(), 409);
+  writeFileSync(gh, original);
   await cli("stop");
   await open();
   assert.deepEqual((await show()).batch?.items[0], item);

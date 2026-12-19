@@ -12,12 +12,13 @@ test("Cancel Run leaves one Task with read-only history after re-queue", async (
   const page = await (await browserContext(t)).newPage();
   page.setDefaultTimeout(5000);
   await page.goto((await cli("open", "--print")).stdout.trim());
+  await page.getByText("Run 1: running").click();
   await page.getByRole("button", { name: "Cancel Run" }).click();
-  await page.getByText("Run 1: cancelled").waitFor();
+  await page.getByRole("dialog").getByText("Run 1: cancelled").waitFor();
   await cli("queue", "dev", "app#1");
-  await page.getByText("Run 2: running").waitFor();
+  await page.getByText("Run 2: running").click();
   await page.getByText("Run 1: cancelled").click();
-  assert.equal(await page.getByRole("article").count(), 1);
+  assert.equal(await page.locator("article").count(), 1);
   assert.equal(await page.getByRole("button", { name: "Cancel Run" }).count(), 1);
 });
 
@@ -33,7 +34,9 @@ test("a delayed Stop Step cannot interrupt a fresh retry", async (t) => {
     await cli("retry", id);
     await route.continue();
   });
-  await page.getByRole("button", { name: "Stop Step" }).click();
+  await page.getByText("Run 1: running").click();
+  await Promise.all([page.waitForResponse("**/stop-step/**"), page.getByRole("button", { name: "Stop Step" }).click()]);
+  if (!(await page.getByRole("dialog").count())) await page.getByText("Run 1: running").click();
   await page
     .getByRole("alert")
     .filter({ hasText: /attempt changed/i })
@@ -48,9 +51,7 @@ test("Stop Step, Retry and Clear keep earlier attempts separate from fresh outpu
   const page = await (await browserContext(t)).newPage();
   page.setDefaultTimeout(5000);
   await page.goto((await cli("open", "--print")).stdout.trim());
-  await page.getByRole("button", { name: "Full path" }).click();
-  await page.getByText("implement: running").click();
-  await page.getByRole("button", { name: "Session output" }).click();
+  await page.getByText("Run 1: running").click();
   await page.getByText("Working now").waitFor();
   await page.getByRole("button", { name: "Stop Step" }).click();
   await page
@@ -59,10 +60,11 @@ test("Stop Step, Retry and Clear keep earlier attempts separate from fresh outpu
     .waitFor();
   writeFileSync(join(workspace, "finish"), "blocked");
   await page.getByRole("button", { name: "Retry", exact: true }).click();
-  await page.getByText("implement: blocked").waitFor();
+  await page.getByText("implement is blocked").waitFor();
+  await page.getByText("Open Task").click();
   writeFileSync(join(workspace, "finish"), "");
   await page.getByRole("button", { name: "Clear" }).click();
-  await page.getByText("implement: done").click();
+  await page.getByText("Run 1: done").click();
   await page.getByRole("button", { name: "Session output" }).click();
   await page.getByText("Read blocked Handoff", { exact: true }).waitFor();
   await page.getByText("Attempt 1: failed").waitFor();
