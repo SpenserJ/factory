@@ -8,6 +8,7 @@ import { Tasks } from "./tasks.tsx";
 
 afterEach(() => {
   cleanup();
+  history.replaceState(null, "");
   client.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -849,6 +850,19 @@ test("orders by effort and age, preserving ties and putting unknown ages last wi
   expect(screen.getAllByRole("button", { name: "Merge" })).toHaveLength(1);
 });
 
+test("browser Back returns from sibling requests to the filtered queue in one step", async () => {
+  const { user } = await queue([review, dev]);
+  const filter = () => screen.getByRole("button", { name: /Review · 2/ });
+  await user.click(filter());
+  await user.click(screen.getByText("Question · 10m"));
+  await user.click(screen.getByRole("button", { name: "Question 1: First reviewer" }));
+  history.back();
+  await waitFor(() => expect(filter().getAttribute("aria-pressed")).toBe("true"));
+  expect(screen.queryByRole("heading", { name: "Implementation" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: /Dev · 1/ }));
+  expect(screen.getByRole("heading", { name: "Implementation" })).toBeDefined();
+});
+
 test("opens the exact request from a row or button and keeps sibling replies independent", async () => {
   const { user, posts } = await queue([review, dev]);
   const button = (name: string) => screen.getByRole("button", { name });
@@ -863,7 +877,7 @@ test("opens the exact request from a row or button and keeps sibling replies ind
   await user.click(button("Question 1: First reviewer"));
   await user.type(screen.getByRole("textbox", { name: "A" }), "First reply");
   await user.click(button("Back to queue"));
-  expect(document.activeElement).toBe(screen.getByRole("button", { name: /All · 3/ }));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: /All · 3/ })));
   await user.click(screen.getByText("Question · 10m"));
   expect(screen.getByRole("textbox")).toHaveProperty("value", "Later reply");
   await user.click(button("Preview reply"));
