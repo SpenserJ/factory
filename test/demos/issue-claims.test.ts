@@ -111,7 +111,7 @@ test("a successful Run claims an eligible issue and queues its dev Task", async 
     (list) => list[0]?.result === "accepted",
   );
   assert.equal(activation.result, "accepted");
-  await page.getByText("example/app#43").waitFor();
+  await page.getByText("dev · example/app#43", { exact: true }).waitFor();
   const [settledActivation] = (await read("triggers")).activations;
   assert.equal(settledActivation.result, "accepted");
   assert.equal(settledActivation.items[0].claim.state, "verified");
@@ -120,7 +120,7 @@ test("a successful Run claims an eligible issue and queues its dev Task", async 
     true,
   );
   await page.reload();
-  await page.getByText("example/app#43").waitFor();
+  await page.getByText("dev · example/app#43", { exact: true }).waitFor();
   await shot("queued");
 });
 
@@ -139,6 +139,6 @@ test("wait-for-one claims an issue after it becomes eligible", async (t) => {
     (list) => list[0]?.result === "accepted",
   );
   await page.reload();
-  await page.getByText("example/app#43").waitFor();
+  await page.getByText("dev · example/app#43", { exact: true }).waitFor();
   await shot("queued");
 });

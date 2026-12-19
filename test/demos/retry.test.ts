@@ -15,7 +15,7 @@ test("stop and retry a simulated Step", async (t) => {
     .waitFor();
   await shot("stopped");
   writeFileSync(join(workspace, "finish"), "");
-  await click(page.getByRole("button", { name: "Retry" }));
+  await click(page.getByRole("button", { name: "Retry", exact: true }));
   await page.getByText("implement: done").waitFor();
   await shot("done");
 });

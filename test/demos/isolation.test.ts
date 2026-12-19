@@ -16,7 +16,7 @@ test("stopping the development preview leaves the other Session running", async 
   await shot("running");
   await page.goto(login);
   await page.getByText("Software Factory / dev").waitFor();
-  await page.getByText("example/app#1").waitFor();
+  await page.getByText("dev · example/app#1", { exact: true }).waitFor();
   await shot("preview");
   await dev.cli("stop");
   await page.goto(dashboard);

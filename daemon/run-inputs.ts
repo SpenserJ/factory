@@ -36,6 +36,19 @@ function postingOutcomes(source: RunStep, steps: RunStep[]) {
   });
 }
 
+export function resolvePaused(record: RequestRecord, config: ReturnType<typeof loadConfig>) {
+  const pipeline = config.pipelines[record.pipeline];
+  if (!pipeline) throw Error(`Unknown Pipeline: ${record.pipeline}`);
+  const args = Object.entries(pipeline.params).map(([name, param]) => {
+    const value = record.params[name] ?? "";
+    return param.type === "pr" && value ? `https://github.com/${value.replace("#", "/pull/")}` : value;
+  });
+  const resolved = resolveRequest(config, record.pipeline, args, record.inputsSnapshotted);
+  if (resolved.wayfinder !== record.wayfinder) throw Error("Wayfinder configuration changed");
+  if (JSON.stringify(resolved.key) !== JSON.stringify(record.key)) throw Error("Pipeline key changed");
+  return resolved;
+}
+
 export async function runInputs(
   record: RequestRecord | Run,
   path: string | undefined,
@@ -56,16 +69,8 @@ export async function runInputs(
   }
 
   const config = loadConfig();
-  const pipeline = config.pipelines[record.pipeline];
-  if (!pipeline) throw Error(`Unknown Pipeline: ${record.pipeline}`);
-  const args = Object.entries(pipeline.params).map(([name, param]) => {
-    const value = record.params[name] ?? "";
-    return param.type === "pr" && value ? `https://github.com/${value.replace("#", "/pull/")}` : value;
-  });
-  const resolved = resolveRequest(config, record.pipeline, args, record.inputsSnapshotted);
-  if (resolved.wayfinder !== record.wayfinder) throw Error("Wayfinder configuration changed");
-  const { repos, steps, reviewTarget, brief, key } = resolved;
-  if (JSON.stringify(key) !== JSON.stringify(record.key)) throw Error("Pipeline key changed");
+  const resolved = resolvePaused(record, config);
+  const { repos, steps, reviewTarget, brief } = resolved;
   if (!steps?.length) throw Error("Kickoff requires at least one top-level Step and only supported dev review groups");
   if (!record.pulls && record.workspaceOwnership === "factory" && !last)
     throw Error("Original Workspace PR inputs unknown. Remove the paused request and requeue.");

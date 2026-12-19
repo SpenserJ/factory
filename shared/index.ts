@@ -1,3 +1,4 @@
+export { sourcePath, type Source, type SourceText, type TaskContext } from "./sources.ts";
 export { parseConfig, resolveRequest, triggerRequest, reactionEvent } from "./pipelines.ts";
 export {
   checkable,
