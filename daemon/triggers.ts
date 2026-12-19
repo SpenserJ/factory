@@ -7,7 +7,7 @@ import { configPath, loadConfig } from "@factory/shared/local";
 import { z } from "zod";
 import type { createTasks } from "./tasks.ts";
 import { retryAt } from "./blockers.ts";
-import { currentIssue, eligibleIssue, issues, soleAssignee, user } from "./claims.ts";
+import { currentIssue, eligibleIssue, holdsClaim, issues, soleAssignee, user } from "./claims.ts";
 import { backoff, CheckError, schedule as check, waitUntil } from "./scheduler.ts";
 import { createSchedules } from "./schedules.ts";
 import { pullIdentity, sameRepository } from "./workspace.ts";
@@ -161,7 +161,11 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
   function observe(run: Run) {
     try {
       const config = loadConfig();
-      reconcile(config);
+      try {
+        reconcile(config);
+      } catch (error) {
+        console.error(error);
+      }
       for (const [trigger, rule] of Object.entries(config.triggers)) {
         const { source } = rule;
         if (
@@ -358,15 +362,7 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
     return entries().some(
       ({ a: other }) =>
         other.rule.repo === a.rule.repo &&
-        other.items?.some(
-          (item) =>
-            item !== except &&
-            item.selection === number &&
-            item.claim &&
-            !item.task &&
-            item.claim.state !== "released" &&
-            item.claim.state !== "rejected",
-        ),
+        other.items?.some((item) => item !== except && item.selection === number && holdsClaim(item)),
     );
   }
 
@@ -717,6 +713,11 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
     schedule();
   }
 
+  function overlaps(a: Activation) {
+    const active = a.scheduledAt !== undefined && calendar.pending(a.trigger);
+    return active && active !== a;
+  }
+
   const resolving = new Set<string>();
   async function resolveClaim(run: Run | undefined, a: Activation, item: Item, action: string) {
     const { claim, selection: number } = item;
@@ -767,6 +768,8 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
         }
       }
       refresh();
+      if (action === "confirm" && !cancelled() && overlaps(a))
+        throw Error("Ownership verified. Retry after the other scheduled Activation finishes");
       reset(item);
       if (action !== "confirm" || cancelled()) item.result = "skipped";
       if (!cancelled()) {
@@ -805,6 +808,7 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
     else if (action === "retry") {
       if (a.result !== "failed" && !(a.result === "pending" && a.items?.some((item) => item.result === "failed")))
         return "No failed work for this Activation";
+      if (overlaps(a)) return "Retry after the other scheduled Activation finishes";
       const failed = a.items?.filter(
         (item) => item.result === "failed" && item.claim?.state !== "uncertain" && !resolving.has(item.id),
       );

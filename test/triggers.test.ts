@@ -1014,6 +1014,68 @@ test("restart reconciles the exact Task during interrupted kickoff", async (t) =
 
 const everyMinute = { cron: "* * * * *", timeZone: "UTC" };
 
+test("a failed scheduled wait can retry only after its successor settles", async (t) => {
+  const { enable, time, get, file, inspect, cli, activations } = searches(t);
+  enable({ next: { ...waiting, source: everyMinute } });
+  await get("triggers");
+  writeFileSync(file("failure"), "HTTP/2.0 401 Unauthorized\r\n\r\n{}");
+  time(60);
+  const [failed] = await activations(1);
+  assert.equal(failed?.result, "failed");
+  unlinkSync(file("failure"));
+  time(120);
+  const [, active] = await inspect((list) => list[1]?.poll?.result === "empty");
+  await assert.rejects(cli("triggers", "retry", failed.id), /other scheduled Activation/);
+  await get("triggers", "cancel", active!.id);
+  await get("triggers", "retry", failed.id);
+  await inspect(([a]) => a?.id === failed.id && a.poll?.result === "empty");
+});
+
+test("confirming an older Claim verifies ownership without overlapping a scheduled wait", async (t) => {
+  const { enable, time, respond, get, cli, activations, inspect } = searches(t);
+  enable({ next: { ...implementation, selection: "wait-for-one", source: everyMinute } });
+  respond([[leaf(2)]], {}, { 2: { offline: true } });
+  await get("triggers");
+  time(60);
+  const [failed] = await activations(1);
+  assert.equal(failed?.items?.[0]?.claim?.state, "uncertain");
+  time(120);
+  const [, active] = await inspect((list) => list[1]?.poll?.result === "empty");
+  await assert.rejects(cli("triggers", "confirm", failed.id), /Ownership verified/);
+  const [verified] = (await get("triggers")).activations;
+  assert.equal(verified.items[0].claim.state, "verified");
+  assert.equal(verified.result, "failed");
+  await get("triggers", "cancel", active!.id);
+  await get("triggers", "retry", failed.id);
+  assert.equal((await activations(2))[0]?.result, "accepted");
+});
+
+test("scheduled history expires old failures but retains unresolved Claims across restart", async (t) => {
+  const { enable, time, respond, get, file, cli, activations, inspect } = searches(t);
+  enable({ next: { ...implementation, source: everyMinute } });
+  respond([[leaf(2)]], {}, { 2: { offline: true } });
+  await get("triggers");
+  time(60);
+  const [failed] = await activations(1);
+  assert.equal(failed?.items?.[0]?.claim?.state, "uncertain");
+  await cli("stop");
+  const path = file("schedules.json");
+  const state = JSON.parse(readFileSync(path, "utf8"));
+  for (let i = 2; i <= 101; i++)
+    state.activations.push({ ...failed, items: undefined, id: crypto.randomUUID(), scheduledAt: epoch + i * 60000 });
+  state.schedules.next.nextCheck = epoch + 102 * 60000;
+  writeFileSync(path, JSON.stringify(state));
+  respond([[]]);
+  time(102 * 60);
+  const list = await inspect((items) => items.at(-1)?.result === "empty");
+  assert.equal(list.length, 101);
+  assert.equal(list[1]?.scheduledAt, epoch + 3 * 60000);
+  await cli("stop");
+  assert.deepEqual((await get("triggers")).activations, list);
+  await get("triggers", "reject", failed.items[0].id);
+  assert.deepEqual((await get("triggers")).activations, list.slice(1));
+});
+
 test("daily cron starts at the next match and restores only the latest missed occurrence", async (t) => {
   const { enable, time, get, respond, activations, cli, scans } = searches(t);
   enable({ morning: { ...rule, source: { cron: "0 3 * * *", timeZone: "America/New_York" }, take: "all" } });

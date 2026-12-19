@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { cronMatch, scheduled, type Activation } from "@factory/shared";
 import { home } from "@factory/shared/local";
 import { z } from "zod";
+import { holdsClaim } from "./claims.ts";
 import { waitUntil } from "./scheduler.ts";
 import { replace } from "./tasks.ts";
 
@@ -20,7 +21,19 @@ export function createSchedules(signal: AbortSignal, refresh: () => void) {
   const { schedules, activations } = data;
   let timer: { controller: AbortController; at: number } | undefined;
 
+  function pending(name: string) {
+    return activations.find((a) => a.trigger === name && a.result === "pending");
+  }
+
   function save(a?: Activation) {
+    if (a && a.result !== "pending") {
+      let finished = 0;
+      for (let i = activations.length - 1; i >= 0; i--) {
+        const entry = activations[i]!;
+        if (entry.trigger !== a.trigger || entry.result === "pending" || entry.items?.some(holdsClaim)) continue;
+        if (++finished > 100) activations.splice(i, 1);
+      }
+    }
     // The poll can settle before the timer callback runs for a coincident tick.
     if (a?.rule.selection && a.result !== "pending") {
       const cursor = schedules[a.trigger];
@@ -54,10 +67,10 @@ export function createSchedules(signal: AbortSignal, refresh: () => void) {
         schedules[name] = current;
         changed = true;
       } else if (current.nextCheck <= now) {
-        const pending = activations.find((a) => a.trigger === name && a.result === "pending");
+        const active = pending(name);
         // A batch keeps its overdue deadline until it settles. A wait consumes ticks without polling.
-        if (pending && !pending.rule.selection) continue;
-        if (!pending) activations.push(fire(name, cronMatch(cron, timeZone, now, "latest")));
+        if (active && !active.rule.selection) continue;
+        if (!active) activations.push(fire(name, cronMatch(cron, timeZone, now, "latest")));
         current.nextCheck = cronMatch(cron, timeZone, now, "next");
         changed = true;
       }
@@ -85,5 +98,5 @@ export function createSchedules(signal: AbortSignal, refresh: () => void) {
     }
     return activations.length !== before;
   }
-  return { schedules, activations, save, update };
+  return { schedules, activations, pending, save, update };
 }
