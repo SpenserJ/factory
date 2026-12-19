@@ -99,6 +99,115 @@ const failure = {
   remainingHolds: [{ kind: "gate" }, { kind: "wait" }],
 };
 
+test("Full path groups only verified reviews and retains only unchanged Step attempts", async () => {
+  const run = {
+    ...failure,
+    steps: failure.steps.map((step) => ({ ...step, sessionId: step.name, attempts: [] as object[] })),
+  };
+  const tasks = [
+    run,
+    {
+      ...review,
+      questions: [],
+      status: "running",
+      steps: [
+        { name: "a", status: "done" },
+        { name: "b", status: "done" },
+      ],
+    },
+  ];
+  const { user } = await queue(tasks);
+  const button = (name: string | RegExp) => screen.getByRole("button", { name });
+  expect(screen.queryByRole("list", { name: "Pipeline" })).toBeNull();
+  await user.click(screen.getAllByRole("button", { name: "Full path" })[0]!);
+  const path = () => within(screen.getAllByRole("list", { name: "Pipeline" })[0]!);
+  expect(path().getByText("Parallel reviews")).toBeDefined();
+  await user.click(button("code-review: failed"));
+  await user.click(button("my-code-review: done"));
+  await user.click(button("Open Task"));
+  expect(button("code-review: failed").getAttribute("aria-expanded")).toBe("true");
+  await user.click(button("Back to queue"));
+  await user.click(button(/^Review ·/));
+  await user.click(button("Full path"));
+  expect(path().queryByText("Parallel reviews")).toBeNull();
+  await user.click(button("Earlier decisions"));
+  expect(screen.getByText("No recorded decisions")).toBeDefined();
+  await user.click(button(/^All ·/));
+  run.generation++;
+  run.steps[2]!.attempts.push({ status: "failed" });
+  await refresh();
+  await waitFor(() => expect(button("code-review: failed").getAttribute("aria-expanded")).toBe("false"));
+  expect(button("my-code-review: done").getAttribute("aria-expanded")).toBe("true");
+  run.runId = "replacement";
+  await refresh();
+  await waitFor(() => expect(screen.queryByRole("button", { name: "my-code-review: done" })).toBeNull());
+});
+
+test("Earlier decisions opens the matching Step with formatted evidence and exact source", async () => {
+  const handoff =
+    "---\nstatus: done\nproduced: []\n---\n## Produced\n[Change](https://example.org)\n## Decisions and why\n**Keep** `x`\n\n```ts\n## Open items\n  x < y\n```\n## Open items\n- Check again";
+  const { user } = await queue([
+    {
+      ...dev,
+      step: "review",
+      steps: [
+        { name: "prepare", status: "done", handoff },
+        { name: "missing", status: "skipped" },
+        { name: "review", status: "waiting" },
+      ],
+    },
+  ]);
+  expect(screen.queryByText("Keep")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Earlier decisions" }));
+  expect(screen.getAllByRole("strong").map((text) => text.textContent)).toContain("Keep");
+  expect(screen.getByText(/x < y/).textContent).toContain("## Open items\n  x < y");
+  expect(screen.queryByText("Check again")).toBeNull();
+  await user.click(screen.getByRole("link", { name: "prepare" }));
+  const step = within(screen.getByRole("region", { name: "prepare" }));
+  expect(step.getByText("Keep")).toBeDefined();
+  await user.click(step.getByRole("button", { name: "Full Handoff" }));
+  expect(step.getByRole("link", { name: "Change" }).getAttribute("href")).toBe("https://example.org");
+  expect(step.getByText("Check again")).toBeDefined();
+  await user.click(step.getByText("Source text"));
+  expect(step.getByText((_, el) => el?.textContent === handoff)).toBeDefined();
+  await user.click(screen.getByRole("button", { name: "missing: skipped" }));
+  expect(within(screen.getByRole("region", { name: "missing" })).queryByText("Full Handoff")).toBeNull();
+});
+
+test("Session output preserves event order, hides tools and rejects mismatched evidence", async () => {
+  const steps = [
+    { name: "inspect", status: "done", sessionId: "a" },
+    { name: "check", status: "running", sessionId: "b" },
+  ];
+  const run = { ...dev, generation: 3, steps };
+  const { user } = await queue([run], undefined, undefined, {
+    ...run,
+    steps: steps.map((step) => ({
+      ...step,
+      sessionId: "a",
+      output: "Unfiltered",
+      diffs: [],
+      sessionEvents: [
+        { id: "1", kind: "assistant", text: "Before" },
+        { id: "2", kind: "tool", text: "Read files" },
+        { id: "3", kind: "assistant", text: "After" },
+      ],
+    })),
+  });
+  const click = (name: string) => user.click(screen.getByRole("button", { name }));
+  await click("Full path");
+  await click("check: running");
+  await click("inspect: done");
+  await user.click(await screen.findByRole("button", { name: "Session output" }));
+  expect(within(screen.getByRole("region", { name: "check" })).getByText("Session output unavailable")).toBeDefined();
+  expect(screen.queryByText("Read files")).toBeNull();
+  await click("Tool activity");
+  expect(screen.getByRole("region", { name: "Session output" }).textContent).toMatch(/Before.*Read files.*After/);
+  expect(screen.queryByText("Unfiltered")).toBeNull();
+  await click("Open Task");
+  expect(screen.getByText("After")).toBeDefined();
+});
+
 test("shows the review pair and actual Retry scope before expanding either view", async () => {
   const { user, posts } = await queue([failure, { ...review, status: "running", questions: [] }], undefined, () =>
     Response.json("Step attempt changed. Refresh and try again.", { status: 409 }),
@@ -181,7 +290,10 @@ test("a failed Session summarizes Open items without dumping the Handoff into th
   expect(screen.getByRole("alert", { name: "code-review" }).textContent).toBe("Missing approval");
   await user.click(screen.getByRole("button", { name: "Context" }));
   expect(screen.getAllByText("Missing approval")).toHaveLength(1);
-  expect(screen.getByText(/More context/).textContent).toBe(handoff);
+  await user.click(screen.getByRole("button", { name: "Full path" }));
+  await user.click(screen.getByRole("button", { name: "code-review: failed" }));
+  await user.click(screen.getByRole("button", { name: "Full Handoff" }));
+  expect(screen.getByText("Missing approval More context")).toBeDefined();
 });
 
 test("Retry does not promise a new Session when all posts are already confirmed", async () => {
@@ -774,7 +886,7 @@ test("opens the exact request from a row or button and keeps sibling replies ind
   await user.click(later.getByRole("button", { name: "Open Task" }));
   expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
   expect(screen.getByRole("heading", { name: "Second reviewer" })).toBeDefined();
-  expect(screen.getAllByRole("list", { name: "Pipeline" })).toHaveLength(1);
+  expect(screen.getByRole("button", { name: "Full path" }).getAttribute("aria-expanded")).toBe("false");
   expect(screen.queryByRole("textbox", { name: "A" })).toBeNull();
   await user.click(button("Question 1: First reviewer"));
   await user.type(screen.getByRole("textbox", { name: "A" }), "First reply");

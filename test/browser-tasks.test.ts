@@ -52,7 +52,9 @@ test("Task detail previews a move during a Question and hides recovery after suc
   await page.getByLabel("Optional instructions").fill("Check local edits");
   await button("Confirm move").click();
   await page.getByText("Run 1: done").waitFor();
-  await page.getByText(/implement \(skipped\).*review \(done\)/).waitFor();
+  await button("Full path").click();
+  await button("implement: skipped").waitFor();
+  await button("review: done").waitFor();
   assert.equal(await button("Restart Step").count(), 0);
 });
 
@@ -65,6 +67,9 @@ for (const scenario of ["redirected", "dirty"]) {
     page.setDefaultTimeout(5000);
     await page.goto((await cli("open", "--print")).stdout.trim());
     const button = (name: string) => page.getByRole("button", { name, exact: true });
+    await button("Full path").click();
+    await button("implement: running").click();
+    await button("Session output").click();
     await page.getByText("Working now").waitFor();
     writeFileSync(join(workspace, "finish"), "");
     if (scenario === "dirty") {
@@ -139,6 +144,9 @@ test("browser Start reports setup errors, then streams the Step through its Hand
     .waitFor();
   await path.fill(workspace);
   await page.getByRole("button", { name: "Start" }).click();
+  await page.getByRole("button", { name: "Full path" }).click();
+  await page.getByText("implement: running").click();
+  await page.getByRole("button", { name: "Session output" }).click();
   await page.getByText("Working now").waitFor();
   await page.route("**/runs/*", (route) => route.abort());
   writeFileSync(join(workspace, "continue"), "");

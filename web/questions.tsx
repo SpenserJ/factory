@@ -7,7 +7,7 @@ import { outputQuery } from "./output.ts";
 type Events = NonNullable<Question["context"]>["events"];
 type Source = Pick<Run, "id" | "runId" | "generation" | "steps">;
 
-function Exchange({ events }: { events: Events }) {
+export function Exchange({ events }: { events: Events }) {
   const groups: Events[] = [];
   for (const event of events) {
     const last = groups.at(-1);
@@ -52,10 +52,9 @@ function Disclosure({ label, children }: { label: string; children: React.ReactN
 }
 
 function RawOutput({ id, context }: { id: string; context: NonNullable<Question["context"]> }) {
-  // Live Step appends have no Session ID. Read a Session-filtered snapshot instead.
   const result = useQuery({
     queryKey: ["session-output", id, context.runId, context.generation, context.step, context.position],
-    queryFn: outputQuery(id, context.generation).queryFn,
+    queryFn: outputQuery(id, context.generation, context.runId).queryFn,
   });
   if (result.isPending) return <p>Loading...</p>;
   if (result.error) return <p role="alert">{result.error.message}</p>;

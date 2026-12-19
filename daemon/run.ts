@@ -130,7 +130,14 @@ export async function prepare(
   record: RequestRecord | Run,
   path: string | undefined,
   signal: AbortSignal,
-  notify: (step: string, attempt: number, offset: number, text: string) => void,
+  notify: (chunk: {
+    runId: string;
+    sessionId: string;
+    step: string;
+    attempt: number;
+    offset: number;
+    text: string;
+  }) => void,
   publish: (run: Run) => void,
   created: (workspace: string) => void,
   last?: Run,
@@ -430,12 +437,12 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
           if (text) record("assistant", text);
           if (update.sessionUpdate === "tool_call") record("tool", update.title);
         }
-        if (changes(event).length) notify(step.name, attempt, offset, "");
+        if (text || changes(event).length || update.sessionUpdate === "tool_call")
+          notify({ runId, sessionId: event.sessionId, step: step.name, attempt, offset, text });
         if (text) {
           const last = transcript.at(-1);
           if (last?.role === "Agent") last.text += text;
           else transcript.push({ role: "Agent", text });
-          notify(step.name, attempt, offset, text);
         }
         offset += text.length;
       },
@@ -741,19 +748,27 @@ function readHandoff(path: string) {
 function outputFor(log: string, sessionId?: string) {
   let output = "";
   let sessionOutput = "";
+  const sessionEvents: { id: string; kind: "assistant" | "tool"; text: string }[] = [];
   const diffs: ReturnType<typeof changes> = [];
   if (!existsSync(log)) return { output, diffs };
   for (const line of readFileSync(log, "utf8").split("\n")) {
     if (!line) continue;
-    const event = JSON.parse(line);
+    const event: SessionNotification = JSON.parse(line);
     const text = outputText(event);
     output += text;
-    if (event.sessionId === sessionId) sessionOutput += text;
+    if (sessionId && event.sessionId === sessionId) {
+      sessionOutput += text;
+      const id = String(sessionEvents.length);
+      if (text) sessionEvents.push({ id, kind: "assistant", text });
+      if (event.update.sessionUpdate === "tool_call")
+        sessionEvents.push({ id, kind: "tool", text: event.update.title });
+    }
     diffs.push(...changes(event));
   }
   return {
     output,
     diffs,
+    sessionEvents,
     sessionOutput: sessionId && sessionOutput.length !== output.length ? sessionOutput : undefined,
   };
 }

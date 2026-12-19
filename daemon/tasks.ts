@@ -439,7 +439,7 @@ export function createTasks(
         record,
         last?.workspace ?? (owned ? undefined : (path ?? undefined)),
         signal,
-        (step, attempt, offset, text) => notify(JSON.stringify({ id: record.id, step, attempt, offset, text })),
+        (chunk) => notify(JSON.stringify({ id: record.id, ...chunk })),
         saveRun,
         (workspace) => {
           record.workspace = workspace;
