@@ -11,8 +11,9 @@ type Inspection = {
   errors: { sourceRun: string; error: string }[];
 };
 
-function when(at: number) {
-  return <time dateTime={new Date(at).toISOString()}>{new Date(at).toLocaleString()}</time>;
+function when(at: number, timeZone?: string) {
+  const date = new Date(at);
+  return <time dateTime={date.toISOString()}>{date.toLocaleString(undefined, { timeZone })}</time>;
 }
 
 function selection(rule: Activation["rule"]) {
@@ -61,7 +62,7 @@ export function Triggers({ tasks, reveal }: Props) {
   function activation(a: Activation) {
     const items = a.items ?? [];
     const accepted = items.filter((item) => item.task).length;
-    const partial = accepted > 0 && accepted < items.length;
+    const partial = accepted > 0 && a.result === "failed";
     const active = a.result === "pending" || a.result === "failed";
     const overlap = a.scheduledAt !== undefined && a.result === "failed" && pendingSchedules.has(a.trigger);
     const retry = a.items
@@ -158,7 +159,7 @@ export function Triggers({ tasks, reveal }: Props) {
                 {schedule && (
                   <>
                     {" "}
-                    ({schedule.timeZone}) · Next occurrence: {when(schedule.nextCheck)}
+                    ({schedule.timeZone}) · Next occurrence: {when(schedule.nextCheck, schedule.timeZone)}
                   </>
                 )}
               </div>

@@ -945,7 +945,7 @@ test("daily cron starts at the next match and restores only the latest missed oc
 
 test("every other hour fires without CLI traffic and a slow scan gets one fresh catch-up", async (t) => {
   const { enable, time, get, file, scans, respond, activations } = searches(t);
-  enable({ next: { ...rule, take: 2, source: { cron: "0 */2 * * *", timeZone: "UTC" } } });
+  enable({ next: { ...rule, source: { cron: "0 */2 * * *", timeZone: "UTC" } } });
   const tick = 7200;
   assert.equal((await get("triggers")).schedules.next.nextCheck, epoch + tick * 1000);
   writeFileSync(file("hold-list"), "");
@@ -960,13 +960,24 @@ test("every other hour fires without CLI traffic and a slow scan gets one fresh 
   assert.equal(first?.scheduledAt, epoch + tick * 1000);
   assert.equal(first.result, "empty");
   assert.equal(second?.scheduledAt, epoch + 4 * tick * 1000);
+  assert.equal(second.items?.length, 1);
+  assert.equal((await get("show", second.task!)).params.change, "other/lib#7");
+  assert.equal(scans(), 2);
+});
+
+test("a scheduled take-two queues only the two oldest eligible PRs", async (t) => {
+  const { enable, time, get, respond, activations } = searches(t);
+  enable({ next: { ...rule, take: 2, source: everyMinute } });
+  await get("triggers");
+  respond([[pull(9), pull(8), pull(7)]]);
+  time(60);
+  const [batch] = await activations(1);
   assert.deepEqual(
-    second.items?.map((item) => item.selection),
+    batch?.items?.map((item) => item.selection),
     [7, 8],
   );
-  for (const item of second.items!)
+  for (const item of batch!.items!)
     assert.equal((await get("show", item.task!)).params.change, `other/lib#${item.selection}`);
-  assert.equal(scans(), 2);
 });
 
 test("cron resolves gaps to the jump and repeated times to the first occurrence only", async (t) => {

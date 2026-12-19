@@ -36,10 +36,28 @@ test("cancel a waiting search without advancing the competing blocker Wait", asy
   assert.equal((await read("show", blocked.id)).status, "wait");
 });
 
+test("pending and skipped PRs do not turn an accepted Task into a partial failure", async (t) => {
+  const context = searches(t);
+  const { enable, respond, start, inspect, time, activations } = context;
+  enable({ next: { ...rule, take: 2 } });
+  const pages = [[pull(1), pull(2)]];
+  respond(pages, {}, { 2: { status: 503 } });
+  await start();
+  await inspect(([a]) => !!a?.items?.[1]?.nextCheck);
+  const page = await dashboard(t, context);
+  await page.getByText(/next · pending · 1\/2 accepted/).waitFor();
+  respond(pages, {}, { 2: { ...pull(2), state: "closed" } });
+  time(300);
+  const [done] = await activations(1);
+  assert.equal(done?.items?.[1]?.result, "skipped");
+  await page.getByText(/next · accepted · 1\/2 accepted/).waitFor();
+});
+
 test("scheduled partial batch after restart retries only failed PRs and links accepted Tasks", async (t) => {
   const context = searches(t);
   const { enable, get, time, respond, activations, cli } = context;
-  enable({ morning: { ...rule, source: { cron: "* * * * *" }, take: 2 } });
+  const timeZone = "Asia/Kathmandu";
+  enable({ morning: { ...rule, source: { cron: "* * * * *", timeZone }, take: 2 } });
   await get("triggers");
   const pages = [[pull(1), pull(2), pull(3)]];
   respond(pages, {}, { 2: { status: 422 } });
@@ -48,6 +66,13 @@ test("scheduled partial batch after restart retries only failed PRs and links ac
   await cli("stop");
   const page = await dashboard(t, context);
   await page.getByText(/morning · failed · partial success/).click();
+  const { nextCheck } = (await get("triggers")).schedules.morning;
+  const occurrence = page.locator(`time[datetime="${new Date(nextCheck).toISOString()}"]`);
+  const expected = await page.evaluate(({ at, zone }) => new Date(at).toLocaleString(undefined, { timeZone: zone }), {
+    at: nextCheck,
+    zone: timeZone,
+  });
+  assert.equal(await occurrence.textContent(), expected);
   await page.locator(`time[datetime="${new Date(a!.scheduledAt!).toISOString()}"]`).waitFor();
   await page.getByText(a!.items![1]!.error!, { exact: true }).waitFor();
   respond(pages);
