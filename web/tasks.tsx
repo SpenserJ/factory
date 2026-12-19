@@ -4,6 +4,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { handoffSummary, needs, pendingGate, type RequestRecord, type Run } from "@factory/shared";
 import { client, queryKey, refresh, request } from "./client.ts";
 import { Alerts } from "./alerts.tsx";
+import { Triggers } from "./triggers.tsx";
 import { FindingsGate, Gate } from "./gate.tsx";
 import { QuestionCard } from "./questions.tsx";
 import { Flowchart, StepProgress } from "./pipeline.tsx";
@@ -52,7 +53,7 @@ const sidebar = ["Running", "Waiting", "Done"];
 function classify(task: Task) {
   const run = "status" in task ? task : undefined;
   const requests = run ? needs(run) : [];
-  return (requests.length ? requests : [undefined]).map((need) => {
+  return (requests.length ? requests : [undefined]).map((need, index) => {
     const kind = need?.kind;
     const merge =
       kind === "Gate" &&
@@ -76,7 +77,7 @@ function classify(task: Task) {
     const since = need ? (run?.waitingSince?.[need.id] ?? Infinity) : Infinity;
     const key = JSON.stringify([task.id, run?.runId, task.number, need?.id]);
     const question = need?.kind === "Question" ? run?.questions?.find((q) => q.id === need.id) : undefined;
-    return { task, run, kind, group, since, key, question, merge };
+    return { task, run, kind, group, since, key, question, merge, first: index === 0 };
   });
 }
 
@@ -415,7 +416,7 @@ export function Tasks() {
         {rows.map((item, index) => {
           const shown = visible.includes(item) && (name !== "Done" || allDone || index < 3);
           return (
-            <div key={item.key} hidden={!shown}>
+            <div key={item.key} hidden={!shown} id={item.first ? `task-${item.task.id}` : undefined} tabIndex={-1}>
               <Card
                 item={item}
                 visible={shown}
@@ -454,6 +455,16 @@ export function Tasks() {
         </p>
       ))}
       {queue.isPending && <p>Loading...</p>}
+      {!active && queue.data && (
+        <Triggers
+          tasks={queue.data}
+          reveal={(id) => {
+            setTab("");
+            setAllDone(true);
+            requestAnimationFrame(() => document.getElementById(`task-${id}`)?.focus());
+          }}
+        />
+      )}
       {active ? (
         <nav aria-label="Task requests">
           <button type="button" onClick={() => setTarget(undefined)}>
