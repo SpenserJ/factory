@@ -58,6 +58,7 @@ button[aria-pressed=true] { background: #253e61; border-color: var(--accent); bo
 .board, .decision, .inspector { display: grid; grid-template-columns: minmax(0,1fr) 300px; gap: 16px; }
 .board > * > section + section { margin-top: 20px; }
 .board > * > section > h2 { margin-bottom: 8px; }
+.rows { display: flex; flex-direction: column; reading-flow: flex-visual; }
 article, dialog { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; margin-bottom: 8px; }
 .decision { grid-template-columns: 2fr 3fr; gap: 0; border-top: 2px solid #ac9bf9; border-radius: 10px; }
 article[aria-label] .decision { border-color: var(--amber); }
