@@ -80,7 +80,10 @@ async function setup(t: TestContext, pr?: { prompt: string; gated: boolean }) {
       headers: headers(),
       body: JSON.stringify({ generation: run.generation, action, items }),
     });
-    assert.equal(res.status, status, await res.text());
+    const result = await res.json();
+    assert.equal(res.status, status, JSON.stringify(result));
+    if (status === 409) assert.equal(result, "Gate no longer pending");
+    if (status === 201) assert.equal(result.runId, run.runId);
     return settled();
   }
   return { put, cli, id, home, workspace, gate, settled, request, preview: await settled() };

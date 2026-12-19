@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Run } from "../shared/index.ts";
-import { dev, fixture } from "./fixture.ts";
+import { daemonRequest, dev, fixture } from "./fixture.ts";
 import { browserContext } from "./browser.ts";
 
 const wait = { kind: "wait", condition: "issue-unblocked" };
@@ -102,7 +102,7 @@ test ! -f fail
   }
   configure({ dev: { ...dev, items: [wait, ...dev.items] } });
   writeFileSync(join(workspace, "finish"), "");
-  return { workspace, cli, configure, path, time, calls, queue, reply, until, request };
+  return { home, workspace, cli, configure, path, time, calls, queue, reply, until, request };
 }
 
 function mergeWait(t: TestContext) {
@@ -421,6 +421,21 @@ test("revalidate on approval, withdraw for reactions and recognize external merg
   time(65);
   await until(id, (r) => r.status === "done");
   assert.deepEqual(calls(), []);
+});
+
+test("Merge returns the advanced Run and rejects repeated approval", async (t) => {
+  const { home, queue, until } = readyWait(t);
+  const { id } = await queue("app#1");
+  const { runId, generation } = await until(id, (r) => r.status === "gate");
+  const approve = () => daemonRequest(home, "POST", `/merge/${id}/${runId}/${generation}`);
+  const response = await approve();
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.runId, runId);
+  assert.equal(result.status, "done");
+  const stale = await approve();
+  assert.equal(stale.status, 409);
+  assert.equal(await stale.json(), "Merge Gate no longer pending");
 });
 
 test("merge errors need human action and Retry never reuses approval", async (t) => {
