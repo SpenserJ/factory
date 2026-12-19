@@ -430,6 +430,83 @@ function gates() {
   return { merge, wait, post, thread, pr };
 }
 
+test("moves work between the shared sidebar and filtered decisions without counting readiness", async () => {
+  const { merge } = gates();
+  const running = { ...dev, status: "running", questions: [] };
+  const paused = { id: "paused", pipeline: "dev", number: 1, params: {}, key: { issue: "lib#7" } };
+  const tasks: unknown[] = [running, paused, review];
+  const { user, posts } = await queue(tasks);
+  const sidebar = within(screen.getByRole("complementary"));
+  const tab = (name: RegExp) => screen.getByRole("button", { name });
+  async function update(task: unknown, heading: string) {
+    tasks[0] = task;
+    await refresh();
+    await sidebar.findByRole("heading", { name: heading });
+  }
+  await user.click(tab(/Review · 2/));
+  expect(sidebar.getByRole("heading", { name: "Running · 1" })).toBeDefined();
+  expect(sidebar.getByRole("button", { name: "Start" })).toBeDefined();
+  await update({ ...merge, status: "wait", poll: undefined }, "Waiting · 2");
+  expect(sidebar.getByText(/Readiness unknown/)).toBeDefined();
+  expect(sidebar.queryByText(/Next check/)).toBeNull();
+  await update({ ...merge, status: "wait" }, "Waiting · 2");
+  await sidebar.findByText("abcdef123456");
+  expect(tab(/Dev · 0/)).toBeDefined();
+  expect(screen.queryByRole("button", { name: "Merge" })).toBeNull();
+  await update(merge, "Waiting · 1");
+  expect(sidebar.queryByText("dev · lib#2")).toBeNull();
+  expect(tab(/All · 3/)).toBeDefined();
+  expect(screen.queryByRole("button", { name: "Merge" })).toBeNull();
+  await user.click(tab(/Dev · 1/));
+  expect(screen.getAllByRole("button", { name: "Merge" })).toHaveLength(1);
+  const done = { ...running, status: "done", handoff: "Shipped" };
+  await update(done, "Done · 1");
+  expect(tab(/Dev · 0/)).toBeDefined();
+  expect(screen.queryByRole("button", { name: "Merge" })).toBeNull();
+  await update({ ...running, number: 2, runId: "next", history: [done] }, "Running · 1");
+  await user.click(sidebar.getByText("Run 1: done"));
+  expect(sidebar.getByText("Shipped")).toBeDefined();
+  expect(posts).toEqual([]);
+});
+
+test("keeps the Wait condition and known blockers visible when checks fail or are incomplete", async () => {
+  const wait = {
+    ...dev,
+    questions: [],
+    status: "wait",
+    hold: { kind: "wait", label: "map-clear", issue: "lib#2" },
+  };
+  const tasks: unknown[] = [{ ...wait, poll: { result: "error", error: "GitHub unavailable", nextCheck: at(20) } }];
+  await queue(tasks);
+  expect(screen.getByText(/GitHub unavailable/)).toBeDefined();
+  expect(screen.getByText(/waiting for open planning tickets to close/i)).toBeDefined();
+  expect(screen.getByText(/Next check/).textContent).toContain(new Date(at(20)).toLocaleString());
+  tasks[0] = { ...wait, poll: { result: "unknown", blockers: ["lib#8"] } };
+  await refresh();
+  await screen.findByText(/Waiting on lib#8/);
+  expect(screen.getByText(/Readiness unknown/)).toBeDefined();
+  expect(screen.queryByText(/Next check|Invalid Date|GitHub unavailable/)).toBeNull();
+  expect(screen.getByRole("button", { name: "All · 0" })).toBeDefined();
+});
+
+test("shows the ongoing PR check beside a Reaction's Posting Gate, not as a second action", async () => {
+  const { post, wait } = gates();
+  const hold = { ...wait.hold, active: { name: "respond", event: "review-feedback", ids: ["1"] } };
+  const tasks: unknown[] = [{ ...post, hold, poll: { result: "error", error: "Check timed out", nextCheck: at(20) } }];
+  await queue(tasks);
+  const decision = within(screen.getByRole("article"));
+  expect(decision.getByText(/Active: respond/)).toBeDefined();
+  expect(decision.getByText(/Check timed out/)).toBeDefined();
+  expect(decision.getByRole("button", { name: "Approve (1)" })).toBeDefined();
+  expect(screen.getByRole("button", { name: /All · 1/ })).toBeDefined();
+  expect(within(screen.getByRole("complementary")).queryByRole("article")).toBeNull();
+  tasks[0] = { ...post, hold, status: "running", batch: undefined };
+  await refresh();
+  await screen.findByRole("heading", { name: "Running · 1" });
+  expect(screen.getByRole("button", { name: "All · 0" })).toBeDefined();
+  expect(screen.queryByRole("button", { name: /Approve/ })).toBeNull();
+});
+
 test("reviews the produced PR separately from its issue and confirms only the pending Merge Gate", async () => {
   const { merge, wait, post, thread, pr } = gates();
   const { user, posts } = await queue([post, wait, merge]);
