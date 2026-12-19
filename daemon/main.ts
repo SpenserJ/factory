@@ -177,7 +177,10 @@ const server = createServer(async (req, res) => {
         active.has(run.id)
       )
         return send(409, "Merge Gate no longer pending");
-      return send(200, await tasks.approveMerge(run));
+      const result = await tasks.approveMerge(run);
+      if (typeof result === "string") return send(409, result);
+      if (result.status === "failed") return send(500, result.error ?? "Run failed after Merge approval");
+      return send(200, result);
     }
     const recovery = url?.match(/^\/(cancel|stop-step|retry|clear)\/([^/]+)(?:\/(\d+))?$/);
     if (method === "POST" && recovery) {

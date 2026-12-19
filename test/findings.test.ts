@@ -263,6 +263,8 @@ test("settled findings become one review with an overridable verdict and pinned 
   const submit = page.getByRole("button", { name: "Submit review: Request changes" });
   await submit.click();
   await page
+    .getByRole("article")
+    .filter({ has: submit })
     .getByRole("alert")
     .filter({ hasText: /closed or changed/ })
     .waitFor();

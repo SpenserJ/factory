@@ -373,12 +373,12 @@ export function createTasks(
     let merged = false;
     try {
       const latest = await inspectPr(hold, signal);
-      if (runs.get(run.id) !== run) return runs.get(run.id)!;
+      if (runs.get(run.id) !== run) return "Merge Gate no longer pending";
       if (latest !== "clear") {
         if (typeof latest === "string" || latest.blockers.length || !isDeepStrictEqual(latest.readiness, shown)) {
           const next: Run = { ...run, status: "wait", poll: undefined };
           saveRun(next);
-          return next;
+          return "Merge readiness changed. Review the latest checks before approving again.";
         }
         await squash(hold.pr!, shown.sha, signal);
         if ((await mergeState(hold.pr, signal)) !== "clear") throw Error("GitHub has not confirmed the merge");
