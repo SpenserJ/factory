@@ -8,10 +8,10 @@ import { daemonRequest, dev, simulated } from "./fixture.ts";
 
 type Daemon = Omit<ReturnType<typeof daemonFixture>, "env">;
 
-export async function withDaemon<T>(use: (daemon: Daemon) => Promise<T>) {
+export async function withDaemon<T>(use: (daemon: Daemon) => Promise<T>, pipelines: object = { dev }) {
   for (let attempt = 1; ; attempt++) {
     using directory = mkdtempDisposableSync(join(tmpdir(), "factory-"));
-    const { env, ...daemon } = daemonFixture(realpathSync(directory.path));
+    const { env, ...daemon } = daemonFixture(realpathSync(directory.path), pipelines);
     // A worker gives module-scoped daemon state and child tools a private environment.
     const worker = new Worker(new URL("../daemon/main.ts", import.meta.url), {
       env,
@@ -55,9 +55,9 @@ export async function withDaemon<T>(use: (daemon: Daemon) => Promise<T>) {
   }
 }
 
-function daemonFixture(home: string) {
+function daemonFixture(home: string, pipelines: object) {
   const { configure, suite, adopt, env } = simulated(home, { HOME: home, FACTORY_UI: "test" });
-  configure({ dev });
+  configure(pipelines);
   suite();
   async function request(method: string, path: string, body?: object, status = 200) {
     const response = await daemonRequest(home, method, path, body);
