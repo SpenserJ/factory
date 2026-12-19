@@ -297,6 +297,8 @@ With `gh` authenticated on github.com, the daemon scans oldest first across all 
 
 `pnpm factory triggers` prints configured rules and Activations as JSON. Match `sourceRun` to `runId` on the Task or in its `history` in `list`. For archived Tasks, use `show <task-id>` instead. Each successful re-run gets a new `sourceRun` even though the Task ID stays the same. Failed and cancelled Runs do not fire.
 
+Open **Triggers and Activations** above the Task queue to inspect searches and scheduled batches. Expand an Activation for its last result, next check, errors, Claims and Task links. Archived or removed Tasks show their ID as unavailable. **Retry failed work** leaves accepted items alone. **Cancel Activation** stops outstanding work but preserves accepted Tasks and Claims. You can still confirm or reject uncertain ownership and release verified unstarted Claims after disabling a Trigger. Rejection does not change GitHub. Release cancels that replacement and removes only the verified assignment.
+
 ### Scheduled Triggers
 
 To scan independently of Run completions, replace `source` above with `{ "cron": "0 7 * * *", "timeZone": "America/New_York" }`. Add `"take": "all"` alongside `source` to queue all eligible PRs at 7 a.m. For every other hour, use `"0 */2 * * *"`. Both Pools support the same selection modes and target inputs as Run-based Triggers.

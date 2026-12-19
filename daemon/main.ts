@@ -148,9 +148,9 @@ const server = createServer(async (req, res) => {
       const ref = context.sources.find((item) => sourcePath(item) === source[2]);
       return ref ? send(200, await readSource(ref)) : send(404, "Source not found");
     }
-    if (cli && method === "GET" && url === "/triggers") return send(200, triggers.list());
+    if (method === "GET" && url === "/triggers") return send(200, triggers.list());
     const activation = url?.match(/^\/triggers\/([^/]+)\/(cancel|retry|confirm|reject|release)$/);
-    if (cli && method === "POST" && activation) {
+    if (method === "POST" && activation) {
       const result = await triggers.change(activation[1]!, activation[2]!);
       return typeof result === "string" ? send(409, result) : send(200, result);
     }
