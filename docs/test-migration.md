@@ -1,8 +1,8 @@
-# Full-suite migration results (#119)
+# Full-suite migration results (#119, December 2026)
 
-Neither soft target was met. The local median rose from **26.27s to 132.28s** (target under 30s). The historical hosted Tests median fell from **219s to 198s** (target under 60s). These are whole-suite costs, not an estimate of the migration alone: the suite grew from 110 to 275 cases and the hosted samples span different revisions and runner images.
+Neither soft target was met. The local median rose from **26.27s to 132.28s** (target under 30s). Hosted Tests took **133s at #102 and 199s at #166** (target under 60s). Only one hosted run is available per endpoint, so there is no hosted median per revision. The suite grew from 110 to 275 cases and the runner image changed. These timings cannot isolate the effect of the migration.
 
-**Measure process startup and isolation next.** In the median local run, `node:test` took 123.00s versus 7.51s for Vitest. In the latest hosted sample it took 177.92s of 199s versus 10.10s for Vitest. The CLI first-open and preview isolation journeys took 11.09s and 10.80s locally, 7.19s and 4.95s hosted. These individual durations can overlap. Profile their startup and teardown before moving more assertions; both journeys require real processes.
+**The `node:test` phase dominates elapsed time.** It took 123.00s of 132.28s locally and 177.92s of 199s on #166, versus 7.51s and 10.10s for Vitest. The two longest hosted cases, CLI first-open and preview isolation, took 7.19s and 4.95s. Together they account for only 3.9% of the 312.28s summed across 205 cases, not 3.9% of wall time because cases overlap. Profile startup, waits and teardown across the process suite next. These measurements do not identify which accounts for the slowdown.
 
 ## Local measurements
 
@@ -15,9 +15,13 @@ Timed `/usr/bin/time -p pnpm test` from each checkout, including the test UI bui
 
 The initial three alternating pairs included failures. Additional complete runs supplied the remaining passing samples. Outside the medians: baseline attempts 2, 3 and 5 reported daemon unavailable (30.54s, 26.87s, 26.55s); final attempt 3 failed the pending Question exchange case (122.10s). Warmups also exposed intermittent daemon startup and Question polling failures. No cases were filtered or timeouts changed.
 
+**Follow-up:** Investigate intermittent daemon startup and pending Question polling failures. Passing-run medians exclude the cost of retries and may understate the time to a green suite.
+
 ## Hosted history
 
-First three successful PR checks starting with #102 and last three through #166, not reruns of fixed commits. Each duration is the Tests job's `completedAt - startedAt` including checkout, setup, frozen install and build, excluding queue time and sibling jobs. Each ran on fresh `ubuntu-latest` (Ubuntu 26.04), preinstalled Chrome, pnpm 10.28.2, Playwright 1.66.0, `TEST_CONCURRENCY=2` for Node, default Vitest workers where present. Installs reported zero packages reused; no Node compile cache was restored.
+The first three successful PR checks starting with #102 had a median of 219s, and the last three through #166 had a median of 198s. These groups mix different revisions and case counts. Their medians describe historical PR wait times, not a speedup between the two endpoints.
+
+Each duration is the Tests job's `completedAt - startedAt` including checkout, setup, frozen install and build, excluding queue time and sibling jobs. Each ran on fresh `ubuntu-latest` (Ubuntu 26.04), preinstalled Chrome, pnpm 10.28.2, Playwright 1.66.0, `TEST_CONCURRENCY=2` for Node, default Vitest workers where present. Installs reported zero packages reused; no Node compile cache was restored.
 
 | Tests job | PR head / tested merge | Vitest + Node passes | Seconds |
 | --- | --- | ---: | ---: |
@@ -32,7 +36,7 @@ First three successful PR checks starting with #102 and last three through #166,
 
 ## Coverage audit
 
-Compared full Node result names across all passing samples with `pnpm exec vitest list --json` and the tracked test files. The final 9 spec files and 35 process files are disjoint. All 70 Vitest and 205 Node names were unique, with zero skipped, cancelled or pending cases. Each revision's Node inventory was stable. Of 110 original names, 98 remained verbatim. The other 12 are accounted for below.
+Compared full Node result names across all passing samples with `pnpm exec vitest list --json` and the tracked test files. At `b469c6a`, the 9 spec files and 35 process files are disjoint. All 70 Vitest and 205 Node names were unique, with zero skipped, cancelled or pending cases. Each revision's Node inventory was stable. Of 110 original names, 98 remained verbatim. The other 12 are accounted for below.
 
 | Original cases | Replacement assertions | Retained journey |
 | --- | --- | --- |
@@ -50,4 +54,4 @@ All 18 original demos still ran once in `test/demos`: `dev-reviews` (both review
 
 Added one temporary throwing test at a time, ran full `pnpm test` alongside `pnpm check` and collected both exit codes. With only the `*.spec.ts` control failing, 70 Vitest and all 205 Node cases passed. With only the `*.test.ts` control failing, all 70 Vitest and 205 other Node cases passed. Both controls produced Tests exit 1 and TypeScript exit 0. Removed both and reran clean: both exited 0. An intermittent Question poll also failed on the first Vitest control and first clean attempt; the isolated results above are from repeats.
 
-This was local failure injection, not a hosted failure. The PR checks matrix runs Tests and TypeScript independently with `fail-fast: false`. After #168 landed, a separate clean check at `d702ca1` passed TypeScript, 75 Vitest and 206 Node cases. It is not mixed into the benchmark.
+The local controls demonstrate exit codes, not hosted cancellation behavior. The [PR checks matrix](../.github/workflows/pr-checks.yml) sets `fail-fast: false` so a failed Tests job should not cancel TypeScript. No hosted failure was injected. After #168 landed, a separate clean local run at `d702ca1` passed TypeScript, 75 Vitest and 206 Node cases. It is not mixed into the benchmark.
