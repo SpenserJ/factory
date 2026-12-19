@@ -1,6 +1,7 @@
-import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useState, type ReactNode } from "react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { handoffSummary, parseHandoff, reviewPair, type Run, type RunStep } from "@factory/shared";
 import { outputQuery, type Output } from "./output.ts";
 import { AttemptHistory } from "./recovery.tsx";
@@ -56,7 +57,7 @@ export function StepProgress({ run }: { run: Run }) {
 
 type Toggle = { "aria-expanded": boolean; onClick: () => void };
 
-function SessionOutput({ data, toggle }: { data: Output; toggle: Toggle }) {
+function SessionOutput({ data, toggle, tools }: { data: Output; toggle: Toggle; tools: (id: string) => Toggle }) {
   const text = data.sessionOutput ?? data.output;
   const patches = Array.from(text.matchAll(/^```(?:diff|patch)[ \t]*\r?\n([\s\S]*?)^```/gm));
   return (
@@ -68,7 +69,7 @@ function SessionOutput({ data, toggle }: { data: Output; toggle: Toggle }) {
           </button>
           {toggle["aria-expanded"] && (
             <section aria-label="Session output">
-              {data.sessionEvents?.length ? <Exchange events={data.sessionEvents} /> : <pre>{text}</pre>}
+              {data.sessionEvents?.length ? <Exchange events={data.sessionEvents} tools={tools} /> : <pre>{text}</pre>}
             </section>
           )}
         </>
@@ -96,10 +97,33 @@ function SessionOutput({ data, toggle }: { data: Output; toggle: Toggle }) {
   );
 }
 
+function evidenceLink(url: string | undefined, label: ReactNode) {
+  if (!url) return label;
+  if (!/^https?:\/\//i.test(url))
+    return (
+      <>
+        {label} (<code>{url}</code>)
+      </>
+    );
+  return (
+    <a href={url} target="_blank" rel="noreferrer">
+      {label || url}
+    </a>
+  );
+}
+
 function Evidence({ text }: { text: string }) {
   return (
     <div className="evidence">
-      <Markdown components={{ img: ({ alt }) => alt }}>{text}</Markdown>
+      <Markdown
+        remarkPlugins={[remarkGfm]}
+        components={{
+          a: ({ href, children }) => evidenceLink(href, children),
+          img: ({ src, alt }) => evidenceLink(typeof src === "string" ? src : undefined, alt),
+        }}
+      >
+        {text}
+      </Markdown>
     </div>
   );
 }
@@ -132,18 +156,21 @@ export function Flowchart({
   const scope = [run.id, run.runId, run.number];
   const path = expansion(JSON.stringify([...scope, "path"]));
   const earlier = expansion(JSON.stringify([...scope, "earlier"]));
-  const decisions = earlier["aria-expanded"]
-    ? steps.flatMap((step) => {
-        const text = step.handoff && parseHandoff(step.handoff).decisionMarkdown;
-        return text?.trim() ? [{ step, text }] : [];
-      })
-    : [];
+  const current = steps.findIndex((step) => step.name === run.step);
+  const decisions =
+    earlier["aria-expanded"] && current > 0
+      ? steps.slice(0, current).flatMap((step) => {
+          const text = step.handoff && parseHandoff(step.handoff).decisionMarkdown;
+          return text?.trim() ? [{ step, text }] : [];
+        })
+      : [];
   function attemptKey(step: (typeof steps)[number]) {
     // Run generation also advances on ordinary progress. A retry gets a new log even when resuming a Session.
     return JSON.stringify([...scope, step.name, step.log || step.sessionId || generation, step.attempts?.length]);
   }
   const details = useQuery({
     ...outputQuery(run.id, generation, run.runId),
+    placeholderData: keepPreviousData,
     enabled: path["aria-expanded"] && steps.some((step) => expansion(attemptKey(step))["aria-expanded"]),
   });
   function row(step: (typeof steps)[number]) {
@@ -192,8 +219,14 @@ export function Flowchart({
             data &&
             data.sessionId === step.sessionId &&
             data.runId === run.runId &&
-            data.generation === run.generation ? (
-              <SessionOutput data={data} toggle={expansion(`${key}:output`)} />
+            (details.isPlaceholderData
+              ? step.log && data.log === step.log && data.generation !== undefined && data.generation < generation
+              : data.generation === run.generation) ? (
+              <SessionOutput
+                data={data}
+                toggle={expansion(`${key}:output`)}
+                tools={(id) => expansion(`${key}:tool:${id}`)}
+              />
             ) : (
               !details.isPending && <p>Session output unavailable</p>
             )}

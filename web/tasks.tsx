@@ -110,6 +110,7 @@ function MergeGate({ run, onError }: { run: Run; onError: (error: Error) => void
 
 function Card({
   item,
+  single,
   expansion,
   now,
   visible,
@@ -117,6 +118,7 @@ function Card({
   report,
 }: {
   item: Row;
+  single: boolean;
   expansion: ReturnType<typeof useExpansion>;
   now: number;
   visible: boolean;
@@ -125,7 +127,7 @@ function Card({
 }) {
   const { task, run, kind, since } = item;
   const reportGateError = (error: Error) => report(`${identity(task)}: ${error.message}`);
-  const [context, setContext] = useState(false);
+  const context = expansion(JSON.stringify([task.id, run?.runId, task.number, "context"]));
   const shared = (run?.questions?.length ?? 0) > 1;
   const anchor = shared && item.question && run ? `${run.id}-${item.question.id}` : run?.id;
   const gate = pendingGate(run?.batch);
@@ -135,7 +137,7 @@ function Card({
   const index = steps.findIndex((step) => step.name === run?.step);
   const current = steps[index];
   const quick = kind === "Failure";
-  const compact = quick && !context;
+  const compact = quick && !context["aria-expanded"];
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: Open Task provides the same action for keyboard users.
     <article
@@ -172,7 +174,7 @@ function Card({
               </button>
             )}
             {quick && (
-              <button type="button" aria-expanded={context} onClick={() => setContext(!context)}>
+              <button type="button" {...context}>
                 Context
               </button>
             )}
@@ -300,7 +302,7 @@ function Card({
           )}
         </section>
       </div>
-      <div className="details">
+      <div className="details" hidden={compact && !single}>
         {run && <Flowchart run={run} expansion={expansion} anchor={anchor} />}
         {task.history?.map((run) => (
           <details key={run.number}>
@@ -387,6 +389,7 @@ export function Tasks() {
             <div key={item.key} hidden={!shown}>
               <Card
                 item={item}
+                single={single}
                 visible={shown}
                 report={(message) => setErrors((old) => [...new Set([...old, message])])}
                 expansion={expansion}
