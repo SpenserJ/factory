@@ -29,6 +29,7 @@ import {
 } from "@factory/shared";
 import { home, runDir } from "@factory/shared/local";
 import { failed, prepare } from "./run.ts";
+import { mergeGate } from "./gates.ts";
 import { removeWorkspace } from "./workspace.ts";
 import { blockers } from "./blockers.ts";
 import { childTickets, mapRef } from "./wayfinder.ts";
@@ -65,10 +66,6 @@ export function createTasks(
   const isStarting = (record: RequestRecord) => [...starting.keys()].some((r) => r.id === record.id);
   const archiving = new Set<string>();
   const checks = new Map<string, AbortController>();
-
-  function mergeGate(run: Run) {
-    return run.status === "gate" && !!run.hold?.mergeGate && !!run.poll?.readiness;
-  }
 
   function watchingGate(run: Run) {
     return mergeGate(run) || (run.hold?.active && pendingGate(run.batch));
@@ -719,7 +716,6 @@ export function createTasks(
     saveRun,
     isStarting,
     receive,
-    mergeGate,
     approveMerge,
     paused: () => records,
     list: () => [

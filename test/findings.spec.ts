@@ -54,7 +54,12 @@ test.each([
         const { generation } = await show();
         // A repeated review must not be able to reuse the simulated reviewer's input.
         unlinkSync(join(run.workspace, "findings"));
-        await request("POST", `/findings/${run.id}`, { generation, items: selections }, 201);
+        const path = `/findings/${run.id}`;
+        const choice = { generation, items: selections };
+        const result = await request("POST", path, choice, 201);
+        expect(result.runId).toBe(run.runId);
+        expect(result.steps[0].selections).toEqual(selections);
+        expect(await request("POST", path, choice, 409)).toBe("Findings Gate no longer pending");
       }
       await expect.poll(show, { timeout: 4000 }).toMatchObject({ status: "done" });
       const done = await show();

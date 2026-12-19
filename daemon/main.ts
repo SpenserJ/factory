@@ -17,6 +17,7 @@ import {
 import { checkPulls } from "./workspace.ts";
 import { home, host, loadConfig, origin, port, tokenPath } from "@factory/shared/local";
 import { cancelled, show } from "./run.ts";
+import { createGates } from "./gates.ts";
 import { createTasks, replace } from "./tasks.ts";
 import { createTriggers } from "./triggers.ts";
 import { readSource, taskContext } from "./sources.ts";
@@ -73,6 +74,7 @@ const tasks = createTasks(
   },
 );
 
+const gates = createGates(tasks, active);
 const triggers = createTriggers(tasks, shutdown.signal);
 
 function stop() {
@@ -167,17 +169,7 @@ const server = createServer(async (req, res) => {
     }
     const merge = url?.match(/^\/merge\/([^/]+)\/([^/]+)\/(\d+)$/);
     if (method === "POST" && merge) {
-      const run = tasks.run(merge[1]!);
-      if (
-        !run ||
-        run.runId !== merge[2] ||
-        run.generation !== Number(merge[3]) ||
-        !tasks.mergeGate(run) ||
-        tasks.isStarting(run) ||
-        active.has(run.id)
-      )
-        return send(409, "Merge Gate no longer pending");
-      const result = await tasks.approveMerge(run);
+      const result = await gates.merge(merge[1]!, merge[2]!, Number(merge[3]));
       if (typeof result === "string") return send(409, result);
       if (result.status === "failed") return send(500, result.error ?? "Run failed after Merge approval");
       return send(200, result);
@@ -240,31 +232,14 @@ const server = createServer(async (req, res) => {
         return send(202, "Accepted");
       }
       if (url.startsWith("/findings/")) {
-        const run = tasks.run(url.slice(10));
         const choice = reviewDecision.parse(JSON.parse(body));
-        if (
-          !run ||
-          run.status !== "gate" ||
-          !run.findings?.length ||
-          run.generation !== choice.generation ||
-          tasks.isStarting(run) ||
-          active.has(run.id)
-        )
-          return send(409, "Findings Gate no longer pending");
-        return send(201, await tasks.select(run, choice.items));
+        const result = await gates.findings(url.slice(10), choice);
+        return typeof result === "string" ? send(409, result) : send(201, result);
       }
       if (url.startsWith("/gate/")) {
-        const run = tasks.run(url.slice(6));
         const choice = decision.parse(JSON.parse(body));
-        if (
-          !run ||
-          !pendingGate(run.batch) ||
-          run.generation !== choice.generation ||
-          tasks.isStarting(run) ||
-          active.has(run.id)
-        )
-          return send(409, "Gate no longer pending");
-        return send(201, await tasks.kickoff(run, run.workspace, choice));
+        const result = await gates.posting(url.slice(6), choice);
+        return typeof result === "string" ? send(409, result) : send(201, result);
       }
       if (url.startsWith("/answer/")) {
         const [, , run, question] = url.split("/");
