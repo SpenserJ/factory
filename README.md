@@ -459,6 +459,8 @@ Run `pnpm test:unit web/questions.spec.tsx` for Question replies or `pnpm test:u
 
 Vitest runs `*.spec.ts` and `*.spec.tsx` in Node by default. Add `// @vitest-environment jsdom` for rendered controls. `node:test` runs `test/*.test.ts` and `test/demos/*.test.ts` against the test build.
 
+See the [full-suite migration report](docs/test-migration.md) for the coverage map, failure controls and local and hosted timings.
+
 Run `pnpm test:unit test/archive.spec.ts` without a build or Chrome. `withDaemon` runs the production HTTP handler in a Node worker thread with a disposable home, simulated Suite, GitHub CLI and Copilot, and real files. The archive checks are split by behavior:
 
 - `test/archive.spec.ts` verifies that simultaneous daemons cannot see each other's Tasks and that disposable homes are removed after success and failure. It checks clean deletion, Adopted Workspace retention, redirected symlink protection, dirty keep/delete and unexpected content. It verifies refusal IDs, rejected confirmations for active, re-queued and superseded Runs, file contents, saved Runs, list visibility and fresh Task identity.
