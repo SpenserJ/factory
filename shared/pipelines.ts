@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { validateCron } from "./cron.ts";
 import { text } from "./questions.ts";
 import { wayfinderPipelines } from "./wayfinder.ts";
 
@@ -53,7 +54,10 @@ export const trigger = z.strictObject({
   enabled: z.boolean().optional(),
   selection: z.literal("wait-for-one").optional(),
   intervalSeconds,
-  source: z.strictObject({ pipeline: name, repo: text.optional(), inputs: literals }),
+  source: z.union([
+    z.strictObject({ pipeline: name, repo: text.optional(), inputs: literals }),
+    z.strictObject({ cron: text, timeZone: text.optional() }),
+  ]),
   repo: text,
   take: z.union([z.int().positive(), z.literal("all")]).optional(),
   label: text.optional(),
@@ -223,16 +227,25 @@ export function parseConfig(raw: unknown) {
     if (rule.intervalSeconds !== undefined && !rule.selection)
       throw Error(`${id}: intervalSeconds requires wait-for-one`);
     const { source, target } = rule;
-    const from = config.pipelines[source.pipeline];
     const to = config.pipelines[target.pipeline];
-    if (!from || !to) throw Error(`${id}: unknown source or target Pipeline`);
-    if (source.repo) source.repo = canonical("repo", source.repo, config.defaultOwner);
-    rule.repo = canonical("repo", rule.repo, config.defaultOwner);
-    for (const [key, value] of Object.entries(source.inputs)) {
-      const input = from.params[key];
-      if (!input) throw Error(`${id}: unknown source input ${key}`);
-      source.inputs[key] = canonical(input.type, value, config.defaultOwner);
+    if (!to) throw Error(`${id}: unknown target Pipeline`);
+    if ("cron" in source) {
+      try {
+        validateCron(source.cron, source.timeZone);
+      } catch (error) {
+        throw Error(`${id}: invalid schedule: ${error instanceof Error ? error.message : error}`);
+      }
+    } else {
+      const from = config.pipelines[source.pipeline];
+      if (!from) throw Error(`${id}: unknown source Pipeline`);
+      if (source.repo) source.repo = canonical("repo", source.repo, config.defaultOwner);
+      for (const [key, value] of Object.entries(source.inputs)) {
+        const input = from.params[key];
+        if (!input) throw Error(`${id}: unknown source input ${key}`);
+        source.inputs[key] = canonical(input.type, value, config.defaultOwner);
+      }
     }
+    rule.repo = canonical("repo", rule.repo, config.defaultOwner);
     if ("issue" in target) rule.label ??= "ready-for-agent";
     else if (rule.label) throw Error(`${id}: label requires an issue target`);
     const selected = "issue" in target ? target.issue : target.pr;

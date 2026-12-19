@@ -1012,12 +1012,148 @@ test("restart reconciles the exact Task during interrupted kickoff", async (t) =
   for (const item of a.items) assert.ok(tasks.some((task: { id: string }) => task.id === item.task));
 });
 
+const everyMinute = { cron: "* * * * *", timeZone: "UTC" };
+
+test("daily cron starts at the next match and restores only the latest missed occurrence", async (t) => {
+  const { enable, time, get, respond, activations, cli, scans } = searches(t);
+  enable({ morning: { ...rule, source: { cron: "0 3 * * *", timeZone: "America/New_York" }, take: "all" } });
+  const day = 86400;
+  const initial = await get("triggers");
+  assert.deepEqual(initial.activations, []);
+  assert.equal(initial.schedules.morning.nextCheck, epoch + day * 1000);
+  await cli("stop");
+  respond([[pull(1), pull(2)]]);
+  time(3 * day + 15);
+  const [a] = await activations(1);
+  assert.equal(a?.scheduledAt, epoch + 3 * day * 1000);
+  assert.equal(a.sourceRun, undefined);
+  assert.equal(a.result, "accepted");
+  assert.equal(a.items?.length, 2);
+  for (const item of a.items!)
+    assert.equal((await get("show", item.task!)).params.change, `other/lib#${item.selection}`);
+  await cli("stop");
+  const restored = await get("triggers");
+  assert.equal(restored.schedules.morning.nextCheck, epoch + 4 * day * 1000);
+  assert.deepEqual(restored.activations, [a]);
+  assert.equal(scans(), 1);
+});
+
+test("every other hour fires without CLI traffic and a slow scan gets one fresh catch-up", async (t) => {
+  const { enable, time, get, file, scans, respond, activations } = searches(t);
+  enable({ next: { ...rule, source: { cron: "0 */2 * * *", timeZone: "UTC" } } });
+  const tick = 7200;
+  assert.equal((await get("triggers")).schedules.next.nextCheck, epoch + tick * 1000);
+  writeFileSync(file("hold-list"), "");
+  time(tick);
+  await t.waitFor(() => assert.ok(existsSync(file("reads")) && scans() === 1));
+  time(4 * tick);
+  assert.equal((await get("triggers")).activations.length, 1);
+  assert.equal(scans(), 1);
+  respond([[pull(7)]]);
+  unlinkSync(file("hold-list"));
+  const [first, second] = await activations(2);
+  assert.equal(first?.scheduledAt, epoch + tick * 1000);
+  assert.equal(first.result, "empty");
+  assert.equal(second?.scheduledAt, epoch + 4 * tick * 1000);
+  assert.equal((await get("show", second.task!)).params.change, "other/lib#7");
+  assert.equal(scans(), 2);
+});
+
+test("cron resolves gaps to the jump and repeated times to the first occurrence only", async (t) => {
+  const { enable, time, get, activations, scans } = searches(t);
+  const at = (iso: string) => time((Date.parse(iso) - epoch) / 1000);
+  const zone = "America/New_York";
+  at("2027-03-14T06:59Z");
+  enable({ next: { ...rule, source: { cron: "15,45 2 * * SUN", timeZone: zone } } });
+  const jump = Date.parse("2027-03-14T07:00Z");
+  assert.equal((await get("triggers")).schedules.next.nextCheck, jump);
+  at("2027-03-14T07:00Z");
+  assert.equal((await activations(1))[0]?.scheduledAt, jump);
+  enable({ next: { ...rule, source: { cron: "15,45 1 * NOV *", timeZone: zone } } });
+  await get("triggers");
+  at("2027-11-07T05:15Z");
+  assert.equal((await activations(2))[1]?.scheduledAt, Date.parse("2027-11-07T05:15Z"));
+  at("2027-11-07T05:45Z");
+  assert.equal((await activations(3))[2]?.scheduledAt, Date.parse("2027-11-07T05:45Z"));
+  at("2027-11-07T06:45Z");
+  assert.equal((await get("triggers")).schedules.next.nextCheck, Date.parse("2027-11-08T06:15Z"));
+  assert.equal(scans(), 3);
+});
+
+test("scheduled waits absorb ticks across edits and restarts without moving their poll", async (t) => {
+  const { enable, time, get, cli, inspect, scans, respond, activations } = searches(t);
+  const next = { ...waiting, intervalSeconds: 150, source: everyMinute };
+  enable({ next });
+  await get("triggers");
+  time(60);
+  const [first] = await inspect(([a]) => a?.poll?.result === "empty");
+  await cli("stop");
+  enable({ next: { ...next, target: { ...rule.target, inputs: { scope: "new" } } } });
+  time(180);
+  const state = await get("triggers");
+  assert.deepEqual(state.activations, [first]);
+  assert.equal(first?.poll?.nextCheck, epoch + 210000);
+  assert.equal(state.schedules.next.nextCheck, epoch + 240000);
+  assert.equal(scans(), 1);
+  respond([[pull(1)]]);
+  time(210);
+  const [queued] = await activations(1);
+  assert.equal((await get("show", queued!.task!)).params.scope, "full");
+  time(240);
+  await inspect((list) => list[1]?.poll?.result === "empty");
+  enable({});
+  const list = await activations(2);
+  assert.equal(list[1]?.result, "cancelled");
+  assert.equal(list[1]?.rule.target.inputs.scope, "new");
+  assert.equal(list[0]?.result, "accepted");
+  time(600);
+  enable({ next });
+  const resumed = await get("triggers");
+  assert.deepEqual(resumed.activations, list);
+  assert.equal(resumed.schedules.next.nextCheck, epoch + 660000);
+  time(660);
+  await inspect((items) => items[2]?.poll?.result === "empty");
+  enable({ next: { ...next, enabled: false } });
+  assert.equal((await activations(3))[2]?.result, "cancelled");
+  assert.deepEqual((await get("triggers")).schedules, {});
+});
+
+test("a scheduled issue batch honors retry backoff before catching up", async (t) => {
+  const { enable, get, time, inspect, respond, file, activations } = searches(t);
+  enable({ next: { ...implementation, source: { cron: "* * * * *" }, take: 2 } });
+  assert.equal((await get("triggers")).schedules.next.timeZone, Intl.DateTimeFormat().resolvedOptions().timeZone);
+  respond([[leaf(2)]], {}, { 2: { unavailable: true } });
+  time(60);
+  await inspect(([a]) => a?.items?.[0]?.nextCheck === epoch + 180000);
+  time(120);
+  assert.equal((await get("triggers")).activations.length, 1);
+  respond([[leaf(2), leaf(3)]]);
+  time(180);
+  const list = await activations(2);
+  assert.deepEqual(
+    list.map((a) => a.scheduledAt),
+    [epoch + 60000, epoch + 180000],
+  );
+  for (const [index, a] of list.entries()) {
+    const item = a.items?.[0];
+    assert.equal(item?.result, "accepted");
+    assert.equal((await get("show", item.task!)).params.issue, `example/app#${index + 2}`);
+  }
+  assert.equal(readFileSync(file("reads"), "utf8").match(/-X POST/g)?.length, 2);
+});
+
 test("one invalid rule rejects the whole configuration before queueing", async (t) => {
   const { enable, cli, configure } = setup(t);
   for (const invalid of [
     ...[0, -1, 1.5, "2", "everything"].map((take) => ({ take })),
     ...[2, "all"].map((take) => ({ selection: "wait-for-one", take })),
     { source: { pipeline: "missing" } },
+    ...["* * * *", "0 * * * * *", "60 * * * *", "*/0 * * * *", "0 0 31 FEB *", "* * * * 8"].map((cron) => ({
+      source: { cron },
+    })),
+    { source: { ...everyMinute, pipeline: "dev" } },
+    { source: { ...everyMinute, timeZone: "Unknown/Place" } },
+    { source: { ...everyMinute, timeZone: "+03:00" } },
     { source: { pipeline: "dev", inputs: { unknown: "x" } } },
     { target: { ...rule.target, pr: "style" } },
     { ...implementation, target: { pipeline: "dev", issue: "note" } },

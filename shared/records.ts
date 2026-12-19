@@ -40,10 +40,9 @@ const activationItem = z.strictObject({
   task: z.uuid().optional(),
   ...recovery,
 });
-const activation = z.strictObject({
+const activationFields = z.strictObject({
   id: z.uuid(),
   trigger: z.string(),
-  sourceRun: z.uuid(),
   rule: trigger,
   order: z.int().nonnegative().optional(),
   poll: z
@@ -59,7 +58,10 @@ const activation = z.strictObject({
   ...recovery,
   result: z.enum(["pending", "empty", "skipped", "accepted", "failed", "cancelled"]),
 });
-export type Activation = z.infer<typeof activation>;
+const activation = activationFields.extend({ sourceRun: z.uuid() });
+export const scheduled = activationFields.extend({ scheduledAt: z.int() });
+export type Activation =
+  (z.infer<typeof activation> & { scheduledAt?: never }) | (z.infer<typeof scheduled> & { sourceRun?: never });
 const status = z.enum(["running", "waiting", "done", "blocked", "failed", "cancelled", "gate", "wait"]);
 const attempt = z.strictObject({
   recovery: z
