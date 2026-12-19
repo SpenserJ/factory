@@ -297,6 +297,16 @@ With `gh` authenticated on github.com, the daemon scans oldest first across all 
 
 `pnpm factory triggers` prints configured rules and Activations as JSON. Match `sourceRun` to `runId` on the Task or in its `history` in `list`. For archived Tasks, use `show <task-id>` instead. Each successful re-run gets a new `sourceRun` even though the Task ID stays the same. Failed and cancelled Runs do not fire.
 
+### Scheduled Triggers
+
+To scan independently of Run completions, replace `source` above with `{ "cron": "0 7 * * *", "timeZone": "America/New_York" }`. Add `"take": "all"` alongside `source` to queue all eligible PRs at 7 a.m. For every other hour, use `"0 */2 * * *"`. Both Pools support the same selection modes and target inputs as Run-based Triggers.
+
+Use five fields (minute, hour, day of month, month, day of week) and an optional named time zone, defaulting to the daemon's local zone. As an extension, a step starting at a single value runs through the field maximum (`5/15` in minutes means `5-59/15`). The first check is the next match after enabling or changing the schedule. Skipped local times fire at the first valid instant, repeated times fire only on their first occurrence, and matches at the same instant count once.
+
+`pnpm factory triggers` shows `schedules.<name>.nextCheck` and each scheduled Activation's `scheduledAt` instead of `sourceRun` (Unix milliseconds). After downtime or a slow batch, including automatic retries, only the latest missed occurrence fires. A pending `wait-for-one` absorbs ticks without changing its polling deadline. Pending Activations keep their original selection and inputs. Disable or remove a Trigger to cancel pending searches without stopping accepted Tasks.
+
+Each scheduled Trigger keeps its latest 100 finished Activations, including failures, plus pending work and unresolved Claims. A failed Activation does not block future ticks. Retry it while it is retained and no other occurrence of that Trigger is pending. If confirming ownership would overlap another occurrence, the Claim stays verified for a later retry.
+
 ### Waiting for one PR
 
 Omit `take` or set it to `1` when using `wait-for-one`. Combine `rule.repo` and `selection` (PR number) to identify the PR. An `accepted` Activation links to `task`, even if setup leaves a paused request or its Run later fails.

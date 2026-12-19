@@ -1,3 +1,4 @@
+import type { Activation } from "@factory/shared";
 import { z } from "zod";
 import { CheckError } from "./scheduler.ts";
 
@@ -14,6 +15,10 @@ const issue = z.object({
   issue_dependencies_summary: z.unknown().optional(),
 });
 type Issue = z.infer<typeof issue>;
+
+export function holdsClaim(item: NonNullable<Activation["items"]>[number]) {
+  return item.claim && !item.task && item.claim.state !== "released" && item.claim.state !== "rejected";
+}
 
 export function issues(pages: unknown) {
   return z

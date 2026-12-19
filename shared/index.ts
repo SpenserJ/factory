@@ -43,6 +43,7 @@ export {
   restoreRun,
   runView,
   serializeRun,
+  scheduled,
   start,
   type Activation,
   type Kickoff,
@@ -50,3 +51,4 @@ export {
   type Run,
   type RunStep,
 } from "./records.ts";
+export { cronMatch } from "./cron.ts";

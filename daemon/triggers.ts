@@ -7,8 +7,9 @@ import { configPath, loadConfig } from "@factory/shared/local";
 import { z } from "zod";
 import type { createTasks } from "./tasks.ts";
 import { retryAt } from "./blockers.ts";
-import { currentIssue, eligibleIssue, issues, soleAssignee, user } from "./claims.ts";
+import { currentIssue, eligibleIssue, holdsClaim, issues, soleAssignee, user } from "./claims.ts";
 import { backoff, CheckError, schedule as check, waitUntil } from "./scheduler.ts";
+import { createSchedules } from "./schedules.ts";
 import { pullIdentity, sameRepository } from "./workspace.ts";
 
 const execute = promisify(execFile);
@@ -125,40 +126,58 @@ function dueAt(a: Activation) {
 }
 
 export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: AbortSignal) {
-  function entries() {
-    return tasks.allRuns().flatMap((run) => (run.activations ?? []).map((a) => ({ run, a })));
+  const calendar = createSchedules(signal, refresh);
+  function entries(): { run: Run | undefined; a: Activation }[] {
+    return [
+      ...tasks.allRuns().flatMap((run) => (run.activations ?? []).map((a) => ({ run, a }))),
+      ...calendar.activations.map((a) => ({ run: undefined, a })),
+    ];
+  }
+
+  function persist(run: Run | undefined, a: Activation) {
+    if (run) tasks.saveActivations(run);
+    else calendar.save(a);
   }
 
   let order = 0;
+  function snapshot(config: ReturnType<typeof loadConfig>, trigger: string) {
+    const rule = config.triggers[trigger]!;
+    const { target } = rule;
+    const inputs = triggerRequest(config, rule, 1).params;
+    delete inputs["issue" in target ? target.issue : target.pr];
+    for (const [key, value] of Object.entries(inputs))
+      if (config.pipelines[target.pipeline]!.params[key]?.type === "pr")
+        inputs[key] = `https://github.com/${value.replace("#", "/pull/")}`;
+    return {
+      id: randomUUID(),
+      trigger,
+      rule: { ...rule, target: { ...target, inputs } },
+      order: ++order,
+      result: "pending" as const,
+    };
+  }
+
   // Commit matching rules in the same atomic write as the successful Run.
   function observe(run: Run) {
     try {
       const config = loadConfig();
-      reconcile(config.triggers);
+      try {
+        reconcile(config);
+      } catch (error) {
+        console.error(error);
+      }
       for (const [trigger, rule] of Object.entries(config.triggers)) {
         const { source } = rule;
         if (
           rule.enabled === false ||
+          "cron" in source ||
           source.pipeline !== run.pipeline ||
           (source.repo && source.repo !== run.primaryRepo) ||
           Object.entries(source.inputs).some(([key, value]) => run.params[key] !== value)
         )
           continue;
-        const { target } = rule;
-        const inputs = triggerRequest(config, rule, 1).params;
-        delete inputs["issue" in target ? target.issue : target.pr];
-        for (const [key, value] of Object.entries(inputs))
-          if (config.pipelines[target.pipeline]!.params[key]?.type === "pr")
-            inputs[key] = `https://github.com/${value.replace("#", "/pull/")}`;
         run.activations ??= [];
-        run.activations.push({
-          id: randomUUID(),
-          trigger,
-          rule: { ...rule, target: { ...target, inputs } },
-          order: ++order,
-          sourceRun: run.runId,
-          result: "pending",
-        });
+        run.activations.push({ ...snapshot(config, trigger), sourceRun: run.runId });
       }
     } catch (error) {
       run.triggerError = message(error);
@@ -343,15 +362,7 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
     return entries().some(
       ({ a: other }) =>
         other.rule.repo === a.rule.repo &&
-        other.items?.some(
-          (item) =>
-            item !== except &&
-            item.selection === number &&
-            item.claim &&
-            !item.task &&
-            item.claim.state !== "released" &&
-            item.claim.state !== "rejected",
-        ),
+        other.items?.some((item) => item !== except && item.selection === number && holdsClaim(item)),
     );
   }
 
@@ -389,7 +400,7 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
     function request() {
       signal.throwIfAborted();
       const config = scanConfig();
-      if (!enabled(config.triggers[a.trigger])) reconcile(config.triggers);
+      if (!enabled(config.triggers[a.trigger])) reconcile(config);
       if (a.result !== "pending" || item.result !== "pending") return;
       if (!label || !eligibleIssue(current, repo, label) || reservedClaim(a, number, item)) return;
       return available(a, number, config);
@@ -437,8 +448,8 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
     return start(a, item.id, latest);
   }
 
-  async function batch(run: Run, a: Activation, shared: ReturnType<typeof pool>, signal: AbortSignal) {
-    const save = () => tasks.saveActivations(run);
+  async function batch(run: Run | undefined, a: Activation, shared: ReturnType<typeof pool>, signal: AbortSignal) {
+    const save = () => persist(run, a);
     const { select, queue } = selection(a, shared, signal);
     const implementation = "issue" in a.rule.target;
     const stale = new Set<number>();
@@ -529,11 +540,11 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
           : "skipped";
   }
 
-  function settleInterrupted(run: Run, a: Activation, item: Item) {
+  function settleInterrupted(run: Run | undefined, a: Activation, item: Item) {
     if (item.result === "pending") finish(run, a, a.result);
   }
 
-  function finish(run: Run, a: Activation, result: Activation["result"], error?: string) {
+  function finish(run: Run | undefined, a: Activation, result: Activation["result"], error?: string) {
     a.result = result;
     if (result === "cancelled" && a.error) a.error = error ? `${a.error}; ${error}` : a.error;
     else a.error = error;
@@ -557,25 +568,27 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
       if (result === "skipped" && a.items) a.result = batchResult(a.items);
     }
     if (result === "accepted") a.task = a.id;
-    tasks.saveActivations(run);
+    persist(run, a);
     if (result === "cancelled") {
       const worker = workers.get(a.rule.repo);
       if (worker && !pending(a.rule.repo).length) worker.abort();
     }
   }
 
-  function reconcile(rules: ReturnType<typeof loadConfig>["triggers"]) {
+  function reconcile(config: ReturnType<typeof loadConfig>) {
+    const rules = config.triggers;
     for (const { run, a } of entries()) {
       if (starting.get(a.id) === a.id || (a.result !== "pending" && a.result !== "failed")) continue;
-      if (!rules[a.trigger] && !a.rule.selection && "pr" in a.rule.target) {
+      if (run && !rules[a.trigger] && !a.rule.selection && "pr" in a.rule.target) {
         if (a.result === "pending") finish(run, a, "skipped", "Trigger removed from configuration");
       } else if (!enabled(rules[a.trigger])) finish(run, a, "cancelled", "Trigger disabled or removed");
     }
+    if (calendar.update(rules, (name, scheduledAt) => ({ ...snapshot(config, name), scheduledAt }))) schedule();
   }
 
   function refresh() {
     try {
-      reconcile(loadConfig().triggers);
+      reconcile(loadConfig());
     } catch (error) {
       console.error(error);
     }
@@ -583,8 +596,8 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
   watchFile(configPath, { interval: 250, persistent: false }, refresh);
   signal.addEventListener("abort", () => unwatchFile(configPath, refresh));
 
-  async function poll(run: Run, a: Activation, shared: ReturnType<typeof pool>, signal: AbortSignal) {
-    const save = () => tasks.saveActivations(run);
+  async function poll(run: Run | undefined, a: Activation, shared: ReturnType<typeof pool>, signal: AbortSignal) {
+    const save = () => persist(run, a);
     const outcome = await check(signal, a.poll, a.rule.intervalSeconds, async () => {
       try {
         return await scan(a, save, shared, signal);
@@ -660,6 +673,7 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
         if (!oldest) break;
         if (oldest.a.rule.selection && "pr" in oldest.a.rule.target) await poll(oldest.run, oldest.a, shared, signal);
         else await batch(oldest.run, oldest.a, shared, signal);
+        if (!oldest.run && oldest.a.result !== "pending") refresh();
       }
     }
   }
@@ -689,18 +703,23 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
         }
         if (changed) {
           if (a.result !== "cancelled") a.result = batchResult(a.items);
-          tasks.saveActivations(run);
+          persist(run, a);
         }
       }
       if (a.result === "cancelled" && a.items?.some((item) => item.result === "pending")) finish(run, a, "cancelled");
       if (a.result === "pending" && !a.items && accepted(a)) finish(run, a, "accepted");
     }
-    if (entries().some(({ a }) => a.result === "pending" || a.result === "failed")) refresh();
+    refresh();
     schedule();
   }
 
+  function overlaps(a: Activation) {
+    const active = a.scheduledAt !== undefined && calendar.pending(a.trigger);
+    return active && active !== a;
+  }
+
   const resolving = new Set<string>();
-  async function resolveClaim(run: Run, a: Activation, item: Item, action: string) {
+  async function resolveClaim(run: Run | undefined, a: Activation, item: Item, action: string) {
     const { claim, selection: number } = item;
     if (!claim || item.task || accepted(item) || starting.has(a.id) || resolving.has(item.id))
       return "Claim unavailable";
@@ -714,7 +733,7 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
     if (item.result === "pending") {
       fail(item, Error("Release requested"));
       a.result = batchResult(a.items!);
-      tasks.saveActivations(run);
+      persist(run, a);
     }
     try {
       if (action === "reject") {
@@ -738,7 +757,7 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
           )
             throw Error("Task already exists");
           claim.state = "releasing";
-          tasks.saveActivations(run);
+          persist(run, a);
           const released = currentIssue(
             await github(`${path}/assignees`, signal, { method: "DELETE", login }),
             repo,
@@ -749,22 +768,25 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
         }
       }
       refresh();
+      if (action === "confirm" && !cancelled() && overlaps(a))
+        throw Error("Ownership verified. Retry after the other scheduled Activation finishes");
       reset(item);
       if (action !== "confirm" || cancelled()) item.result = "skipped";
       if (!cancelled()) {
         a.result = batchResult(a.items!);
         if (item.id === a.id) delete a.error;
       }
-      tasks.saveActivations(run);
+      persist(run, a);
       return a;
     } catch (error) {
       if (claim.state === "releasing") claim.state = error instanceof RateLimited ? "verified" : "uncertain";
       fail(item, Error(message(error)));
       if (!cancelled()) a.result = batchResult(a.items!);
-      tasks.saveActivations(run);
+      persist(run, a);
       return item.error!;
     } finally {
       resolving.delete(item.id);
+      if (!run) refresh();
       schedule();
     }
   }
@@ -786,6 +808,7 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
     else if (action === "retry") {
       if (a.result !== "failed" && !(a.result === "pending" && a.items?.some((item) => item.result === "failed")))
         return "No failed work for this Activation";
+      if (overlaps(a)) return "Retry after the other scheduled Activation finishes";
       const failed = a.items?.filter(
         (item) => item.result === "failed" && item.claim?.state !== "uncertain" && !resolving.has(item.id),
       );
@@ -795,16 +818,18 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
       finish(run, a, "pending");
       schedule();
     } else return "Activation cannot be changed";
+    if (!run) refresh();
     return a;
   }
 
   function list() {
-    const { triggers } = loadConfig();
-    reconcile(triggers);
+    const config = loadConfig();
+    reconcile(config);
     const runs = tasks.allRuns();
     return {
-      triggers,
-      activations: runs.flatMap((run) => run.activations ?? []),
+      triggers: config.triggers,
+      schedules: calendar.schedules,
+      activations: entries().map(({ a }) => a),
       errors: runs.filter((run) => run.triggerError).map((run) => ({ sourceRun: run.runId, error: run.triggerError })),
     };
   }
