@@ -5,6 +5,86 @@ import test from "node:test";
 import { browserContext } from "./browser.ts";
 import { dev, fixture } from "./fixture.ts";
 
+test("live changes and browser Back keep the same Question passage in place", async (t) => {
+  const { cli } = fixture(t);
+  const page = await (await browserContext(t)).newPage();
+  page.setDefaultTimeout(5000);
+  function task(number: number, message = `Question ${number}`) {
+    const id = `task${number}`;
+    return {
+      id,
+      runId: id,
+      number: 1,
+      pipeline: "dev",
+      key: { issue: `app#${number}` },
+      params: {},
+      startingSha: "abc",
+      step: "implement",
+      status: "waiting",
+      questions: [{ id, message, items: [] }],
+      waitingSince: { [id]: number },
+    };
+  }
+  const tasks = [task(1), task(3), task(4), task(5), task(6), task(7)];
+  await page.route("**/tasks", (route) => route.fulfill({ json: tasks }));
+  await page.route("**/sources/*", (route) => route.fulfill({ json: { sources: [] } }));
+  await page.route("**/runs/*", (route) => route.fulfill({ json: { steps: [] } }));
+  await page.goto((await cli("open", "--print")).stdout.trim());
+  await page.getByText("Alerts unavailable: disconnected").waitFor({ state: "hidden" });
+  const article = page.getByRole("article", { name: "Question 4" });
+  const passage = article.getByRole("heading", { name: "Question 4" });
+  const reply = article.getByRole("textbox");
+  await reply.fill("Draft answer");
+  await reply.press("ArrowLeft");
+  await passage.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  const position = () => passage.evaluate((el) => el.getBoundingClientRect().top);
+  const top = await position();
+  async function update(message: string) {
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    await page.getByRole("heading", { name: message, exact: true }).waitFor();
+    const offset = (await position()) - top;
+    assert.ok(Math.abs(offset) <= 1, `Passage moved ${offset}px; selection ${await selection()}`);
+  }
+  const selection = () =>
+    reply.evaluate((el: HTMLTextAreaElement) => [el === document.activeElement, el.selectionStart, el.selectionEnd]);
+  tasks.push(task(2));
+  await update("Question 2");
+  assert.deepEqual(await selection(), [true, 11, 11]);
+  await reply.press("Shift+ArrowLeft");
+  const longer = "Longer passage ".repeat(100).trim();
+  tasks[0] = task(1, longer);
+  await update(longer);
+  assert.deepEqual(await selection(), [true, 10, 11]);
+  tasks[3] = { ...task(5, "Moved earlier"), waitingSince: { task5: 0 } };
+  await update("Moved earlier");
+  assert.ok(
+    (await page.getByRole("heading", { name: "Moved earlier" }).evaluate((el) => el.getBoundingClientRect().top)) < 0,
+  );
+  assert.deepEqual(await selection(), [true, 10, 11]);
+  await passage.selectText();
+  tasks[4] = { ...task(6, "Also moved"), waitingSince: { task6: 0 } };
+  await update("Also moved");
+  assert.equal(await page.evaluate(() => getSelection()?.toString()), "Question 4");
+  tasks.pop();
+  tasks[0] = task(1, "Short again");
+  await update("Short again");
+  assert.equal(await page.evaluate(() => getSelection()?.toString()), "Question 4");
+
+  await article.getByRole("button", { name: "Open Task" }).click();
+  await page.getByRole("heading", { name: /^Task:/ }).waitFor();
+  tasks.push(task(2));
+  const refreshed = page.waitForResponse("**/tasks");
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await refreshed;
+  await page.goBack();
+  await page.getByRole("heading", { name: "Needs you" }).waitFor();
+  await page.getByRole("heading", { name: "Question 2" }).waitFor();
+  assert.ok(
+    await page.getByRole("button", { name: /^All ·/, pressed: true }).evaluate((el) => el === document.activeElement),
+  );
+  assert.ok(Math.abs((await position()) - top) <= 1);
+});
+
 test("Task identity sits beside a wide decision and above a narrow one with a two-line excerpt", async (t) => {
   const { cli, adopt } = fixture(t);
   const { workspace } = adopt();

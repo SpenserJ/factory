@@ -11,6 +11,7 @@ nav button { color: #204578; border-color: #9ab3d5; font: inherit; }
 nav button[aria-pressed=true] { background: #204578; color: white; border-color: #204578; }
 nav small { margin-left: .6rem; }
 .board, .decision { display: grid; gap: 1.25rem; grid-template-columns: minmax(0, 1fr) 22rem; }
+.rows { display: flex; flex-direction: column; reading-flow: flex-visual; }
 .decision { width: 100%; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
 .decision .question { margin-top: .5rem; }
 .board aside .decision { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
