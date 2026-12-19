@@ -366,10 +366,21 @@ function Card({
 
 // Moving an existing DOM node clears native text selections. Keep surviving
 // cards mounted in place and let layout order them by current priority.
-function Rows({ rows, children }: { rows: Row[]; children: (row: Row, index: number) => ReactNode }) {
+function Rows({
+  rows,
+  inTask,
+  children,
+}: {
+  rows: Row[];
+  inTask: boolean;
+  children: (row: Row, index: number) => ReactNode;
+}) {
   const [keys, setKeys] = useState(() => rows.map((row) => row.key));
+  const [wasInTask, setWasInTask] = useState(inTask);
+  if (wasInTask !== inTask) setWasInTask(inTask);
   const positions = new Map(rows.map((row, index) => [row.key, { row, index }]));
-  const mounted = keys.filter((key) => positions.has(key));
+  // On return, refresh DOM order for browsers without reading-flow.
+  const mounted = wasInTask && !inTask ? [...positions.keys()] : keys.filter((key) => positions.has(key));
   const existing = new Set(mounted);
   for (const [key, { index }] of positions) {
     if (!existing.has(key)) mounted.splice(index, 0, key);
@@ -425,6 +436,7 @@ export function Tasks() {
     setTarget(task);
   }
   useEffect(() => {
+    if (history.state?.task) history.replaceState(null, "");
     const restoration = history.scrollRestoration;
     history.scrollRestoration = "manual";
     const navigate = (event: PopStateEvent) => setTarget(event.state?.task);
@@ -439,21 +451,20 @@ export function Tasks() {
     previous.current = active?.key;
     void client.invalidateQueries({ queryKey: ["source"] });
     if (active) {
-      if (history.state?.task?.key !== active.key) {
-        history.replaceState({ task: target }, "");
-        return;
+      if (history.state?.task?.key !== active.key) history.replaceState({ task: target }, "");
+      else window.scrollTo(0, 0);
+    } else {
+      if (place.current) {
+        const { key, top, scroll } = place.current;
+        const article = document.getElementById(key);
+        window.scrollTo(
+          0,
+          article?.getClientRects().length ? window.scrollY + article.getBoundingClientRect().top - top : scroll,
+        );
       }
-      window.scrollTo(0, 0);
-    } else if (place.current) {
-      const { key, top, scroll } = place.current;
-      const article = document.getElementById(key);
-      window.scrollTo(
-        0,
-        article?.getClientRects().length ? window.scrollY + article.getBoundingClientRect().top - top : scroll,
-      );
       if (history.state?.task) history.back();
     }
-    if (active || document.activeElement === document.body) {
+    if (active || document.activeElement === document.body || document.activeElement === heading.current) {
       (active ? heading.current : selectedTab.current)?.focus({ preventScroll: true });
     }
   }, [active?.key, target]);
@@ -473,7 +484,7 @@ export function Tasks() {
         <h2 hidden={!!active}>
           {name} · {visible.length}
         </h2>
-        <Rows rows={rows}>
+        <Rows rows={rows} inTask={!!active}>
           {(item, index) => {
             const shown = visible.includes(item) && (name !== "Done" || allDone || index < 3);
             return (
