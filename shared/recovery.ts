@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { remaining } from "./posts.ts";
 import type { Run, RunStep } from "./records.ts";
 
 const version = { runId: z.uuid(), updatedAt: z.int() };
@@ -14,6 +15,24 @@ export const recoveryAction = z.discriminatedUnion("action", [
   }),
 ]);
 export type RecoveryAction = z.infer<typeof recoveryAction>;
+
+export function reviewPair(run: Run) {
+  const reviewers = run.steps?.filter((step) => step.reviewRole === "review");
+  return reviewers?.length === 2 ? reviewers : undefined;
+}
+
+export function preserveReview(role: RunStep["reviewRole"], status: RunStep["status"]) {
+  return role === "review" && status === "done";
+}
+
+export function retryScope(run: Run) {
+  if (run.hold?.intervention) return "recheck";
+  if (run.batch?.phase === "retry" && !remaining(run.batch).length) return "verify";
+  const pair = reviewPair(run);
+  if (pair?.some((step) => step.name === run.step && step.status === "failed"))
+    return pair.some((step) => preserveReview(step.reviewRole, step.status)) ? "failed-review" : "both-reviews";
+  return "fresh";
+}
 
 export function recoverable(run: Run) {
   return !run.archived && !!run.pulls && !["cancelled", "done"].includes(run.status);

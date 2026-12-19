@@ -3,9 +3,12 @@ import { useMutation, useMutationState } from "@tanstack/react-query";
 import {
   checkable,
   destinations,
+  parseHandoff,
   pendingGate,
   preview,
   recoverable,
+  retryScope,
+  reviewPair,
   type RecoveryAction,
   type Run,
 } from "@factory/shared";
@@ -215,6 +218,52 @@ function MoveControls({ run }: { run: Run }) {
   );
 }
 
+function blockerDetails(text = "") {
+  const { openItems, body } = parseHandoff(text.trim());
+  return openItems || body.trim() || "Blocker details unavailable.";
+}
+
+function RecoveryDetails({ run }: { run: Run }) {
+  const clear = run.status === "blocked";
+  const scope = retryScope(run);
+  const current = run.steps?.find((step) => step.name === run.step && step.status === "blocked");
+  const pair = reviewPair(run);
+  const affectsPair = clear ? current && pair?.includes(current) : scope === "both-reviews";
+  const reviews = affectsPair ? pair?.filter((step) => step.status === "blocked") : undefined;
+  const retry = {
+    recheck: "Retry checks the PR again.",
+    verify: "Retry verifies the recorded posts without a new Session.",
+    "failed-review": `Retry starts a fresh Session for ${run.step} only.`,
+    "both-reviews": reviews?.length
+      ? "Retry clears the blocker and starts fresh Sessions for both reviewers. Resolve the blocker first."
+      : "Retry starts fresh Sessions for both reviewers.",
+    fresh: "Retry starts a fresh Session.",
+  }[scope];
+  const clearDescription =
+    reviews?.length === 2
+      ? "Clear starts fresh Sessions for both reviewers with their blocked Handoffs. Resolve both blockers first."
+      : "Clear starts a fresh Session with the blocked Handoff. Resolve the blocker first.";
+  return (
+    <>
+      {(clear || !!reviews?.length) && (
+        <section aria-label="Blocker">
+          {reviews?.length ? (
+            reviews.map((step) => (
+              <div key={step.name}>
+                <strong>{step.name}</strong>
+                <pre>{blockerDetails(step.handoff)}</pre>
+              </div>
+            ))
+          ) : (
+            <pre>{blockerDetails(current?.handoff)}</pre>
+          )}
+        </section>
+      )}
+      <p>{clear ? clearDescription : retry}</p>
+    </>
+  );
+}
+
 export function RecoveryControls({ run, generation }: { run: Run; generation: number }) {
   // A pending request can outlive the card when a Task changes groups.
   const mutationKey = ["recovery", run.runId ?? run.id];
@@ -228,9 +277,12 @@ export function RecoveryControls({ run, generation }: { run: Run; generation: nu
   return (
     <>
       {!pendingGate(run.batch) && ["running", "waiting", "blocked", "failed"].includes(run.status) && (
-        <button type="button" disabled={action.isPending} onClick={() => action.mutate(command)}>
-          {command === "clear" ? "Clear" : command === "retry" ? "Retry" : "Stop Step"}
-        </button>
+        <>
+          {command !== "stop-step" && <RecoveryDetails run={run} />}
+          <button type="button" disabled={action.isPending} onClick={() => action.mutate(command)}>
+            {command === "clear" ? "Clear" : command === "retry" ? "Retry" : "Stop Step"}
+          </button>
+        </>
       )}
       {(pendingGate(run.batch) || !["done", "failed", "cancelled"].includes(run.status)) && (
         <button type="button" disabled={action.isPending} onClick={() => action.mutate("cancel")}>

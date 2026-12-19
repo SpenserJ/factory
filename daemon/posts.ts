@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
   draft,
+  remaining,
   results,
   reviewDraft,
   splitApproval,
@@ -49,10 +50,6 @@ export async function taskPrReceipt(task: Kickoff, batch: Batch, signal: AbortSi
   const { base } = prProposal(task, batch);
   const receipt = batch.posted[0];
   if (receipt) return verifyTaskPr(task, receipt.url, signal, base);
-}
-
-export function remaining(batch: Batch) {
-  return batch.items.filter((item) => item.include && !batch.posted.some((p) => p.id === item.id));
 }
 
 export function preventReplay(batch: Batch, retired: RunStep[]) {

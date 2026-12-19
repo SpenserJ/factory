@@ -65,5 +65,5 @@ function daemonFixture(home: string) {
     expect(response.status, `${method} ${path}: ${JSON.stringify(result)}`).toBe(status);
     return result;
   }
-  return { home, adopt, env, request };
+  return { home, adopt, configure, env, request };
 }
