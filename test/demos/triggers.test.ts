@@ -77,7 +77,8 @@ esac
   await shot("running");
   writeFileSync(join(workspace, "finish"), "");
   if (blocked) {
-    await page.getByText("example/app#42: blocked.").waitFor();
+    await page.getByText("example/app#42: Waiting for issue blockers to clear.").waitFor();
+    await page.getByText("Still blocked.").waitFor();
     assert.deepEqual(await activations(), []);
     await shot("blocked");
     response(home, "CLOSED");

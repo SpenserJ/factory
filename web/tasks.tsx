@@ -108,6 +108,31 @@ function MergeGate({ run, onError }: { run: Run; onError: (error: Error) => void
   );
 }
 
+function WaitDetails({ run: { hold, poll } }: { run: Run }) {
+  return (
+    <div>
+      {hold?.issue && `${hold.issue}: `}
+      {hold?.label === "map-clear" && "Waiting for open planning tickets to close."}
+      {hold?.label === "issue-unblocked" && "Waiting for issue blockers to clear."}
+      {hold?.label === "ci-passing" && `Waiting for CI to pass${hold.pr ? ` on ${hold.pr}` : ""}.`}
+      {!hold?.label && "Wait condition unavailable."}
+      {poll?.error || poll?.result === "error" ? (
+        <p>Check failed: {poll.error || "Details unavailable"}</p>
+      ) : !poll?.result || poll.result === "unknown" ? (
+        <p>
+          Readiness unknown.{" "}
+          {poll?.result === "unknown" &&
+            (hold?.label === "merged" || hold?.mergeGate ? "Could not verify PR." : "Could not verify all blockers.")}
+        </p>
+      ) : (
+        <p>{poll.result === "open" ? "PR is still open." : "Still blocked."}</p>
+      )}
+      {!!poll?.blockers?.length && <p>Waiting on {poll.blockers.join(", ")}.</p>}
+      {poll && Number.isFinite(poll.nextCheck) && <p>Next check: {new Date(poll.nextCheck).toLocaleString()}</p>}
+    </div>
+  );
+}
+
 function Card({
   item,
   single,
@@ -220,23 +245,7 @@ function Card({
               ))}
             </div>
           )}
-          {run?.status === "wait" && run.poll && (
-            <p>
-              {run.hold?.issue && `${run.hold.issue}: `}
-              {run.hold?.label === "map-clear" && run.poll.result === "blocked"
-                ? "waiting for open planning tickets to close"
-                : (run.poll.error ?? run.poll.result)}
-              . {!!run.poll.blockers?.length && <>Waiting on {run.poll.blockers.join(", ")}. </>}
-              {run.poll.result === "unknown" && (
-                <>
-                  {run.hold?.label === "merged" || run.hold?.mergeGate
-                    ? "Could not verify PR."
-                    : "Could not verify all blockers."}{" "}
-                </>
-              )}
-              Next check: {new Date(run.poll.nextCheck).toLocaleString()}
-            </p>
-          )}
+          {(run?.status === "wait" || (run?.hold?.active && gate)) && <WaitDetails run={run} />}
           {kind && !compact && run && (
             <>
               <h2>Context</h2>
