@@ -125,7 +125,7 @@ function WaitDetails({ run: { hold, poll } }: { run: Run }) {
             (hold?.label === "merged" || hold?.mergeGate ? "Could not verify PR." : "Could not verify all blockers.")}
         </p>
       ) : (
-        <p>Last check: {poll.result}</p>
+        <p>{poll.result === "open" ? "PR is still open." : "Still blocked."}</p>
       )}
       {!!poll?.blockers?.length && <p>Waiting on {poll.blockers.join(", ")}.</p>}
       {poll && Number.isFinite(poll.nextCheck) && <p>Next check: {new Date(poll.nextCheck).toLocaleString()}</p>}

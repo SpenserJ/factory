@@ -36,7 +36,8 @@ echo '${JSON.stringify(pull)}'\n`,
   const { page, shot } = await record(t, "merge-wait");
   await page.goto((await cli("open", "--print")).stdout.trim());
   await page.getByText("Wait for merge: example/app#12").waitFor();
-  await page.getByText(/open\. Next check/).waitFor();
+  await page.getByText("PR is still open.").waitFor();
+  await page.getByText(/^Next check:/).waitFor();
   await shot("watching");
   renameSync(join(workspace, "finish"), join(workspace, "pause"));
   await request("POST", `/reactions/${id}`, { event: "review-feedback", id: "first" });
@@ -138,11 +139,14 @@ for (const scenario of [
     const show = () => read("show", id);
     const { page, shot } = await record(t, scenario.name);
     await page.goto((await cli("open", "--print")).stdout.trim());
-    const detail =
-      scenario.result === "unknown"
-        ? "Could not verify all blockers"
-        : `Waiting on ${scenario.jira ? "LIB-17" : "example/lib#17"}`;
-    await page.getByText(`${issue}: ${scenario.result}. ${detail}.`).waitFor();
+    await page.getByText(`${issue}: Waiting for issue blockers to clear.`).waitFor();
+    if (scenario.result === "unknown") {
+      await page.getByText("Readiness unknown. Could not verify all blockers.").waitFor();
+    } else {
+      await page.getByText("Still blocked.").waitFor();
+      await page.getByText(`Waiting on ${scenario.jira ? "LIB-17" : "example/lib#17"}.`).waitFor();
+    }
+    await page.getByText(/^Next check:/).waitFor();
     const held = await show();
     assert.equal(held.status, "wait");
     assert.equal(held.sessionId, "");

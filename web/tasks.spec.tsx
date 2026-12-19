@@ -414,7 +414,7 @@ function gates() {
   const thread = { path: "src/lib.ts", url: `${pr}#discussion_r1` };
   const hold = { kind: "wait", label: "ready-to-merge", mergeGate: "Ship", pr: "example/lib#17" };
   const readiness = { sha: "abcdef123456789", mergeStatus: "CLEAN", review: "APPROVED", threads: [thread] };
-  const merge = { ...run, prUrl: pr, hold, poll: { result: "open", readiness, nextCheck: at(20) } };
+  const merge = { ...run, prUrl: pr, hold, poll: { result: "open", readiness, failures: 0, nextCheck: at(20) } };
   const wait = { ...merge, id: "external", runId: "wait", key: { issue: "lib#3" }, status: "wait" };
   const items = [
     { id: "a", target: { kind: "jira-comment", locator: "APP-12" }, content: "Plan", why: "Schedule", include: true },
@@ -451,6 +451,7 @@ test("moves work between the shared sidebar and filtered decisions without count
   expect(sidebar.queryByText(/Next check/)).toBeNull();
   await update({ ...merge, status: "wait" }, "Waiting · 2");
   await sidebar.findByText("abcdef123456");
+  expect(sidebar.getByText("PR is still open.")).toBeDefined();
   expect(tab(/Dev · 0/)).toBeDefined();
   expect(screen.queryByRole("button", { name: "Merge" })).toBeNull();
   await update(merge, "Waiting · 1");
@@ -476,27 +477,33 @@ test("keeps the Wait condition and known blockers visible when checks fail or ar
     status: "wait",
     hold: { kind: "wait", label: "map-clear", issue: "lib#2" },
   };
-  const tasks: unknown[] = [{ ...wait, poll: { result: "error", error: "GitHub unavailable", nextCheck: at(20) } }];
+  const tasks: unknown[] = [
+    { ...wait, poll: { result: "error", error: "GitHub unavailable", failures: 1, nextCheck: at(20) } },
+  ];
   await queue(tasks);
   expect(screen.getByText(/GitHub unavailable/)).toBeDefined();
   expect(screen.getByText(/waiting for open planning tickets to close/i)).toBeDefined();
   expect(screen.getByText(/Next check/).textContent).toContain(new Date(at(20)).toLocaleString());
-  tasks[0] = { ...wait, poll: { result: "unknown", blockers: ["lib#8"] } };
+  tasks[0] = { ...wait, poll: { result: "unknown", blockers: ["lib#8"], failures: 0, nextCheck: at(30) } };
   await refresh();
   await screen.findByText(/Waiting on lib#8/);
   expect(screen.getByText(/Readiness unknown/)).toBeDefined();
-  expect(screen.queryByText(/Next check|Invalid Date|GitHub unavailable/)).toBeNull();
+  expect(screen.getByText(/Next check/).textContent).toContain(new Date(at(30)).toLocaleString());
+  expect(screen.queryByText(/GitHub unavailable/)).toBeNull();
   expect(screen.getByRole("button", { name: "All · 0" })).toBeDefined();
 });
 
 test("shows the ongoing PR check beside a Reaction's Posting Gate, not as a second action", async () => {
   const { post, wait } = gates();
   const hold = { ...wait.hold, active: { name: "respond", event: "review-feedback", ids: ["1"] } };
-  const tasks: unknown[] = [{ ...post, hold, poll: { result: "error", error: "Check timed out", nextCheck: at(20) } }];
+  const tasks: unknown[] = [
+    { ...post, hold, poll: { result: "error", error: "Check timed out", failures: 1, nextCheck: at(20) } },
+  ];
   await queue(tasks);
   const decision = within(screen.getByRole("article"));
   expect(decision.getByText(/Active: respond/)).toBeDefined();
   expect(decision.getByText(/Check timed out/)).toBeDefined();
+  expect(decision.getByText(/Next check/).textContent).toContain(new Date(at(20)).toLocaleString());
   expect(decision.getByRole("button", { name: "Approve (1)" })).toBeDefined();
   expect(screen.getByRole("button", { name: /All · 1/ })).toBeDefined();
   expect(within(screen.getByRole("complementary")).queryByRole("article")).toBeNull();
