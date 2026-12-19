@@ -6,7 +6,7 @@ import { client, queryKey, refresh, request } from "./client.ts";
 import { Alerts } from "./alerts.tsx";
 import { FindingsGate, Gate } from "./gate.tsx";
 import { QuestionCard } from "./questions.tsx";
-import { Flowchart, StepProgress } from "./pipeline.tsx";
+import { Flowchart, StepProgress, useExpansion } from "./pipeline.tsx";
 import { identity, Sources } from "./sources.tsx";
 import { ArchiveControls, AttemptHistory, RecoveryControls } from "./recovery.tsx";
 
@@ -136,6 +136,7 @@ function WaitDetails({ run: { hold, poll } }: { run: Run }) {
 function Card({
   item,
   single,
+  expansion,
   now,
   visible,
   open,
@@ -143,6 +144,7 @@ function Card({
 }: {
   item: Row;
   single: boolean;
+  expansion: ReturnType<typeof useExpansion>;
   now: number;
   visible: boolean;
   open?: () => void;
@@ -150,9 +152,7 @@ function Card({
 }) {
   const { task, run, kind, since } = item;
   const reportGateError = (error: Error) => report(`${identity(task)}: ${error.message}`);
-  const [context, setContext] = useState(false);
-  const [opened, setOpened] = useState(single);
-  const pipeline = useRef<HTMLDetailsElement>(null);
+  const context = expansion(JSON.stringify([task.id, run?.runId, task.number, "context"]));
   const shared = (run?.questions?.length ?? 0) > 1;
   const anchor = shared && item.question && run ? `${run.id}-${item.question.id}` : run?.id;
   const gate = pendingGate(run?.batch);
@@ -161,9 +161,8 @@ function Card({
   const steps = run?.steps ?? [];
   const index = steps.findIndex((step) => step.name === run?.step);
   const current = steps[index];
-  const earlier = steps.slice(0, Math.max(0, index));
   const quick = kind === "Failure";
-  const compact = quick && !context;
+  const compact = quick && !context["aria-expanded"];
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: Open Task provides the same action for keyboard users.
     <article
@@ -174,7 +173,7 @@ function Card({
         ((event) => {
           if (
             !(event.target instanceof Element) ||
-            event.target.closest("a, button, input, textarea, select, label, fieldset, details, pre")
+            event.target.closest("a, button, input, textarea, select, label, fieldset, details, pre, .details")
           )
             return;
           if (!window.getSelection()?.toString()) open();
@@ -200,7 +199,7 @@ function Card({
               </button>
             )}
             {quick && (
-              <button type="button" aria-expanded={context} onClick={() => setContext(!context)}>
+              <button type="button" {...context}>
                 Context
               </button>
             )}
@@ -263,21 +262,6 @@ function Card({
               {kind !== "Blocked" && current?.status !== "failed" && current?.handoff && (
                 <p>{handoffSummary(current.handoff)}</p>
               )}
-              {!!earlier.length && <h3>How it got here</h3>}
-              {earlier.map((step) => (
-                <p key={step.name}>
-                  <a
-                    href={`#${anchor}-${step.name}`}
-                    onClick={() => {
-                      setOpened(true);
-                      if (pipeline.current) pipeline.current.open = true;
-                    }}
-                  >
-                    {step.name}
-                  </a>
-                  : {handoffSummary(step.handoff) ?? step.status}
-                </p>
-              ))}
             </>
           )}
         </section>
@@ -327,13 +311,8 @@ function Card({
           )}
         </section>
       </div>
-      <div hidden={compact && !single} className="details">
-        {run && (
-          <details ref={pipeline} open={single} onToggle={(event) => setOpened(event.currentTarget.open)}>
-            <summary>Pipeline · {run.steps?.map((s) => `${s.name} (${s.status})`).join(" / ") ?? run.step}</summary>
-            {(opened || single) && <Flowchart run={run} expanded={single} anchor={anchor} />}
-          </details>
-        )}
+      <div className="details" hidden={compact && !single}>
+        {run && <Flowchart run={run} expansion={expansion} anchor={anchor} />}
         {task.history?.map((run) => (
           <details key={run.number}>
             <summary>
@@ -360,6 +339,7 @@ function Card({
 }
 
 export function Tasks() {
+  const expansion = useExpansion();
   const queue = useQuery<Task[]>({ queryKey, queryFn: () => request("/tasks"), retry: false });
   const [tab, setTab] = useState("");
   const [errors, setErrors] = useState<string[]>([]);
@@ -418,9 +398,10 @@ export function Tasks() {
             <div key={item.key} hidden={!shown}>
               <Card
                 item={item}
+                single={single}
                 visible={shown}
                 report={(message) => setErrors((old) => [...new Set([...old, message])])}
-                single={active ? active === item : single}
+                expansion={expansion}
                 now={now}
                 open={main && !active ? () => openTask(item) : undefined}
               />

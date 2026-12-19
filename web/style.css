@@ -21,6 +21,12 @@ nav small { margin-left: .6rem; }
 .identity { font-size: .9rem; min-width: 0; }
 .identity b { color: #865212; }
 .details { width: 100%; min-width: 0; }
+.details button[aria-expanded] { color: #204578; border-color: #9ab3d5; }
+.details button[aria-expanded]::before { content: ""; display: inline-block; border: .35rem solid transparent; border-left-color: currentColor; }
+.details button[aria-expanded=true]::before { transform: rotate(90deg); }
+.evidence ol { list-style: decimal; padding-left: 2rem; }
+.evidence li { margin: 0; border: none; padding: 0; }
+.evidence li + li::before { content: none; }
 .board section > h2, .single section > h2 { margin: .65rem 0; color: #46628b; }
 .board aside article, .compact { padding: .8rem; gap: .5rem; }
 aside input { max-width: 90%; }

@@ -23,6 +23,7 @@ test("send one reply to the native Question and resume the Session in place", as
   await page.getByLabel("Notes").fill("Go ahead");
   await page.getByText("Preview reply").click();
   await page.getByText("Send reply").click();
+  await page.getByRole("button", { name: "Full path" }).click();
   await page.getByText("implement: done").waitFor();
   const transcript = readFileSync(join(workspace, ".factory/runs", id, "steps/implement/TRANSCRIPT.md"), "utf8");
   assert.match(
@@ -41,6 +42,7 @@ test("a repaired Questions file continues the Session with one labeled message",
   page.setDefaultTimeout(5000);
   await page.goto((await cli("open", "--print")).stdout.trim());
   await page.getByText(/Local only/).waitFor();
+  await page.getByRole("button", { name: "Full path" }).click();
   await page.getByText("review: pending").waitFor();
   writeFileSync(join(workspace, "finish"), "");
   await page.getByText("Use recommendation").click();
