@@ -5,7 +5,7 @@ button:disabled { opacity: .55; cursor: default; }
 main { max-width: 92rem; margin: 1rem auto; }
 header, .identity, nav { display: flex; align-items: center; gap: .65rem; flex-wrap: wrap; }
 header { justify-content: space-between; }
-h1 { margin: .75rem 0; }
+h1 { margin: .75rem 0; overflow-wrap: anywhere; }
 nav { margin-bottom: 1rem; }
 nav button { color: #204578; border-color: #9ab3d5; font: inherit; }
 nav button[aria-pressed=true] { background: #204578; color: white; border-color: #204578; }
@@ -13,13 +13,18 @@ nav small { margin-left: .6rem; }
 .board, .decision { display: grid; gap: 1.25rem; grid-template-columns: minmax(0, 1fr) 22rem; }
 .decision { width: 100%; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
 .decision .question { margin-top: .5rem; }
+.board aside .decision { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
+.source { margin: .75rem 0; }
+.source b { color: #46628b; }
+.source p { margin: .3rem 0; white-space: pre-wrap; }
+.source-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .identity { font-size: .9rem; min-width: 0; }
 .identity b { color: #865212; }
 .details { width: 100%; min-width: 0; }
 .board section > h2, .single section > h2 { margin: .65rem 0; color: #46628b; }
 .board aside article, .compact { padding: .8rem; gap: .5rem; }
 aside input { max-width: 90%; }
-aside, .actions { min-width: 0; }
+aside { min-width: 0; }
 .progress, .reviews { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .8rem; font-size: .9rem; }
 .progress div { min-width: 0; }
 .compact .progress [role=alert] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: min(100%, 22rem); }

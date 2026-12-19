@@ -385,13 +385,22 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
     const review = step.batch && remaining(step.batch).find((item) => item.review);
     await checkPulls(kickoff.pulls, sessionSignal, review);
     if (step.draftReview) step.prompt += `\n${reviewPromptForDraft(steps[steps.indexOf(step) - 1]!)}`;
-    let turn = "";
     const transcript: { role: string; text: string }[] = [];
     let clock: ReturnType<typeof activityClock> | undefined;
-    const { ask, answer } = pendingQuestions(
+    const attempt = generation;
+    const requestedSession = resume
+      ? priorSession(step)
+      : revision && step === steps[start]
+        ? previous?.sessionId
+        : undefined;
+    let sessionId: string | undefined;
+    const { ask, answer, record, beginTurn, plainAsk } = pendingQuestions(
       sessionSignal,
       transcript,
-      () => turn,
+      (askedSession) =>
+        sessionId && askedSession === sessionId
+          ? { runId, generation: attempt, step: step.name, sessionId, resumed: sessionId === requestedSession }
+          : undefined,
       (questions) => {
         if (questions.length) {
           clock?.pause();
@@ -410,14 +419,17 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
     if (existsSync(join(dir, "HANDOFF.md"))) throw Error(`Existing Handoff for ${step.name}`);
     writeFileSync(step.log, "", { mode: 0o600 });
     let offset = 0;
-    const attempt = generation;
     const session = await copilot(
       workspace,
       (event) => {
         clock?.update(event.update);
         appendFileSync(step.log, JSON.stringify(event) + "\n");
         const text = outputText(event);
-        turn += text;
+        const { update } = event;
+        if (sessionId && event.sessionId === sessionId) {
+          if (text) record("assistant", text);
+          if (update.sessionUpdate === "tool_call") record("tool", update.title);
+        }
         if (changes(event).length) notify(step.name, attempt, offset, "");
         if (text) {
           const last = transcript.at(-1);
@@ -430,14 +442,14 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
       sessionSignal,
       ask,
       step.model,
-      resume ? priorSession(step) : revision && step === steps[start] ? previous?.sessionId : undefined,
+      requestedSession,
       step.batch?.phase === "posting",
       step.reviewRole === "address" ||
         responds(step.name, step.originalPrompt) ||
         fixesCi(step.name, step.originalPrompt),
       resume,
     );
-    step.sessionId = session.sessionId;
+    sessionId = step.sessionId = session.sessionId;
     step.status = "running";
     return { answer, close: session.close, execute };
 
@@ -490,8 +502,9 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
       transcript.push({ role: "Prompt", text: message });
       let repairs = 0;
       let title = "";
+      let plain: ReturnType<typeof plainAsk>;
       while (true) {
-        turn = "";
+        beginTurn();
         await session.prompt(message);
         if (existsSync(join(workspace, handoff))) {
           try {
@@ -552,12 +565,16 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
           }
         }
         let items: Question["items"] = [];
-        if (!repairs) title = turn || "Session is waiting for input.";
+        if (!repairs || !title) {
+          plain = plainAsk();
+          title = plain?.text ?? "Session is waiting for input.";
+        }
         if (existsSync(file)) {
           try {
             const parsed = questionsFile.parse(JSON.parse(readFileSync(file, "utf8")));
             items = parsed.items;
             title = parsed.message ?? "Question";
+            plain = undefined;
           } catch (error) {
             if (repairs++ < 2) {
               message = `Repair ${questions} and end the turn. Validation error: ${error}`;
@@ -568,8 +585,9 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
           renameSync(file, `${file}.${randomUUID()}`);
         }
         repairs = 0;
-        const reply = await Promise.race([ask(title, items), session.exited]);
+        const reply = await Promise.race([ask(title, items, session.sessionId, plain), session.exited]);
         if (!reply) throw Error("Copilot exited while waiting for a reply");
+        title = "";
         message = formatReply(items, reply);
       }
     }
@@ -720,23 +738,30 @@ function readHandoff(path: string) {
   return { status: data.status, handoff: text, header: data, body, decisions };
 }
 
-function outputFor(log: string) {
+function outputFor(log: string, sessionId?: string) {
   let output = "";
+  let sessionOutput = "";
   const diffs: ReturnType<typeof changes> = [];
   if (!existsSync(log)) return { output, diffs };
   for (const line of readFileSync(log, "utf8").split("\n")) {
     if (!line) continue;
     const event = JSON.parse(line);
-    output += outputText(event);
+    const text = outputText(event);
+    output += text;
+    if (event.sessionId === sessionId) sessionOutput += text;
     diffs.push(...changes(event));
   }
-  return { output, diffs };
+  return {
+    output,
+    diffs,
+    sessionOutput: sessionId && sessionOutput.length !== output.length ? sessionOutput : undefined,
+  };
 }
 
 export function show(run: Run) {
   const steps = run.steps?.map((step) => ({
     ...step,
-    ...(step.status === "skipped" ? { output: "", diffs: [] } : outputFor(step.log)),
+    ...(step.status === "skipped" ? { output: "", diffs: [] } : outputFor(step.log, step.sessionId)),
   }));
   const { output, diffs } = steps?.find((s) => s.name === run.step) ?? outputFor(run.log);
   return { ...run, steps, output, diffs };

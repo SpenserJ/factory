@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
-import { client } from "./client.ts";
+import { client, refresh } from "./client.ts";
 import { Tasks } from "./tasks.tsx";
 
 afterEach(() => {
@@ -47,7 +47,12 @@ const dev = {
   waitingSince: { middle: at(3) },
 };
 
-async function queue(tasks: unknown[], rejection?: string) {
+async function queue(
+  tasks: unknown[],
+  source: (path: string) => unknown = () => ({ sources: [] }),
+  respond?: (body?: string) => Response,
+  detail: unknown = { steps: [] },
+) {
   vi.spyOn(Date, "now").mockReturnValue(at(15));
   vi.stubGlobal("scrollTo", vi.fn());
   vi.stubGlobal(
@@ -61,9 +66,13 @@ async function queue(tasks: unknown[], rejection?: string) {
   vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
     if (init.method === "POST") {
       posts.push(path);
-      if (rejection) return Response.json(rejection, { status: 409 });
+      if (respond) return respond(init.body?.toString());
     }
-    return Response.json(path === "/tasks" ? tasks : { steps: [] });
+    if (path.startsWith("/sources/")) {
+      const result = await source(path);
+      return result instanceof Response ? result : Response.json(result);
+    }
+    return Response.json(path === "/tasks" ? tasks : detail);
   });
   render(
     <QueryClientProvider client={client}>
@@ -91,9 +100,8 @@ const failure = {
 };
 
 test("shows the review pair and actual Retry scope before expanding either view", async () => {
-  const { user, posts } = await queue(
-    [failure, { ...review, status: "running", questions: [] }],
-    "Step attempt changed. Refresh and try again.",
+  const { user, posts } = await queue([failure, { ...review, status: "running", questions: [] }], undefined, () =>
+    Response.json("Step attempt changed. Refresh and try again.", { status: 409 }),
   );
   function progress() {
     const summary = within(screen.getByRole("region", { name: "Step progress" }));
@@ -247,6 +255,461 @@ test("Clear uses only its blocked Step's Open items, then its Handoff, then an e
     "Blocker details unavailable.",
   ]);
   expect(screen.getAllByRole("button", { name: "Clear" })).toHaveLength(4);
+});
+
+test.each([
+  "wrong ask",
+  "resumed",
+  "uncertain reply",
+  "wrong session",
+  "wrong attempt",
+  "wrong run",
+  "missing position",
+  "stale output",
+])("keeps an uncertain Question usable: %s", async (reason) => {
+  const run = { ...dev, generation: 2, steps: [{ name: "implement", sessionId: "s" }] };
+  const context = {
+    runId: reason === "wrong run" ? "old" : run.runId,
+    generation: reason === "wrong attempt" ? 1 : 2,
+    step: "implement",
+    sessionId: reason === "wrong session" ? "other" : "s",
+    resumed: reason === "resumed",
+    uncertainReply: reason === "uncertain reply",
+    position: reason === "missing position" || reason === "stale output" ? undefined : 1,
+    events: [
+      { id: "prior", kind: "assistant", text: "Unverified" },
+      { id: reason === "wrong ask" ? "another" : "middle", kind: "ask", text: "Implementation" },
+    ],
+  };
+  const { user, posts } = await queue(
+    [{ ...run, questions: [{ ...dev.questions[0], context }] }],
+    undefined,
+    undefined,
+    {
+      ...run,
+      runId: reason === "stale output" ? "replacement" : run.runId,
+      steps: [
+        { ...run.steps[0], output: "Mixed output", sessionOutput: "Matching raw text", diffs: [] },
+        { name: "other", output: "Sibling", diffs: [] },
+      ],
+    },
+  );
+  expect(screen.getByText("Recent context unavailable")).toBeDefined();
+  expect(screen.queryByText("Unverified")).toBeNull();
+  if (reason === "stale output") {
+    await user.click(screen.getByRole("button", { name: "Raw Session output" }));
+    expect(await screen.findByText("Raw output unavailable")).toBeDefined();
+  } else if (["wrong ask", "resumed", "missing position", "uncertain reply"].includes(reason)) {
+    await user.click(screen.getByRole("button", { name: "Raw Session output" }));
+    expect(await screen.findByRole("region", { name: "Raw Session output" })).toHaveProperty(
+      "textContent",
+      "Matching raw text",
+    );
+    expect(screen.queryByText("Sibling")).toBeNull();
+  } else expect(screen.queryByText("Raw Session output")).toBeNull();
+  await user.type(screen.getByRole("textbox"), "Proceed");
+  await user.click(screen.getByRole("button", { name: "Preview reply" }));
+  await user.click(screen.getByRole("button", { name: "Send reply" }));
+  expect(posts).toEqual(["/answer/dev/middle"]);
+});
+
+test("a plain ask appears once with its reply box, without dropping earlier identical output", async () => {
+  const { user } = await queue([
+    {
+      ...dev,
+      generation: 0,
+      steps: [{ name: "implement", sessionId: "s" }],
+      questions: [
+        {
+          ...dev.questions[0],
+          context: {
+            runId: dev.runId,
+            generation: 0,
+            step: "implement",
+            sessionId: "s",
+            resumed: false,
+            position: 2,
+            events: [
+              { id: "prior", kind: "assistant", text: "Implementation" },
+              { id: "turn", kind: "assistant", text: "Implementation" },
+              { id: "middle", kind: "ask", text: "Implementation", plainFrom: 1 },
+            ],
+          },
+        },
+      ],
+    },
+  ]);
+  expect(screen.getAllByText("Implementation")).toHaveLength(2);
+  await user.type(screen.getByRole("textbox", { name: "Reply" }), "ok");
+  await user.click(screen.getByRole("button", { name: "Preview reply" }));
+  expect(screen.getByText("ok")).toBeDefined();
+});
+
+test("queue and Task show only the exchange through the selected ask", async () => {
+  const source = { runId: review.runId, generation: 2, resumed: false };
+  const events = [
+    { id: "intro", kind: "assistant", text: "Opening" },
+    { id: "prior", kind: "ask", text: "First reviewer" },
+    { id: "answer", kind: "human", text: "Yes\nin full" },
+    { id: "one", kind: "assistant", text: "Again" },
+    { id: "tool", kind: "tool", text: "Inspect" },
+    { id: "next-tool", kind: "tool", text: "Read" },
+    { id: "two", kind: "assistant", text: "Again" },
+    { id: "first", kind: "ask", text: "First reviewer" },
+    { id: "after", kind: "assistant", text: "Too late" },
+  ];
+  const { user } = await queue([
+    {
+      ...review,
+      generation: 2,
+      steps: [
+        { name: "a", sessionId: "s1" },
+        { name: "b", sessionId: "s2" },
+      ],
+      questions: [
+        {
+          ...review.questions[1],
+          context: { ...source, resumed: true, step: "a", sessionId: "s1", position: 7, events },
+        },
+        {
+          ...review.questions[0],
+          context: {
+            ...source,
+            step: "b",
+            sessionId: "s2",
+            position: 1,
+            events: [
+              { id: "start", kind: "assistant", text: "Sibling" },
+              { id: "later", kind: "ask", text: "Second reviewer" },
+            ],
+          },
+        },
+      ],
+    },
+  ]);
+  const first = within(screen.getByRole("article", { name: "First reviewer" }));
+  expect(screen.getByText("Sibling")).toBeDefined();
+  expect(first.queryByText("Sibling")).toBeNull();
+  expect(first.queryByText("Too late")).toBeNull();
+  expect(first.getByText("Yes in full").textContent).toBe("Yes\nin full");
+  expect(first.getAllByText("Again")).toHaveLength(2);
+  expect(first.queryByText("Opening")).toBeNull();
+  expect(first.queryByText("Inspect")).toBeNull();
+  await user.click(first.getByText("Tool activity"));
+  expect(first.getByText("Inspect")).toBeDefined();
+  expect(first.getByText("Read")).toBeDefined();
+  await user.click(first.getByRole("button", { name: "Open Task" }));
+  await user.click(first.getByText("Earlier Session history"));
+  expect(
+    first.getByText("Opening").compareDocumentPosition(first.getByText("Yes in full")) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  await user.click(first.getByRole("button", { name: "Jump to reply" }));
+  expect(document.activeElement).toBe(first.getByRole("textbox", { name: "A" }));
+});
+
+function gates() {
+  const run = { ...dev, questions: [], status: "gate", generation: 4 };
+  const pr = "https://github.com/example/lib/pull/17";
+  const thread = { path: "src/lib.ts", url: `${pr}#discussion_r1` };
+  const hold = { kind: "wait", label: "ready-to-merge", mergeGate: "Ship", pr: "example/lib#17" };
+  const readiness = { sha: "abcdef123456789", mergeStatus: "CLEAN", review: "APPROVED", threads: [thread] };
+  const merge = { ...run, prUrl: pr, hold, poll: { result: "open", readiness, nextCheck: at(20) } };
+  const wait = { ...merge, id: "external", runId: "wait", key: { issue: "lib#3" }, status: "wait" };
+  const items = [
+    { id: "a", target: { kind: "jira-comment", locator: "APP-12" }, content: "Plan", why: "Schedule", include: true },
+    { id: "b", target: { kind: "slack-message", locator: "C123" }, content: "Ready", why: "Update", include: false },
+  ];
+  const post = {
+    ...run,
+    id: "post",
+    runId: "draft",
+    key: { issue: "lib#4" },
+    batch: { phase: "preview", items, posted: [] },
+  };
+  return { merge, wait, post, thread, pr };
+}
+
+test("reviews the produced PR separately from its issue and confirms only the pending Merge Gate", async () => {
+  const { merge, wait, post, thread, pr } = gates();
+  const { user, posts } = await queue([post, wait, merge]);
+  const button = () => screen.getByRole("button", { name: "Merge" });
+  expect(button()).toBeDefined();
+  await user.click(screen.getByText("dev · lib#2"));
+  expect(screen.getByText("Implementation issue: lib#2")).toBeDefined();
+  const task = within(screen.getByRole("article"));
+  expect(task.getByRole("link", { name: pr }).getAttribute("href")).toBe(pr);
+  expect(task.getByText(/Produced PR:/)).toBeDefined();
+  expect(task.getByText("abcdef123456")).toBeDefined();
+  expect(task.getByText(/Merge status: CLEAN. Approvals: APPROVED/)).toBeDefined();
+  expect(screen.getByRole("link", { name: thread.path }).getAttribute("href")).toBe(thread.url);
+  expect(posts).toEqual([]);
+  await user.click(button());
+  expect(posts).toEqual(["/merge/dev/run2/4"]);
+});
+
+test("a produced PR and clean checks cannot substitute for a missing merge target", async () => {
+  const { merge, pr } = gates();
+  const { posts } = await queue([{ ...merge, hold: { ...merge.hold, pr: undefined } }]);
+  expect(screen.getByRole("link", { name: pr })).toBeDefined();
+  expect(screen.getByText(/No recorded merge target/)).toBeDefined();
+  expect(screen.queryByRole("button", { name: "Merge" })).toBeNull();
+  expect(posts).toEqual([]);
+});
+
+test("keeps a rejected Merge visible when a new check withdraws the Gate", async () => {
+  const { merge, wait, post } = gates();
+  const { user } = await queue([post, wait, merge], undefined, () => {
+    merge.status = "wait";
+    return Response.json("Merge readiness changed", { status: 409 });
+  });
+
+  await user.click(screen.getByRole("button", { name: "Merge" }));
+  await screen.findByRole("heading", { name: "Waiting · 2" });
+  expect(screen.queryByRole("button", { name: "Merge" })).toBeNull();
+  expect(screen.getByRole("alert").textContent).toContain("dev · lib#2: Merge readiness changed");
+  await user.click(screen.getByRole("button", { name: "Dismiss" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test.each(["Merge", "Approve (1)"])("shows a rejection beside the pending %s action", async (name) => {
+  const { merge, post } = gates();
+  const { user } = await queue([name === "Merge" ? merge : post], undefined, () =>
+    Response.json("Rejected", { status: 400 }),
+  );
+  const card = within(screen.getByRole("article"));
+  await user.click(card.getByRole("button", { name }));
+  expect((await card.findByRole("alert")).textContent).toBe("Rejected");
+});
+
+test.each([true, false])(
+  "reviews targets and confirms the exact Posting selection (include Slack: %s)",
+  async (include) => {
+    const { post, wait, merge } = gates();
+    const tasks = [post, wait, merge];
+    const decisions: unknown[] = [];
+    const { user, posts } = await queue(tasks, undefined, (body) => {
+      decisions.push(JSON.parse(body!));
+      tasks.shift();
+      return Response.json("Gate no longer pending", { status: 409 });
+    });
+    const jira = within(screen.getByRole("group", { name: "a: jira-comment at APP-12" }));
+    const slack = within(screen.getByRole("group", { name: "b: slack-message at C123" }));
+    expect(jira.getByText("Plan")).toBeDefined();
+    expect(slack.getByText("Ready")).toBeDefined();
+    expect(jira.getByRole("checkbox")).toHaveProperty("checked", true);
+    expect(slack.getByRole("checkbox")).toHaveProperty("checked", false);
+    await user.click(jira.getByRole("checkbox"));
+    if (include) await user.click(slack.getByRole("checkbox"));
+    expect(screen.getByText(include ? /1 of 2 selected/ : /0 of 2 selected/)).toBeDefined();
+    await user.click(screen.getByText("dev · lib#4"));
+    expect(posts).toEqual([]);
+    await user.click(screen.getByRole("button", { name: include ? "Approve (1)" : "Skip posting" }));
+    await screen.findByRole("heading", { name: "Needs you" });
+    expect(posts).toEqual(["/gate/post"]);
+    expect(decisions).toEqual([
+      {
+        action: "approve",
+        generation: 4,
+        items: [
+          { id: "a", include: false, note: "" },
+          { id: "b", include, note: "" },
+        ],
+      },
+    ]);
+    expect(screen.getByRole("alert").textContent).toContain("dev · lib#4: Gate no longer pending");
+  },
+);
+
+test("same titles open the correct issues, with expandable context and a separate paused Brief", async () => {
+  const paused = { id: "paused", pipeline: "dev", number: 1, params: {}, key: { issue: "two/app#7" } };
+  const { user } = await queue([{ ...dev, key: { issue: "one/app#7" } }, paused], (path) => {
+    const owner = path.startsWith("/sources/dev") ? "one" : "two";
+    return path.includes("/issue/")
+      ? {
+          access: "available",
+          title: "Same title",
+          url: `https://github.com/${owner}/app/issues/7`,
+          description: "## Summary\n<!-- instructions -->\nFirst line\nSecond line\nLast detail",
+        }
+      : { sources: [{ role: "Issue", key: `${owner}/app#7` }], brief: `Fix ${owner}` };
+  });
+  await waitFor(() =>
+    expect(screen.getAllByRole("link", { name: "Same title" }).map((link) => link.getAttribute("href"))).toEqual([
+      "https://github.com/one/app/issues/7",
+      "https://github.com/two/app/issues/7",
+    ]),
+  );
+  expect(screen.getByText("Fix two")).toBeDefined();
+  expect(screen.getByRole("button", { name: "Start" })).toHaveProperty("disabled", false);
+  const row = within(screen.getByRole("article", { name: "Implementation" }));
+  expect(row.getByText("First line Second line")).toBeDefined();
+  expect(row.queryByText(/Last detail/)).toBeNull();
+  await user.click(row.getByRole("button", { name: "Show source" }));
+  expect(row.getByText(/Last detail/)).toBeDefined();
+  await user.click(row.getByRole("button", { name: "Open Task" }));
+  expect(screen.getByRole("heading", { name: "Task: dev · one/app#7" })).toBeDefined();
+});
+
+test("a live Run update adds the Produced PR without replacing the expanded issue", async () => {
+  const run = { ...dev, prUrl: "" };
+  let changed = false;
+  const context = Promise.withResolvers<void>();
+  const { user } = await queue([run], async (path) => {
+    if (path.includes("/issue/"))
+      return { access: "available", title: "Exports", description: changed ? "New" : "First\nSecond\nOriginal" };
+    if (path.includes("/pull/")) return { access: "available", title: "Patch" };
+    await context.promise;
+    const sources = [{ role: "Issue", key: "org/lib#2" }];
+    if (run.prUrl) sources.push({ role: "Produced PR", key: "org/lib#3" });
+    return { sources };
+  });
+  expect(screen.queryByText("Source unavailable")).toBeNull();
+  context.resolve();
+  await user.click(await screen.findByRole("button", { name: "Show source" }));
+  changed = true;
+  await user.click(screen.getByRole("button", { name: "Open Task" }));
+  await screen.findByText("Source changed");
+  run.prUrl = "https://github.com/org/lib/pull/3";
+  await refresh();
+  await screen.findByText("Patch");
+  expect(screen.getByText(/Original/)).toBeDefined();
+  expect(screen.getByRole("button", { name: "Show changes" })).toBeDefined();
+});
+
+test("dashboard session expiry keeps the passage and explains how to reconnect", async () => {
+  let expired = false;
+  const { user } = await queue([dev], (path) => {
+    if (!path.includes("/issue/")) return { sources: [{ role: "Issue", key: "org/lib#2" }] };
+    if (expired) return Response.json("Unauthorized", { status: 401 });
+    return { access: "available", checkedAt: at(5), title: "Exports" };
+  });
+  await screen.findByText("Exports");
+  expired = true;
+  await user.click(screen.getByRole("button", { name: "Open Task" }));
+  await screen.findByText(/Run factory open again/);
+  expect(screen.getByText("Exports")).toBeDefined();
+  expect(screen.getByText(`Stale · last checked ${new Date(at(5)).toLocaleString()}`)).toBeDefined();
+});
+
+test.each(["denied", "missing"])(
+  "offers changes, keeps stale text, then clears it on %s without losing Merge",
+  async (access) => {
+    const merge = {
+      ...dev,
+      status: "gate",
+      key: { issue: "one/app#7" },
+      questions: [],
+      hold: { kind: "wait", mergeGate: "Ship", pr: "one/app#8" },
+      poll: { readiness: { sha: "abc", threads: [] } },
+    };
+    let result: object = { access: "available", title: "Original", description: "Private body" };
+    const { user } = await queue([merge], (path) => {
+      if (path.includes("/issue/")) return { ...result, checkedAt: at(10) };
+      if (path.includes("/pull/")) return { access: "available", title: "Patch" };
+      return {
+        sources: [
+          { role: "Issue", key: "one/app#7" },
+          { role: "Produced PR", key: "one/app#8" },
+        ],
+      };
+    });
+    const click = async (name: string) => user.click(await screen.findByRole("button", { name }));
+    await screen.findByText("Original");
+    expect(screen.getByText("Produced PR")).toBeDefined();
+    expect(screen.queryByRole("link", { name: "Original" })).toBeNull();
+    result = { access: "available", title: "Changed", description: "Updated body" };
+    await click("Open Task");
+    await screen.findByText("Source changed");
+    expect(screen.getByText("Private body")).toBeDefined();
+    await click("Show changes");
+    expect(screen.getByText("Changed")).toBeDefined();
+    result = { access: "stale" };
+    await click("Back to queue");
+    await screen.findByText(/Stale.*last checked/i);
+    expect(screen.getByText("Updated body")).toBeDefined();
+    result = { access };
+    await click("Retry source");
+    await screen.findByText("Source unavailable");
+    expect(screen.queryByText(/Changed|Updated body|Private body/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Merge" })).toHaveProperty("disabled", false);
+  },
+);
+
+test("a refused refresh hides shared PR text in every reviewer card and leaves the related PR distinct", async () => {
+  let refused = false;
+  const { user } = await queue([{ ...review, key: { target: "org/app#1" } }], (path) => {
+    if (path.endsWith("/1"))
+      return refused ? { access: "denied", checkedAt: at(15) } : { access: "available", title: "Restricted change" };
+    if (path.endsWith("/2")) return { access: "available", title: "Context change" };
+    return {
+      sources: [
+        { role: "Review target", key: "org/app#1" },
+        { role: "Related PR", key: "org/app#2" },
+      ],
+    };
+  });
+  await waitFor(() => expect(screen.getAllByText("Restricted change")).toHaveLength(2));
+  const card = within(screen.getByRole("article", { name: "Second reviewer" }));
+  expect(card.getByText("Review target")).toBeDefined();
+  expect(card.getByText("Related PR")).toBeDefined();
+  refused = true;
+  await user.click(card.getByRole("button", { name: "Open Task" }));
+  await waitFor(() => expect(screen.queryAllByText("Restricted change")).toHaveLength(0));
+  expect(card.getByText("Context change")).toBeDefined();
+  expect(screen.getByRole("heading", { name: "Task: review · target: org/app#1" })).toBeDefined();
+});
+
+test("a failed source list can be retried without losing the kickoff Brief or the reply", async () => {
+  let offline = true;
+  const { user } = await queue([{ ...dev, inputs: { brief: "Preserve exports" } }], (path) => {
+    if (offline) return Response.json("Offline", { status: 503 });
+    if (path.includes("/issue/")) return { access: "available", title: "Export format" };
+    return { sources: [{ role: "Issue", key: "org/lib#2" }] };
+  });
+  expect(screen.getByText("Preserve exports")).toBeDefined();
+  await user.type(screen.getByRole("textbox"), "Keep the header");
+  offline = false;
+  await user.click(await screen.findByRole("button", { name: "Retry source" }));
+  expect(await screen.findByText("Export format")).toBeDefined();
+  expect(screen.getByRole("textbox")).toHaveProperty("value", "Keep the header");
+});
+
+test("planning names both keys, previews the child Question and identifies a chart before publication", async () => {
+  const ticket = { ...dev, pipeline: "ticket", wayfinder: "ticket", key: { map: "org/app#1", ticket: "org/app#2" } };
+  const chart = {
+    id: "chart",
+    number: 1,
+    pipeline: "chart",
+    wayfinder: "chart",
+    params: {},
+    key: { repo: "org/app", idea: "Schedule exports" },
+  };
+  const { user } = await queue([ticket, chart], (path) => {
+    if (path === "/sources/chart") return { sources: [] };
+    if (path.endsWith("/2"))
+      return {
+        access: "available",
+        title: "Retention",
+        description: "Map: org/app#1\n## Question\nHow many days?\n## Context\nPolicy",
+      };
+    if (path.endsWith("/1"))
+      return { access: "available", title: "Exports", url: "https://github.com/org/app/issues/1" };
+    return {
+      sources: [
+        { role: "Decision", key: "org/app#2" },
+        { role: "Map", key: "org/app#1" },
+      ],
+    };
+  });
+  expect(await screen.findByText("How many days?")).toBeDefined();
+  expect(await screen.findByRole("link", { name: "Exports" })).toHaveProperty(
+    "href",
+    "https://github.com/org/app/issues/1",
+  );
+  expect(screen.getByText("chart · repo: org/app / idea: Schedule exports")).toBeDefined();
+  await user.click(screen.getByRole("button", { name: "Open Task" }));
+  expect(screen.getByRole("heading", { name: "Task: ticket · map: org/app#1 / ticket: org/app#2" })).toBeDefined();
 });
 
 test("interleaves individual Questions and filters without changing counts or executing work", async () => {
