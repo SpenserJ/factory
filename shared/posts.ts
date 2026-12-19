@@ -87,6 +87,10 @@ export const batch = z.strictObject({
   phase: z.enum(["preview", "posting", "retry", "reconcile", "revise", "complete"]),
 });
 export type Batch = z.infer<typeof batch>;
+export function remaining(batch: Batch) {
+  return batch.items.filter((item) => item.include && !batch.posted.some((p) => p.id === item.id));
+}
+
 export const decision = z.strictObject({
   generation: z.int(),
   action: z.enum(["approve", "send-back", "reconcile"]),

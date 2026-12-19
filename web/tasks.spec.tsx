@@ -83,6 +83,180 @@ async function queue(
   return { user: userEvent.setup(), posts };
 }
 
+const failure = {
+  ...dev,
+  questions: [],
+  generation: 7,
+  status: "failed",
+  step: "code-review",
+  error: "Invalid Findings",
+  steps: [
+    { name: "implement", status: "done" },
+    { name: "my-code-review", reviewRole: "review", status: "done" },
+    { name: "code-review", reviewRole: "review", status: "failed", error: "Invalid Findings" },
+    { name: "address-review", reviewRole: "address", status: "pending" },
+  ],
+  remainingHolds: [{ kind: "gate" }, { kind: "wait" }],
+};
+
+test("shows the review pair and actual Retry scope before expanding either view", async () => {
+  const { user, posts } = await queue([failure, { ...review, status: "running", questions: [] }], undefined, () =>
+    Response.json("Step attempt changed. Refresh and try again.", { status: 409 }),
+  );
+  function progress() {
+    const summary = within(screen.getByRole("region", { name: "Step progress" }));
+    expect(summary.getByText("2 of 4 Steps completed")).toBeDefined();
+    expect(summary.queryByText("done: implement")).toBeNull();
+    expect(summary.getByText("Parallel reviews")).toBeDefined();
+    expect(summary.getByText("done: my-code-review")).toBeDefined();
+    expect(summary.getByText("failed: code-review")).toBeDefined();
+    expect(summary.getByText("Invalid Findings")).toBeDefined();
+    expect(screen.getByText("Retry starts a fresh Session for code-review only.")).toBeDefined();
+  }
+  progress();
+  await user.click(screen.getByRole("button", { name: "Open Task" }));
+  progress();
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  await screen.findByText("Step attempt changed. Refresh and try again.");
+  expect(posts).toEqual(["/retry/dev/7"]);
+  progress();
+});
+
+test("keeps the review pair in place without listing unrelated finished Steps", async () => {
+  await queue([
+    {
+      ...failure,
+      status: "running",
+      step: "address-review",
+      error: undefined,
+      steps: [
+        { name: "plan", status: "skipped" },
+        { name: "draft.post", status: "done" },
+        { name: "respond.1", status: "cancelled" },
+        { name: "left", reviewRole: "review", status: "done" },
+        { name: "right", reviewRole: "review", status: "done" },
+        { name: "address-review", status: "running" },
+      ],
+    },
+  ]);
+  const progress = screen.getByRole("region", { name: "Step progress" });
+  expect(progress.textContent).toMatch(
+    /3 of 6 Steps completed.*Parallel reviews.*done: left.*done: right.*running: address-review/,
+  );
+  expect(progress.textContent).not.toMatch(/plan|draft\.post|respond\.1/);
+});
+
+test("keeps concurrent statuses and branch errors separate without guessing topology or error ownership", async () => {
+  await queue([
+    {
+      ...failure,
+      status: "running",
+      step: "lint",
+      steps: [
+        { name: "lint", status: "running" },
+        { name: "test", status: "waiting" },
+        { name: "one", status: "failed", error: "Missing report" },
+        { name: "two", status: "failed", handoff: "Could not compile" },
+      ],
+    },
+    { ...review, status: "failed", questions: [], error: "Closed", hold: { intervention: "wait" } },
+  ]);
+  const [unknown, active] = screen.getAllByRole("region", { name: "Step progress" });
+  expect(unknown?.textContent).toContain("Run: Closed");
+  expect(unknown?.textContent).not.toMatch(/Steps completed|Parallel reviews/);
+  expect(screen.getByText("Retry checks the PR again.")).toBeDefined();
+  expect(screen.queryByText("Parallel reviews")).toBeNull();
+  expect(active?.textContent).toContain("running: lint");
+  expect(active?.textContent).toContain("waiting: test");
+  expect(screen.getByRole("alert", { name: "one" }).textContent).toBe("Missing report");
+  expect(screen.getByRole("alert", { name: "two" }).textContent).toBe("Could not compile");
+  expect(active?.textContent).toContain("Run: Invalid Findings");
+});
+
+test("a failed Session summarizes Open items without dumping the Handoff into the alert", async () => {
+  const handoff =
+    "---\nstatus: failed\nproduced: []\n---\n## Produced\nReport\n## Decisions and why\nStopped\n## Open items\nMissing approval\nMore context";
+  const steps = [{ name: "code-review", status: "failed", handoff }];
+  const { user } = await queue([{ ...failure, error: undefined, handoff, steps }]);
+  expect(screen.getByRole("alert", { name: "code-review" }).textContent).toBe("Missing approval");
+  await user.click(screen.getByRole("button", { name: "Context" }));
+  expect(screen.getAllByText("Missing approval")).toHaveLength(1);
+  expect(screen.getByText(/More context/).textContent).toBe(handoff);
+});
+
+test("Retry does not promise a new Session when all posts are already confirmed", async () => {
+  const batch = { phase: "retry", items: [{ id: "issue", include: true }], posted: [{ id: "issue" }] };
+  await queue([{ ...dev, questions: [], status: "failed", step: "split.post", batch }]);
+  expect(screen.getByText("Retry verifies the recorded posts without a new Session.")).toBeDefined();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeDefined();
+});
+
+const blockedReview = {
+  name: "my-code-review",
+  reviewRole: "review",
+  status: "blocked",
+  handoff: "Report\n## Open items\nGrant access",
+};
+
+test("Retry exposes the sibling blocker it will clear", async () => {
+  await queue([{ ...failure, steps: [blockedReview, failure.steps[2]] }]);
+  const blocker = screen.getByRole("region", { name: "Blocker" });
+  expect(blocker.textContent).toMatch(/my-code-review.*Grant access/);
+  expect(screen.getByText(/Retry clears the blocker and starts fresh Sessions for both reviewers/)).toBeDefined();
+});
+
+test("Clear identifies both blocked reviewers even when one has no details", async () => {
+  const other = { ...blockedReview, name: "code-review", handoff: "---\nstatus: blocked\nproduced: []\n---\n" };
+  await queue([
+    { ...failure, step: blockedReview.name, status: "blocked", error: undefined, steps: [blockedReview, other] },
+  ]);
+  const blocker = screen.getByRole("region", { name: "Blocker" });
+  expect(blocker.textContent).toMatch(/my-code-review.*Grant access.*code-review.*Blocker details unavailable/);
+  expect(screen.getByText(/Clear starts fresh Sessions for both reviewers/)).toBeDefined();
+});
+
+test.each(["Nothing", "- None.", "N/A", "None at this time"])(
+  "ignores %s as a blocker or failure summary",
+  async (item) => {
+    const body = `## Open items\n${item}\n## Decisions and why\nNeeds access`;
+    const step = { name: "code-review", handoff: `---\nstatus: blocked\nproduced: []\n---\n${body}` };
+    await queue([
+      { ...failure, error: undefined, status: "blocked", steps: [{ ...step, status: "blocked" }] },
+      { ...failure, id: "failed", error: undefined, steps: [{ ...step, status: "failed" }] },
+    ]);
+    expect(screen.getByRole("region", { name: "Blocker" }).textContent).toBe(body);
+    expect(screen.getByRole("alert", { name: step.name }).textContent).toBe("Needs access");
+  },
+);
+
+test("Clear uses only its blocked Step's Open items, then its Handoff, then an explicit fallback", async () => {
+  const blocked = {
+    ...failure,
+    error: undefined,
+    step: "ship",
+    status: "blocked",
+    handoff: "## Open items\nUnassigned notes",
+  };
+  const ship = { name: "ship", status: "blocked" };
+  const handoff =
+    "## Produced\nBranch\n## Open items\n```\n## Example\n```\nApprove access\n## Decisions and why\nPending";
+  await queue([
+    { ...blocked, steps: [{ ...ship, handoff }] },
+    { ...blocked, id: "legacy", steps: [{ ...ship, handoff: "Legacy explanation\n## Open items\nNone" }] },
+    { ...blocked, id: "missing", steps: [ship] },
+    { ...blocked, id: "unknown", steps: [{ ...ship, status: "done", handoff: "## Open items\nOther work" }] },
+    { ...blocked, id: "live", status: "running", steps: [{ ...ship, status: "running", handoff }] },
+  ]);
+  const blockers = screen.getAllByRole("region", { name: "Blocker" });
+  expect(blockers.map((b) => b.textContent)).toEqual([
+    "```\n## Example\n```\nApprove access",
+    "Legacy explanation\n## Open items\nNone",
+    "Blocker details unavailable.",
+    "Blocker details unavailable.",
+  ]);
+  expect(screen.getAllByRole("button", { name: "Clear" })).toHaveLength(4);
+});
+
 test.each([
   "wrong ask",
   "resumed",

@@ -1,7 +1,55 @@
 import { useQuery } from "@tanstack/react-query";
-import type { Run } from "@factory/shared";
+import { handoffSummary, reviewPair, type Run, type RunStep } from "@factory/shared";
 import { outputQuery, type Output } from "./output.ts";
 import { AttemptHistory } from "./recovery.tsx";
+
+function StepStatus({ step }: { step: RunStep }) {
+  return (
+    <div>
+      <span>
+        {step.status}: {step.name}
+      </span>
+      {step.status === "failed" && (
+        <div role="alert" aria-label={step.name}>
+          {step.error || handoffSummary(step.handoff, "openItems") || "Error details unavailable"}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function StepProgress({ run }: { run: Run }) {
+  const steps = run.steps ?? [];
+  const reviewers = reviewPair(run);
+  const current = steps.find((step) => step.name === run.step && step.status === "failed");
+  if (!steps.length && !run.error) return null;
+  return (
+    <section className="progress" aria-label="Step progress">
+      {!!steps.length && (
+        <strong>
+          {steps.filter((step) => step.status === "done").length} of {steps.length} Steps completed
+        </strong>
+      )}
+      {steps.map((step) => {
+        if (reviewers?.includes(step)) {
+          if (step !== reviewers[0] || reviewers.every((s) => s.status === "pending")) return null;
+          return (
+            <div className="reviews" key={step.name}>
+              <strong>Parallel reviews</strong>
+              {reviewers.map((reviewer) => (
+                <StepStatus key={reviewer.name} step={reviewer} />
+              ))}
+            </div>
+          );
+        }
+        return ["running", "waiting", "blocked", "failed"].includes(step.status) ? (
+          <StepStatus key={step.name} step={step} />
+        ) : null;
+      })}
+      {run.error && run.error !== current?.error && <div role="alert">Run: {run.error}</div>}
+    </section>
+  );
+}
 
 function SessionOutput({ data, expanded }: { data?: Output; expanded: boolean }) {
   if (!data) return null;

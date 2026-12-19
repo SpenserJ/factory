@@ -1,12 +1,16 @@
+export { handoffSummary, parseHandoff } from "./handoff.ts";
 export { sourcePath, type Source, type SourceText, type TaskContext } from "./sources.ts";
 export { parseConfig, resolveRequest, triggerRequest, reactionEvent } from "./pipelines.ts";
 export {
   checkable,
   destinations,
   preview,
+  preserveReview,
   priorSession,
   recoverable,
   recoveryAction,
+  retryScope,
+  reviewPair,
   type RecoveryAction,
 } from "./recovery.ts";
 export {
@@ -24,6 +28,7 @@ export {
   splitDraft,
   decision,
   pendingGate,
+  remaining,
   results,
   reviewDraft,
   type Batch,

@@ -1,12 +1,12 @@
 /// <reference types="vite/client" />
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { needs, pendingGate, type RequestRecord, type Run } from "@factory/shared";
+import { handoffSummary, needs, pendingGate, type RequestRecord, type Run } from "@factory/shared";
 import { client, queryKey, refresh, request } from "./client.ts";
 import { Alerts } from "./alerts.tsx";
 import { FindingsGate, Gate } from "./gate.tsx";
 import { QuestionCard } from "./questions.tsx";
-import { Flowchart } from "./pipeline.tsx";
+import { Flowchart, StepProgress } from "./pipeline.tsx";
 import { identity, Sources } from "./sources.tsx";
 import { ArchiveControls, AttemptHistory, RecoveryControls } from "./recovery.tsx";
 
@@ -86,14 +86,6 @@ function age(now: number, since: number) {
   if (!Number.isFinite(since)) return "unknown";
   const minutes = Math.max(0, Math.floor((now - since) / 60000));
   return minutes < 1 ? "<1m" : minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
-}
-
-function gist(text?: string) {
-  return text
-    ?.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "")
-    .split(/\r?\n/)
-    .find((line) => line.trim() && !line.startsWith("#") && !/^(none|nothing)$/i.test(line.trim()))
-    ?.slice(0, 140);
 }
 
 function MergeGate({ run, onError }: { run: Run; onError: (error: Error) => void }) {
@@ -190,7 +182,7 @@ function Card({
           </div>
           <Sources task={task} visible={visible} />
           {run?.stalled && <p role="alert">No Session activity for 15 minutes. The Step is still running.</p>}
-          {run?.error && <span role="alert">{run.error}</span>}
+          {run && <StepProgress run={run} />}
           {(run?.hold?.label === "merged" || run?.hold?.mergeGate) &&
             (run.status === "wait" || readiness || run.hold.active || run.hold.intervention) && (
               <div>
@@ -255,23 +247,12 @@ function Card({
                     {name}: <code>{value}</code>
                   </div>
                 ))}
-              <p>
-                {kind === "Question"
-                  ? "The Session needs your answer to continue."
-                  : kind === "Blocked"
-                    ? "Clear the blocker before continuing."
-                    : quick
-                      ? run.hold?.intervention
-                        ? "Retry checks the PR again."
-                        : "Retry starts a fresh Session."
-                      : gate
-                        ? "Review the proposed posts before continuing."
-                        : "The Pipeline is at a Gate."}
-              </p>
-              {kind === "Blocked" ? (
-                <pre>{current?.handoff ?? run.handoff}</pre>
-              ) : (
-                current?.handoff && <p>{gist(current.handoff)}</p>
+              {kind === "Question" && <p>The Session needs your answer to continue.</p>}
+              {kind === "Gate" && (
+                <p>{gate ? "Review the proposed posts before continuing." : "The Pipeline is at a Gate."}</p>
+              )}
+              {kind !== "Blocked" && current?.status !== "failed" && current?.handoff && (
+                <p>{handoffSummary(current.handoff)}</p>
               )}
               {!!earlier.length && <h3>How it got here</h3>}
               {earlier.map((step) => (
@@ -285,7 +266,7 @@ function Card({
                   >
                     {step.name}
                   </a>
-                  : {gist(step.handoff) ?? step.status}
+                  : {handoffSummary(step.handoff) ?? step.status}
                 </p>
               ))}
             </>

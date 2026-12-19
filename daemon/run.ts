@@ -5,8 +5,11 @@ import { parse, stringify } from "yaml";
 import {
   findings,
   formatReply,
+  parseHandoff,
+  preserveReview,
   priorSession,
   questionsFile,
+  remaining,
   reviewReply,
   runView,
   type Question,
@@ -22,7 +25,6 @@ import {
   prPrompt,
   prProposal,
   readBatch,
-  remaining,
   reviewBatch,
   reviewPromptForDraft,
   taskPrReceipt,
@@ -224,7 +226,7 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
         (splitMap ? `\n${splitPost(batch)}` : kickoff.wayfinder ? `\n${planningPost(kickoff, batch)}` : "")
       : original;
     const prior = previous?.steps.find((s) => s.name === name);
-    if (reviewRole === "review" && prior?.status === "done") {
+    if (prior && preserveReview(reviewRole, prior.status)) {
       steps.push(prior);
       continue;
     }
@@ -724,41 +726,16 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
   };
 }
 
-function populatedSections(body: string) {
-  const sections = new Set<string>();
-  const decisions: string[] = [];
-  let title = "";
-  let fence = "";
-  for (const line of body.split(/\r?\n/)) {
-    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
-    if (fence) {
-      if (marker?.startsWith(fence) && line.trim() === marker) fence = "";
-      continue;
-    }
-    if (marker) fence = marker;
-    else if (/^#{1,2}\s/.test(line)) title = /^##\s+(.+)/.exec(line)?.[1]?.trim() ?? "";
-    else if (title && line.trim()) {
-      sections.add(title);
-      if (title === "Decisions and why") decisions.push(line);
-    }
-  }
-  return { sections, decisions };
-}
-
 function readHandoff(path: string) {
   if (!existsSync(path)) throw Error("Copilot ended the turn without a Handoff");
   const text = readFileSync(path, "utf8");
-  const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
-  const data = header && parse(header[1]!);
-  if (!header || !["done", "blocked", "failed"].includes(data?.status) || !Array.isArray(data.produced))
+  const { frontmatter, body, decisions, complete } = parseHandoff(text);
+  const data = frontmatter && parse(frontmatter);
+  if (!frontmatter || !["done", "blocked", "failed"].includes(data?.status) || !Array.isArray(data.produced))
     throw Error("Invalid Handoff: expected status done, blocked or failed and a produced list");
-  const { sections, decisions } = populatedSections(text.slice(header[0].length));
-  if (
-    !["Produced", "Decisions and why", "Open items"].every((title) => sections.has(title)) ||
-    !data.produced.every((item: unknown) => typeof item === "string" && item.trim())
-  )
+  if (!complete || !data.produced.every((item: unknown) => typeof item === "string" && item.trim()))
     throw Error("Incomplete Handoff: populate all three contract sections and use nonempty strings in produced");
-  return { status: data.status, handoff: text, header: data, body: text.slice(header[0].length), decisions };
+  return { status: data.status, handoff: text, header: data, body, decisions };
 }
 
 function outputFor(log: string, sessionId?: string) {
