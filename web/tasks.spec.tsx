@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { client, refresh } from "./client.ts";
@@ -62,6 +62,7 @@ async function queue(
   };
   vi.spyOn(Date, "now").mockReturnValue(at(15));
   vi.stubGlobal("scrollTo", vi.fn());
+  const alerts = new EventTarget();
   let events: { onmessage?: (event: MessageEvent) => void };
   vi.stubGlobal(
     "EventSource",
@@ -70,7 +71,7 @@ async function queue(
       constructor() {
         events = this;
       }
-      addEventListener() {}
+      addEventListener = alerts.addEventListener.bind(alerts);
       close() {}
     },
   );
@@ -95,6 +96,7 @@ async function queue(
   return {
     user: userEvent.setup(),
     posts,
+    alerts,
     emit: (data: object) => events.onmessage?.(new MessageEvent("message", { data: JSON.stringify(data) })),
   };
 }
@@ -1028,6 +1030,7 @@ test("interleaves individual Questions and filters without changing counts or ex
   expect(screen.getByRole("button", { name: /All · 3.*oldest 15m/ }).getAttribute("aria-pressed")).toBe("true");
   expect(screen.getByRole("button", { name: /Dev · 1.*oldest 12m/ })).toBeDefined();
   await user.click(screen.getByRole("button", { name: /Review · 2.*oldest 15m/ }));
+  expect(window.scrollTo).toHaveBeenLastCalledWith(0, 0);
   expect(messages()).toEqual(["First reviewer", "Second reviewer"]);
   expect(screen.getByRole("heading", { name: "Needs thought · 2" })).toBeDefined();
   const later = within(screen.getByRole("article", { name: "Second reviewer" }));
@@ -1125,6 +1128,60 @@ test("keeps reviewer previews by destination and sends only the edited reply onc
   expect(preview()).toBe("target: Environment\nlocal\n\nnote: Notes\nMonday");
 });
 
+test("after reload, Back returns to the queue rather than the pre-reload Task", async () => {
+  history.pushState({ task: { key: JSON.stringify([dev.id, dev.runId, dev.number, "middle"]) } }, "");
+  const { user } = await queue([review, dev]);
+  await user.click(screen.getByText("Question · 10m"));
+  history.back();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(history.state?.task).toBeUndefined();
+});
+
+test("an alert returns to All and a resolved Forward visit leaves no Task entry active", async () => {
+  const click = vi.fn();
+  vi.stubGlobal("focus", vi.fn());
+  vi.stubGlobal(
+    "Notification",
+    class {
+      static permission = "granted";
+      set onclick(handler: () => void) {
+        click.mockImplementation(handler);
+      }
+      close() {}
+    },
+  );
+  const tasks = [review, dev];
+  const { user, alerts } = await queue(tasks);
+  await user.click(screen.getByRole("button", { name: /Dev · 1/ }));
+  await user.click(screen.getByRole("button", { name: "Open Task" }));
+  alerts.dispatchEvent(new MessageEvent("alert", { data: JSON.stringify({ kind: "Question", count: 1 }) }));
+  act(() => {
+    click();
+  });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.getByRole("button", { name: /All · 3/ }).getAttribute("aria-pressed")).toBe("true");
+  history.forward();
+  await screen.findByRole("heading", { name: "Task: dev · lib#2" });
+  tasks.pop();
+  await refresh();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(history.state?.task).toBeUndefined());
+});
+
+test("returning to the queue brings reading order up to date without losing drafts", async () => {
+  const current = structuredClone(dev);
+  const { user } = await queue([review, current]);
+  await user.type(screen.getByRole("textbox", { name: "A" }), "Draft");
+  current.waitingSince.middle = at(-1);
+  await refresh();
+  await screen.findByText("Question · 16m");
+  await user.click(screen.getByText("Question · 10m"));
+  history.back();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.getAllByRole("heading", { level: 3 })[0]?.textContent).toBe("Implementation");
+  expect(screen.getByRole("textbox", { name: "A" })).toHaveProperty("value", "Draft");
+});
+
 test("browser Back returns from sibling requests to the filtered queue in one step", async () => {
   const { user } = await queue([review, dev]);
   const filter = () => screen.getByRole("button", { name: /Review · 2/ });
@@ -1132,6 +1189,7 @@ test("browser Back returns from sibling requests to the filtered queue in one st
   await user.click(screen.getByText("Question · 10m"));
   await user.click(screen.getByRole("button", { name: "Question 1: First reviewer" }));
   history.back();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   await waitFor(() => expect(filter().getAttribute("aria-pressed")).toBe("true"));
   expect(screen.queryByRole("heading", { name: "Implementation" })).toBeNull();
   await user.click(screen.getByRole("button", { name: /Dev · 1/ }));
@@ -1198,6 +1256,7 @@ test("refetch selects the oldest pending sibling, then returns to the selected P
   current.questions.shift();
   await user.click(screen.getByRole("button", { name: "Send reply" }));
   await screen.findByRole("textbox", { name: "A" });
+  expect(document.activeElement).toBe(within(screen.getByRole("dialog")).getByRole("heading", { level: 1 }));
   expect(screen.getByRole("button", { name: "Back to queue" })).toBeDefined();
   await user.type(screen.getByRole("textbox", { name: "A" }), "One");
   await user.type(screen.getByRole("textbox", { name: "B" }), "Two");

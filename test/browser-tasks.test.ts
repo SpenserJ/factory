@@ -77,8 +77,9 @@ test("live changes and browser Back keep the same Question passage in place", as
   await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
   await refreshed;
   await page.goBack();
-  await page.getByRole("heading", { name: "Needs you" }).waitFor();
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
   await page.getByRole("heading", { name: "Question 2" }).waitFor();
+  assert.ok(await article.getByRole("button", { name: "Open Task" }).evaluate((el) => el === document.activeElement));
   assert.ok(Math.abs((await position()) - top) <= 1);
 });
 

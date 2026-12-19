@@ -492,12 +492,14 @@ function TaskDialog({
     if (!modal) return;
     modal.showModal();
     modal.addEventListener("keydown", keepFocus);
-    modal.querySelector("h1")?.focus();
     return () => {
       modal.removeEventListener("keydown", keepFocus);
       modal.close();
     };
   }, []);
+  useLayoutEffect(() => {
+    dialog.current?.querySelector("h1")?.focus();
+  }, [item.key]);
   const history = task.history?.map((run) => (
     <details key={run.number}>
       <summary>
@@ -581,10 +583,21 @@ function TaskDialog({
 
 // Moving an existing DOM node clears native text selections. Keep surviving
 // cards mounted in place and let layout order them by current priority.
-function Rows({ rows, children }: { rows: Row[]; children: (row: Row, index: number) => ReactNode }) {
+function Rows({
+  rows,
+  inTask,
+  children,
+}: {
+  rows: Row[];
+  inTask: boolean;
+  children: (row: Row, index: number) => ReactNode;
+}) {
   const [keys, setKeys] = useState(() => rows.map((row) => row.key));
+  const [wasInTask, setWasInTask] = useState(inTask);
+  if (wasInTask !== inTask) setWasInTask(inTask);
   const positions = new Map(rows.map((row, index) => [row.key, { row, index }]));
-  const mounted = keys.filter((key) => positions.has(key));
+  // On return, refresh DOM order for browsers without reading-flow.
+  const mounted = wasInTask && !inTask ? [...positions.keys()] : keys.filter((key) => positions.has(key));
   const existing = new Set(mounted);
   for (const [key, { index }] of positions) {
     if (!existing.has(key)) mounted.splice(index, 0, key);
@@ -660,6 +673,7 @@ export function Tasks() {
     setTarget(task);
   }
   useEffect(() => {
+    if (history.state?.task) history.replaceState(null, "");
     const restoration = history.scrollRestoration;
     history.scrollRestoration = "manual";
     const navigate = (event: PopStateEvent) => setTarget(event.state?.task);
@@ -707,7 +721,7 @@ export function Tasks() {
         <h2>
           {name} · {visible.length}
         </h2>
-        <Rows rows={rows}>
+        <Rows rows={rows} inTask={!!active}>
           {(item, index) => {
             const shown =
               visible.includes(item) && (name !== "Done" || allDone || visible.indexOf(item) < 3 || active === item);
