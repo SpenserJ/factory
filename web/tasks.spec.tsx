@@ -47,7 +47,11 @@ const dev = {
   waitingSince: { middle: at(3) },
 };
 
-async function queue(tasks: unknown[], source: (path: string) => unknown = () => ({ sources: [] })) {
+async function queue(
+  tasks: unknown[],
+  source: (path: string) => unknown = () => ({ sources: [] }),
+  respond?: (body?: string) => Response,
+) {
   vi.spyOn(Date, "now").mockReturnValue(at(15));
   vi.stubGlobal("scrollTo", vi.fn());
   vi.stubGlobal(
@@ -59,7 +63,10 @@ async function queue(tasks: unknown[], source: (path: string) => unknown = () =>
   );
   const posts: string[] = [];
   vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
-    if (init.method === "POST") posts.push(path);
+    if (init.method === "POST") {
+      posts.push(path);
+      if (respond) return respond(init.body?.toString());
+    }
     if (path.startsWith("/sources/")) {
       const result = await source(path);
       return result instanceof Response ? result : Response.json(result);
@@ -74,6 +81,119 @@ async function queue(tasks: unknown[], source: (path: string) => unknown = () =>
   await screen.findAllByRole("article");
   return { user: userEvent.setup(), posts };
 }
+
+function gates() {
+  const run = { ...dev, questions: [], status: "gate", generation: 4 };
+  const pr = "https://github.com/example/lib/pull/17";
+  const thread = { path: "src/lib.ts", url: `${pr}#discussion_r1` };
+  const hold = { kind: "wait", label: "ready-to-merge", mergeGate: "Ship", pr: "example/lib#17" };
+  const readiness = { sha: "abcdef123456789", mergeStatus: "CLEAN", review: "APPROVED", threads: [thread] };
+  const merge = { ...run, prUrl: pr, hold, poll: { result: "open", readiness, nextCheck: at(20) } };
+  const wait = { ...merge, id: "external", runId: "wait", key: { issue: "lib#3" }, status: "wait" };
+  const items = [
+    { id: "a", target: { kind: "jira-comment", locator: "APP-12" }, content: "Plan", why: "Schedule", include: true },
+    { id: "b", target: { kind: "slack-message", locator: "C123" }, content: "Ready", why: "Update", include: false },
+  ];
+  const post = {
+    ...run,
+    id: "post",
+    runId: "draft",
+    key: { issue: "lib#4" },
+    batch: { phase: "preview", items, posted: [] },
+  };
+  return { merge, wait, post, thread, pr };
+}
+
+test("reviews the produced PR separately from its issue and confirms only the pending Merge Gate", async () => {
+  const { merge, wait, post, thread, pr } = gates();
+  const { user, posts } = await queue([post, wait, merge]);
+  const button = () => screen.getByRole("button", { name: "Merge" });
+  expect(button()).toBeDefined();
+  await user.click(screen.getByText("dev · lib#2"));
+  expect(screen.getByText("Implementation issue: lib#2")).toBeDefined();
+  const task = within(screen.getByRole("article"));
+  expect(task.getByRole("link", { name: pr }).getAttribute("href")).toBe(pr);
+  expect(task.getByText(/Produced PR:/)).toBeDefined();
+  expect(task.getByText("abcdef123456")).toBeDefined();
+  expect(task.getByText(/Merge status: CLEAN. Approvals: APPROVED/)).toBeDefined();
+  expect(screen.getByRole("link", { name: thread.path }).getAttribute("href")).toBe(thread.url);
+  expect(posts).toEqual([]);
+  await user.click(button());
+  expect(posts).toEqual(["/merge/dev/run2/4"]);
+});
+
+test("a produced PR and clean checks cannot substitute for a missing merge target", async () => {
+  const { merge, pr } = gates();
+  const { posts } = await queue([{ ...merge, hold: { ...merge.hold, pr: undefined } }]);
+  expect(screen.getByRole("link", { name: pr })).toBeDefined();
+  expect(screen.getByText(/No recorded merge target/)).toBeDefined();
+  expect(screen.queryByRole("button", { name: "Merge" })).toBeNull();
+  expect(posts).toEqual([]);
+});
+
+test("keeps a rejected Merge visible when a new check withdraws the Gate", async () => {
+  const { merge, wait, post } = gates();
+  const { user } = await queue([post, wait, merge], undefined, () => {
+    merge.status = "wait";
+    return Response.json("Merge readiness changed", { status: 409 });
+  });
+
+  await user.click(screen.getByRole("button", { name: "Merge" }));
+  await screen.findByRole("heading", { name: "Waiting · 2" });
+  expect(screen.queryByRole("button", { name: "Merge" })).toBeNull();
+  expect(screen.getByRole("alert").textContent).toContain("dev · lib#2: Merge readiness changed");
+  await user.click(screen.getByRole("button", { name: "Dismiss" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test.each(["Merge", "Approve (1)"])("shows a rejection beside the pending %s action", async (name) => {
+  const { merge, post } = gates();
+  const { user } = await queue([name === "Merge" ? merge : post], undefined, () =>
+    Response.json("Rejected", { status: 400 }),
+  );
+  const card = within(screen.getByRole("article"));
+  await user.click(card.getByRole("button", { name }));
+  expect((await card.findByRole("alert")).textContent).toBe("Rejected");
+});
+
+test.each([true, false])(
+  "reviews targets and confirms the exact Posting selection (include Slack: %s)",
+  async (include) => {
+    const { post, wait, merge } = gates();
+    const tasks = [post, wait, merge];
+    const decisions: unknown[] = [];
+    const { user, posts } = await queue(tasks, undefined, (body) => {
+      decisions.push(JSON.parse(body!));
+      tasks.shift();
+      return Response.json("Gate no longer pending", { status: 409 });
+    });
+    const jira = within(screen.getByRole("group", { name: "a: jira-comment at APP-12" }));
+    const slack = within(screen.getByRole("group", { name: "b: slack-message at C123" }));
+    expect(jira.getByText("Plan")).toBeDefined();
+    expect(slack.getByText("Ready")).toBeDefined();
+    expect(jira.getByRole("checkbox")).toHaveProperty("checked", true);
+    expect(slack.getByRole("checkbox")).toHaveProperty("checked", false);
+    await user.click(jira.getByRole("checkbox"));
+    if (include) await user.click(slack.getByRole("checkbox"));
+    expect(screen.getByText(include ? /1 of 2 selected/ : /0 of 2 selected/)).toBeDefined();
+    await user.click(screen.getByText("dev · lib#4"));
+    expect(posts).toEqual([]);
+    await user.click(screen.getByRole("button", { name: include ? "Approve (1)" : "Skip posting" }));
+    await screen.findByRole("heading", { name: "Needs you" });
+    expect(posts).toEqual(["/gate/post"]);
+    expect(decisions).toEqual([
+      {
+        action: "approve",
+        generation: 4,
+        items: [
+          { id: "a", include: false, note: "" },
+          { id: "b", include, note: "" },
+        ],
+      },
+    ]);
+    expect(screen.getByRole("alert").textContent).toContain("dev · lib#4: Gate no longer pending");
+  },
+);
 
 test("same titles open the correct issues, with expandable context and a separate paused Brief", async () => {
   const paused = { id: "paused", pipeline: "dev", number: 1, params: {}, key: { issue: "two/app#7" } };

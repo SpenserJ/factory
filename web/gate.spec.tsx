@@ -50,6 +50,7 @@ test("split previews show labels and require Send back for changes except Skip a
   await user.clear(second.getByRole("textbox"));
   await user.click(second.getByRole("checkbox"));
   expect(screen.getByRole("button", { name: "Approve (1)" })).toHaveProperty("disabled", true);
+  expect(screen.getByText("1 of 2 selected.")).toBeDefined();
   await user.click(screen.getAllByRole("checkbox")[0]!);
   expect(screen.getByRole("button", { name: "Skip posting" })).toHaveProperty("disabled", false);
 });

@@ -58,6 +58,7 @@ function classify(task: Task) {
       kind === "Gate" &&
       run?.status === "gate" &&
       !!run.hold?.mergeGate &&
+      !!run.hold.pr &&
       !!run.poll?.readiness &&
       !pendingGate(run.batch);
     const group =
@@ -95,9 +96,10 @@ function gist(text?: string) {
     ?.slice(0, 140);
 }
 
-function MergeGate({ run }: { run: Run }) {
+function MergeGate({ run, onError }: { run: Run; onError: (error: Error) => void }) {
   const action = useMutation({
     mutationFn: () => request(`/merge/${run.id}/${run.runId}/${run.generation}`, "POST"),
+    onError,
     onSettled: refresh,
   });
   return (
@@ -120,14 +122,17 @@ function Card({
   now,
   visible,
   open,
+  report,
 }: {
   item: Row;
   single: boolean;
   now: number;
   visible: boolean;
   open?: () => void;
+  report: (message: string) => void;
 }) {
   const { task, run, kind, since } = item;
+  const reportGateError = (error: Error) => report(`${identity(task)}: ${error.message}`);
   const [context, setContext] = useState(false);
   const [opened, setOpened] = useState(single);
   const pipeline = useRef<HTMLDetailsElement>(null);
@@ -188,8 +193,15 @@ function Card({
           {run?.error && <span role="alert">{run.error}</span>}
           {(run?.hold?.label === "merged" || run?.hold?.mergeGate) &&
             (run.status === "wait" || readiness || run.hold.active || run.hold.intervention) && (
-              <p>
-                {run.hold.mergeGate ? "Merge readiness" : "Wait for merge"}: {run.hold.pr ?? "No recorded PR"}.{" "}
+              <div>
+                {task.key.issue && <p>Implementation issue: {task.key.issue}</p>}
+                {run.prUrl && (
+                  <p>
+                    Produced PR: <a href={run.prUrl}>{run.prUrl}</a>
+                  </p>
+                )}
+                {run.hold.mergeGate ? "Merge readiness" : "Wait for merge"}: {run.hold.pr ?? "No recorded merge target"}
+                .{" "}
                 {run.hold.active && (
                   <>
                     Active: {run.hold.active.name} ({run.hold.active.event}).{" "}
@@ -200,7 +212,7 @@ function Card({
                     Pending: {p.event} ({p.ids.length}), due {new Date(p.due).toLocaleString()}.{" "}
                   </span>
                 ))}
-              </p>
+              </div>
             )}
           {readiness && (
             <div>
@@ -291,7 +303,7 @@ function Card({
             </>
           )}
           {run && item.question && <QuestionCard run={run.id} question={item.question} />}
-          {run && item.merge && <MergeGate key={generation} run={run} />}
+          {run && item.merge && <MergeGate key={generation} run={run} onError={reportGateError} />}
           {run?.status === "gate" && !!run.findings?.length && (
             <>
               {run.selections && <pre>{run.handoff}</pre>}
@@ -314,7 +326,14 @@ function Card({
             </p>
           )}
           {run && gate && (
-            <Gate key={generation} id={run.id} generation={generation} batch={gate} name={current?.gate} />
+            <Gate
+              key={generation}
+              id={run.id}
+              generation={generation}
+              batch={gate}
+              name={current?.gate}
+              onError={reportGateError}
+            />
           )}
         </section>
       </div>
@@ -353,6 +372,7 @@ function Card({
 export function Tasks() {
   const queue = useQuery<Task[]>({ queryKey, queryFn: () => request("/tasks"), retry: false });
   const [tab, setTab] = useState("");
+  const [errors, setErrors] = useState<string[]>([]);
   const [target, setTarget] = useState<{ key: string; questionRunId?: string }>();
   const heading = useRef<HTMLHeadingElement>(null);
   const selectedTab = useRef<HTMLButtonElement>(null);
@@ -409,6 +429,7 @@ export function Tasks() {
               <Card
                 item={item}
                 visible={shown}
+                report={(message) => setErrors((old) => [...new Set([...old, message])])}
                 single={active ? active === item : single}
                 now={now}
                 open={main && !active ? () => openTask(item) : undefined}
@@ -434,6 +455,14 @@ export function Tasks() {
         {active ? `Task: ${identity(active.task)}` : "Needs you"}
       </h1>
       {queue.error && <p role="alert">{queue.error.message}</p>}
+      {errors.map((message) => (
+        <p role="alert" key={message}>
+          {message}{" "}
+          <button type="button" onClick={() => setErrors((old) => old.filter((error) => error !== message))}>
+            Dismiss
+          </button>
+        </p>
+      ))}
       {queue.isPending && <p>Loading...</p>}
       {active ? (
         <nav aria-label="Task requests">
