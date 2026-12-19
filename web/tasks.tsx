@@ -302,7 +302,7 @@ function Card({
               <RecoveryControls run={run} generation={generation} />
             </>
           )}
-          {run && item.question && <QuestionCard run={run.id} question={item.question} />}
+          {run && item.question && <QuestionCard run={run} question={item.question} />}
           {run && item.merge && <MergeGate key={generation} run={run} onError={reportGateError} />}
           {run?.status === "gate" && !!run.findings?.length && (
             <>

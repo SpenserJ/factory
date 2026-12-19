@@ -1,5 +1,7 @@
 .question { border-top: 1px solid #dae0ec; margin-top: 1rem; }
 .question h3, .question p { white-space: pre-wrap; }
+.exchange { margin: 1rem 0; white-space: pre-wrap; }
+.exchange button { display: block; margin-block: .5rem; }
 fieldset { border: 1px solid #dae0ec; min-width: 0; border-radius: .5rem; margin: 0 0 1rem; }
 legend { font-weight: 600; }
 fieldset label { display: block; }

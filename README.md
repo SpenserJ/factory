@@ -93,6 +93,8 @@ Opening a Task and returning to the queue refresh visible sources through `gh`. 
 
 Act inline or click a row or **Open Task** to see that request with its Pipeline. When several Questions share a Run, use Task view for **Stop Step** and **Cancel Run**. Both affect all reviewers in that Run. Switch between pending Questions or answer one to see the oldest remaining sibling. **Back to queue** returns to the selected tab. Expand Context or follow a Handoff link to inspect a Step. Session diffs show recorded tool edits and fenced `diff` or `patch` blocks, not a Git snapshot.
 
+Questions show your last reply and the Session output leading up to the ask, or the exchange from the start for a first ask. Expand **Earlier Session history** or **Tool activity** for more detail. **Jump to reply** focuses the fields. If the factory cannot place the ask or your last reply, including after a resume without a verified reply, **Recent context unavailable** leaves the form usable. Open **Raw Session output** separately when the factory can identify the matching attempt and Session.
+
 Running, Waiting (including paused Tasks) and Done stay visible across tabs. Expand a Pipeline to see its Steps, inputs, output and Handoffs. Done includes cancelled Runs and initially shows the latest three.
 
 In the queue or Task, review each proposed post and its destination before approving the selection. Deselect all and choose **Skip posting** to continue without publishing. At Merge, compare the implementation issue and produced PR with the merge target, checks and open threads. A Wait alone never offers **Merge**. If a Gate rejects your decision, the error stays visible until dismissed, even if the Gate disappears.
