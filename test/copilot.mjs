@@ -146,6 +146,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         },
       });
     const assignment = message.match(/^\/.+$/m)[0];
+    if (assignment === "/factory-post") writeFileSync(`${process.env.FACTORY_HOME}/posting-session`, "");
     if (existsSync("diff")) {
       send({
         method: "session/update",

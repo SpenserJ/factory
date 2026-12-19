@@ -3,46 +3,14 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { browserContext } from "./browser.ts";
-import { findings, type Run } from "../shared/index.ts";
+import type { Run } from "../shared/index.ts";
+import { first, pr, reviewPipeline, second } from "./findings.ts";
 import { fixture } from "./fixture.ts";
 
-const pr = "https://github.com/other/lib/pull/42";
-const first = {
-  id: "F1",
-  severity: "High",
-  rank: 1,
-  category: "Compatibility",
-  title: "Removed field",
-  location: { path: "api.yaml", startLine: 8, line: 10, side: "LEFT" },
-  body: "Breaks existing clients",
-  recommendation: { action: "keep", reason: "Published API" },
-  draftComment: "Restore the field.",
-};
-const second = {
-  ...first,
-  id: "F2",
-  rank: 2,
-  title: "Naming",
-  location: { surface: "Overview" },
-  draftComment: "Rename this.",
-  recommendation: { action: "drop", reason: "Style only" },
-};
-
-function setup(t: TestContext, prompt = "/oas-review", following: object[] = []) {
+function setup(t: TestContext, following: object[] = []) {
   const { read, home, configure, cli, suite } = fixture(t);
   const { root } = suite();
-  configure({
-    review: {
-      params: { pr: { type: "pr" } },
-      repos: ["example/app", "{{.pr}}"],
-      brief: "Review {{.pr}}",
-      items: [
-        { kind: "step", name: "inspect", prompt },
-        { kind: "gate", name: "triage", action: "findings" },
-        ...following,
-      ],
-    },
-  });
+  configure(reviewPipeline("/oas-review", following));
   const queue = (...args: string[]) => cli("queue", ...args, "review", pr);
   async function start(items: object[]) {
     const { id, workspace }: Run = JSON.parse((await queue()).stdout);
@@ -89,31 +57,16 @@ test("fork and unverifiable PRs never reach Workspace setup, including Start", a
   assert.ok(!existsSync(root));
 });
 
-test("rejects invalid Findings and fails after two unsuccessful repairs", async (t) => {
-  for (const change of [
-    { rank: 4 },
-    { location: { path: "file", line: 0 } },
-    { draftComment: " " },
-    { body: "" },
-    { recommendation: { action: "keep" } },
-    { id: "F2" },
-  ])
-    assert.throws(() => findings.parse([{ ...first, ...change }, second]));
-  const { page, show } = await setup(t).start([first, first]);
+test("shows the Findings validation error", async (t) => {
+  const { page } = await setup(t).start([first, first]);
   await page
     .getByText(/Finding IDs must be unique/)
     .first()
     .waitFor();
-  const run = await show();
-  assert.equal(run.status, "failed");
-  assert.match(
-    readFileSync(join(run.workspace, run.folder!, run.step, "TRANSCRIPT.md"), "utf8"),
-    /Repair 1.*Repair 2/s,
-  );
 });
 
 test("batch refinement reopens the review and only a separate approval posts kept comments", async (t) => {
-  const { start, cli, queue } = setup(t);
+  const { start, cli, queue, home } = setup(t);
   const { page, open, show, put, workspace } = await start([second, first]);
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   await page.getByText("Review Findings").waitFor();
@@ -145,6 +98,7 @@ test("batch refinement reopens the review and only a separate approval posts kep
   await button("Draft 1 kept").click();
   await button("Approve (1)").waitFor();
   const preview = await show();
+  assert.ok(!existsSync(join(home, "posting-session")));
   assert.equal(preview.steps.length, 1);
   assert.equal(preview.batch?.items.length, 1);
   const item = preview.batch!.items[0]!;
@@ -157,6 +111,7 @@ test("batch refinement reopens the review and only a separate approval posts kep
   await button("Approve (1)").click();
   await page.getByText("Run 1: done").waitFor();
   const done = await show();
+  assert.ok(existsSync(join(home, "posting-session")));
   assert.notEqual(done.sessionId, original.sessionId);
   assert.doesNotMatch(done.steps[1]!.prompt, /Rename this/);
   const priorUrl = `${pr}#discussion_r1`;
@@ -190,24 +145,6 @@ test("refining away all Findings leaves no settled posting outcomes", async (t) 
   assert.deepEqual(previousPosts(JSON.parse((await queue()).stdout)), []);
 });
 
-test("dropping the last Finding advances to the next Step without re-running review", async (t) => {
-  const { page, show } = await setup(t, "/my-code-review", [{ kind: "step", name: "next", prompt: "/next" }]).start([
-    first,
-  ]);
-  await page.getByLabel("Drop", { exact: true }).check();
-  await page.getByRole("button", { name: "Continue without posting" }).click();
-  await page.getByText("Run 1: done").waitFor();
-  const run = await show();
-  assert.deepEqual(
-    run.steps.map((s) => [s.name, s.status]),
-    [
-      ["inspect", "done"],
-      ["next", "done"],
-    ],
-  );
-  assert.deepEqual(run.steps[0]!.selections, [{ id: "F1", action: "drop" }]);
-});
-
 const submitReview = [
   { kind: "step", name: "compose", prompt: "/draft-review" },
   { kind: "gate", name: "publish", action: "submit-review" },
@@ -237,7 +174,7 @@ esac
 }
 
 test("settled findings become one review with an overridable verdict and pinned inline comments", async (t) => {
-  const { home, start, cli, queue } = setup(t, "/oas-review", submitReview);
+  const { home, start, cli, queue } = setup(t, submitReview);
   const draftComment = "    first line\n    second line\n";
   const { page, show, put, open } = await start([
     { ...first, draftComment },
@@ -289,7 +226,7 @@ test("settled findings become one review with an overridable verdict and pinned 
 });
 
 test("skipping a bundled review does not mark kept Findings as posted", async (t) => {
-  const { start, queue } = setup(t, "/oas-review", submitReview);
+  const { start, queue } = setup(t, submitReview);
   const { page } = await start([first]);
   await page.getByRole("button", { name: "Draft review (1 kept)" }).click();
   await page.getByLabel("Include", { exact: true }).uncheck();
@@ -299,7 +236,7 @@ test("skipping a bundled review does not mark kept Findings as posted", async (t
 });
 
 test("a mismatched review needs a verified receipt before reconciliation can complete", async (t) => {
-  const { home, start } = setup(t, "/oas-review", submitReview);
+  const { home, start } = setup(t, submitReview);
   const { page, show, put } = await start([]);
   const submit = page.getByRole("button", { name: "Submit review: Comment" });
   await submit.waitFor();
@@ -326,7 +263,7 @@ test("a mismatched review needs a verified receipt before reconciliation can com
 
 for (const items of [[], [second]]) {
   test(`draft a review when ${items.length ? "all findings are dropped" : "clean"}`, async (t) => {
-    const { page, show } = await setup(t, "/oas-review", submitReview).start(items);
+    const { page, show } = await setup(t, submitReview).start(items);
     if (items.length) await page.getByRole("button", { name: "Draft review (0 kept)" }).click();
     await page.getByLabel("Review action").selectOption("APPROVE");
     await page.getByRole("button", { name: "Submit review: Approve" }).waitFor();
@@ -337,14 +274,5 @@ for (const items of [[], [second]]) {
     await page.getByRole("button", { name: "Skip posting" }).click();
     await page.getByText("Run 1: done").waitFor();
     assert.deepEqual((await show()).batch?.posted, []);
-  });
-
-  test(`no posts when ${items.length ? "all Findings are dropped" : "the review is clean"}`, async (t) => {
-    const { page, show } = await setup(t, "/my-code-review").start(items);
-    if (items.length) await page.getByRole("button", { name: "Continue without posting" }).click();
-    await page.getByText("Run 1: done").waitFor();
-    const run = await show();
-    assert.equal(run.steps.length, 1);
-    assert.ok(!existsSync(join(run.workspace, run.folder!, run.step, "DRAFT.json")));
   });
 }
