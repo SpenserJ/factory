@@ -1,4 +1,4 @@
-import type { Batch, Kickoff } from "@factory/shared";
+import type { Batch, Kickoff, Run } from "@factory/shared";
 
 export const planningRules = `Planning only. Never merge, implement, create or push a branch, open a PR, or queue Tasks yourself. Use GitHub alone for decisions between Tasks. Never change issue status except an explicitly approved close in a factory posting Step. Use owner/repo for github-issue and owner/repo#N for github-issue-comment, github-issue-update and github-issue-close.`;
 
@@ -20,9 +20,17 @@ function locatorRef(locator: string) {
   return (url ? (url[2] ? `${url[1]}#${url[2]}` : url[1]!) : locator).toLowerCase();
 }
 
+function mapUrl(batch?: Batch) {
+  return batch?.posted.find((p) => p.id === "map")?.url;
+}
+
+export function postedMap(run: Run) {
+  return mapUrl(run.steps.find((step) => step.name === "chart.post")?.batch);
+}
+
 export function mapRef(batch: Batch) {
-  const map = batch.posted.find((p) => p.id === "map");
-  return map && issueRef(map.url);
+  const url = mapUrl(batch);
+  return url && issueRef(url);
 }
 
 export function validatePlanning(task: Kickoff, batch: Batch, approving = false) {

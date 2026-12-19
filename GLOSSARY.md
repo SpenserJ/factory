@@ -8,6 +8,21 @@ The factory drives agent Sessions through repeatable Pipelines for the user's de
 One piece of the user's work the factory carries through Pipelines, identified by a Pipeline and its key, such as an issue to implement or a PR to review. Has at most one Run in progress.
 _Avoid_: job, ticket, Suite Task (the factory does not use the Suite's `tasks`)
 
+**Source**:
+An issue or PR that identifies a Task's work or provides context for it. Its own description is distinct from the Task's Brief.
+
+**Produced PR**:
+The PR a Run delivers for its implementation issue.
+
+**Related PR**:
+A PR supplied for context, distinct from the Review target and the Produced PR.
+
+**Decision**:
+A child issue that asks one planning question about a Map.
+
+**Map**:
+The parent issue that describes a plan and records the resolutions of its Decisions.
+
 **Review target**:
 The PR identified by a Task's key for Peer review. Other PRs may provide context without being the Review target.
 
