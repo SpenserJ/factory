@@ -2,11 +2,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { needs, pendingGate, type RequestRecord, type Run } from "@factory/shared";
-import { queryKey, refresh, request } from "./client.ts";
+import { client, queryKey, refresh, request } from "./client.ts";
 import { Alerts } from "./alerts.tsx";
 import { FindingsGate, Gate } from "./gate.tsx";
 import { QuestionCard } from "./questions.tsx";
 import { Flowchart } from "./pipeline.tsx";
+import { identity, Sources } from "./sources.tsx";
 import { ArchiveControls, AttemptHistory, RecoveryControls } from "./recovery.tsx";
 
 function Controls({ task }: { task: RequestRecord }) {
@@ -113,7 +114,19 @@ function MergeGate({ run }: { run: Run }) {
   );
 }
 
-function Card({ item, single, now, open }: { item: Row; single: boolean; now: number; open?: () => void }) {
+function Card({
+  item,
+  single,
+  now,
+  visible,
+  open,
+}: {
+  item: Row;
+  single: boolean;
+  now: number;
+  visible: boolean;
+  open?: () => void;
+}) {
   const { task, run, kind, since } = item;
   const [context, setContext] = useState(false);
   const [opened, setOpened] = useState(single);
@@ -146,124 +159,126 @@ function Card({ item, single, now, open }: { item: Row; single: boolean; now: nu
         })
       }
     >
-      <div className="identity">
-        <strong>
-          {task.pipeline} · {Object.values(task.key).join(" / ")}
-        </strong>
-        <span>
-          Run {task.number}: {run?.status ?? "paused"}
-        </span>
-        {kind && (
-          <b>
-            {kind} · {age(now, since)}
-          </b>
-        )}
-        {run && <span>{run.status === run.hold?.kind ? run.hold.label : run.step}</span>}
-        {open && (
-          <button type="button" onClick={open}>
-            Open Task
-          </button>
-        )}
-        {quick && (
-          <button type="button" aria-expanded={context} onClick={() => setContext(!context)}>
-            Context
-          </button>
-        )}
-      </div>
-      {run?.stalled && <p role="alert">No Session activity for 15 minutes. The Step is still running.</p>}
-      {run?.error && <span role="alert">{run.error}</span>}
-      {(run?.hold?.label === "merged" || run?.hold?.mergeGate) &&
-        (run.status === "wait" || readiness || run.hold.active || run.hold.intervention) && (
-          <p>
-            {run.hold.mergeGate ? "Merge readiness" : "Wait for merge"}: {run.hold.pr ?? "No recorded PR"}.{" "}
-            {run.hold.active && (
-              <>
-                Active: {run.hold.active.name} ({run.hold.active.event}).{" "}
-              </>
+      <div className="decision">
+        <section>
+          <div className="identity">
+            <strong>{identity(task)}</strong>
+            <span>
+              Run {task.number}: {run?.status ?? "paused"}
+            </span>
+            {kind && (
+              <b>
+                {kind} · {age(now, since)}
+              </b>
             )}
-            {run.hold.pending?.map((p) => (
-              <span key={p.event}>
-                Pending: {p.event} ({p.ids.length}), due {new Date(p.due).toLocaleString()}.{" "}
-              </span>
-            ))}
-          </p>
-        )}
-      {readiness && (
-        <div>
-          <p>
-            Head <code>{readiness.sha.slice(0, 12)}</code>. Merge status: {readiness.mergeStatus}. Approvals:{" "}
-            {readiness.review}.
-          </p>
-          <p>Open threads: {readiness.threads.length}</p>
-          {readiness.threads.map((thread) => (
-            <p key={thread.url}>
-              <a href={thread.url}>{thread.path}</a>
+            {run && <span>{run.status === run.hold?.kind ? run.hold.label : run.step}</span>}
+            {open && (
+              <button type="button" onClick={open}>
+                Open Task
+              </button>
+            )}
+            {quick && (
+              <button type="button" aria-expanded={context} onClick={() => setContext(!context)}>
+                Context
+              </button>
+            )}
+          </div>
+          <Sources task={task} visible={visible} />
+          {run?.stalled && <p role="alert">No Session activity for 15 minutes. The Step is still running.</p>}
+          {run?.error && <span role="alert">{run.error}</span>}
+          {(run?.hold?.label === "merged" || run?.hold?.mergeGate) &&
+            (run.status === "wait" || readiness || run.hold.active || run.hold.intervention) && (
+              <p>
+                {run.hold.mergeGate ? "Merge readiness" : "Wait for merge"}: {run.hold.pr ?? "No recorded PR"}.{" "}
+                {run.hold.active && (
+                  <>
+                    Active: {run.hold.active.name} ({run.hold.active.event}).{" "}
+                  </>
+                )}
+                {run.hold.pending?.map((p) => (
+                  <span key={p.event}>
+                    Pending: {p.event} ({p.ids.length}), due {new Date(p.due).toLocaleString()}.{" "}
+                  </span>
+                ))}
+              </p>
+            )}
+          {readiness && (
+            <div>
+              <p>
+                Head <code>{readiness.sha.slice(0, 12)}</code>. Merge status: {readiness.mergeStatus}. Approvals:{" "}
+                {readiness.review}.
+              </p>
+              <p>Open threads: {readiness.threads.length}</p>
+              {readiness.threads.map((thread) => (
+                <p key={thread.url}>
+                  <a href={thread.url}>{thread.path}</a>
+                </p>
+              ))}
+            </div>
+          )}
+          {run?.status === "wait" && run.poll && (
+            <p>
+              {run.hold?.issue && `${run.hold.issue}: `}
+              {run.hold?.label === "map-clear" && run.poll.result === "blocked"
+                ? "waiting for open planning tickets to close"
+                : (run.poll.error ?? run.poll.result)}
+              . {!!run.poll.blockers?.length && <>Waiting on {run.poll.blockers.join(", ")}. </>}
+              {run.poll.result === "unknown" && (
+                <>
+                  {run.hold?.label === "merged" || run.hold?.mergeGate
+                    ? "Could not verify PR."
+                    : "Could not verify all blockers."}{" "}
+                </>
+              )}
+              Next check: {new Date(run.poll.nextCheck).toLocaleString()}
             </p>
-          ))}
-        </div>
-      )}
-      {run?.status === "wait" && run.poll && (
-        <p>
-          {run.hold?.issue && `${run.hold.issue}: `}
-          {run.hold?.label === "map-clear" && run.poll.result === "blocked"
-            ? "waiting for open planning tickets to close"
-            : (run.poll.error ?? run.poll.result)}
-          . {!!run.poll.blockers?.length && <>Waiting on {run.poll.blockers.join(", ")}. </>}
-          {run.poll.result === "unknown" && (
+          )}
+          {kind && !compact && run && (
             <>
-              {run.hold?.label === "merged" || run.hold?.mergeGate
-                ? "Could not verify PR."
-                : "Could not verify all blockers."}{" "}
+              <h2>Context</h2>
+              {Object.entries(task.params)
+                .filter(([name]) => !(name in task.key))
+                .map(([name, value]) => (
+                  <div key={name}>
+                    {name}: <code>{value}</code>
+                  </div>
+                ))}
+              <p>
+                {kind === "Question"
+                  ? "The Session needs your answer to continue."
+                  : kind === "Blocked"
+                    ? "Clear the blocker before continuing."
+                    : quick
+                      ? run.hold?.intervention
+                        ? "Retry checks the PR again."
+                        : "Retry starts a fresh Session."
+                      : gate
+                        ? "Review the proposed posts before continuing."
+                        : "The Pipeline is at a Gate."}
+              </p>
+              {kind === "Blocked" ? (
+                <pre>{current?.handoff ?? run.handoff}</pre>
+              ) : (
+                current?.handoff && <p>{gist(current.handoff)}</p>
+              )}
+              {!!earlier.length && <h3>How it got here</h3>}
+              {earlier.map((step) => (
+                <p key={step.name}>
+                  <a
+                    href={`#${anchor}-${step.name}`}
+                    onClick={() => {
+                      setOpened(true);
+                      if (pipeline.current) pipeline.current.open = true;
+                    }}
+                  >
+                    {step.name}
+                  </a>
+                  : {gist(step.handoff) ?? step.status}
+                </p>
+              ))}
             </>
           )}
-          Next check: {new Date(run.poll.nextCheck).toLocaleString()}
-        </p>
-      )}
-      <div className={kind && !compact ? "decision" : "actions"}>
-        {kind && !compact && run && (
-          <section>
-            <h2>Context</h2>
-            <p>{run.inputs?.brief}</p>
-            {Object.entries(task.params).map(([name, value]) => (
-              <div key={name}>
-                {name}: <code>{value}</code>
-              </div>
-            ))}
-            <p>
-              {kind === "Question"
-                ? "The Session needs your answer to continue."
-                : kind === "Blocked"
-                  ? "Clear the blocker before continuing."
-                  : quick
-                    ? run.hold?.intervention
-                      ? "Retry checks the PR again."
-                      : "Retry starts a fresh Session."
-                    : gate
-                      ? "Review the proposed posts before continuing."
-                      : "The Pipeline is at a Gate."}
-            </p>
-            {kind === "Blocked" ? (
-              <pre>{current?.handoff ?? run.handoff}</pre>
-            ) : (
-              current?.handoff && <p>{gist(current.handoff)}</p>
-            )}
-            {!!earlier.length && <h3>How it got here</h3>}
-            {earlier.map((step) => (
-              <p key={step.name}>
-                <a
-                  href={`#${anchor}-${step.name}`}
-                  onClick={() => {
-                    setOpened(true);
-                    if (pipeline.current) pipeline.current.open = true;
-                  }}
-                >
-                  {step.name}
-                </a>
-                : {gist(step.handoff) ?? step.status}
-              </p>
-            ))}
-          </section>
-        )}
+        </section>
         <section>
           {!run ? (
             <Controls task={task} />
@@ -368,6 +383,7 @@ export function Tasks() {
   useEffect(() => {
     if (previous.current === active?.key) return;
     previous.current = active?.key;
+    void client.invalidateQueries({ queryKey: ["source"] });
     (active ? heading.current : selectedTab.current)?.focus();
   }, [active?.key]);
   useEffect(() => {
@@ -386,16 +402,20 @@ export function Tasks() {
         <h2 hidden={!!active}>
           {name} · {visible.length}
         </h2>
-        {rows.map((item, index) => (
-          <div key={item.key} hidden={!visible.includes(item) || (name === "Done" && !allDone && index >= 3)}>
-            <Card
-              item={item}
-              single={active ? active === item : single}
-              now={now}
-              open={main && !active ? () => openTask(item) : undefined}
-            />
-          </div>
-        ))}
+        {rows.map((item, index) => {
+          const shown = visible.includes(item) && (name !== "Done" || allDone || index < 3);
+          return (
+            <div key={item.key} hidden={!shown}>
+              <Card
+                item={item}
+                visible={shown}
+                single={active ? active === item : single}
+                now={now}
+                open={main && !active ? () => openTask(item) : undefined}
+              />
+            </div>
+          );
+        })}
         {name === "Done" && rows.length > 3 && (
           <button type="button" onClick={() => setAllDone(!allDone)}>
             {allDone ? "Show fewer" : "Show all"}
@@ -411,7 +431,7 @@ export function Tasks() {
         <Alerts openAll={openAll} />
       </header>
       <h1 ref={heading} tabIndex={-1}>
-        {active ? `Task: ${active.task.pipeline} · ${Object.values(active.task.key).join(" / ")}` : "Needs you"}
+        {active ? `Task: ${identity(active.task)}` : "Needs you"}
       </h1>
       {queue.error && <p role="alert">{queue.error.message}</p>}
       {queue.isPending && <p>Loading...</p>}

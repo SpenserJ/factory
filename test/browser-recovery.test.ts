@@ -55,7 +55,7 @@ test("Stop Step, Retry and Clear keep earlier attempts separate from fresh outpu
     .filter({ hasText: /stopped/i })
     .waitFor();
   writeFileSync(join(workspace, "finish"), "blocked");
-  await page.getByRole("button", { name: "Retry" }).click();
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
   await page.getByText("implement: blocked").waitFor();
   writeFileSync(join(workspace, "finish"), "");
   await page.getByRole("button", { name: "Clear" }).click();

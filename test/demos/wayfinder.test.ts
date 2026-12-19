@@ -134,7 +134,7 @@ test("chart approval publishes the map and queues selected tickets paused", asyn
   await page.getByRole("button", { name: "Approve (2)" }).waitFor();
   await shot("selected");
   await click(page.getByRole("button", { name: "Approve (2)" }));
-  await page.getByText("ticket · example/app#100 / example/app#101", { exact: true }).waitFor();
+  await page.getByText("ticket · map: example/app#100 / ticket: example/app#101", { exact: true }).waitFor();
   const requests = await list();
   assert.deepEqual(
     requests

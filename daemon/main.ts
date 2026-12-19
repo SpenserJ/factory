@@ -10,6 +10,7 @@ import {
   recoveryAction,
   resolveRequest,
   reviewDecision,
+  sourcePath,
   start,
   type Run,
 } from "@factory/shared";
@@ -18,6 +19,7 @@ import { home, host, loadConfig, origin, port, tokenPath } from "@factory/shared
 import { cancelled, show } from "./run.ts";
 import { createTasks, replace } from "./tasks.ts";
 import { createTriggers } from "./triggers.ts";
+import { readSource, taskContext } from "./sources.ts";
 
 const token = randomBytes(32).toString("hex");
 const active = new Map<string, { answer(id: string, body: unknown): boolean; stop(cancel?: boolean): Promise<Run> }>();
@@ -135,6 +137,15 @@ const server = createServer(async (req, res) => {
     }
     if (method === "GET" && url === "/paused") return send(200, tasks.paused());
     if (method === "GET" && url === "/tasks") return send(200, tasks.list());
+    const source = url?.match(/^\/sources\/([^/]+)(?:\/(.+))?$/);
+    if (method === "GET" && source) {
+      const task = tasks.request(source[1]!) ?? tasks.run(source[1]!);
+      if (!task || ("archived" in task && task.archived)) return send(404, "Task not found");
+      const context = taskContext(task);
+      if (!source[2]) return send(200, context);
+      const ref = context.sources.find((item) => sourcePath(item) === source[2]);
+      return ref ? send(200, await readSource(ref)) : send(404, "Source not found");
+    }
     if (cli && method === "GET" && url === "/triggers") return send(200, triggers.list());
     const activation = url?.match(/^\/triggers\/([^/]+)\/(cancel|retry|confirm|reject|release)$/);
     if (cli && method === "POST" && activation) {

@@ -57,7 +57,7 @@ for (const retry of [false, true]) {
       await page.getByRole("alert").filter({ hasText: "Missing decisions: code-review:F1" }).waitFor();
       await shot("missing");
       put("decisions", decision);
-      await click(page.getByRole("button", { name: "Retry" }));
+      await click(page.getByRole("button", { name: "Retry", exact: true }));
     }
     await step("address-review: done").waitFor();
     await page.getByText(decision, { exact: false }).last().scrollIntoViewIfNeeded();

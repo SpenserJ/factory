@@ -9,9 +9,13 @@ const execute = promisify(execFile);
 type Hold = NonNullable<Run["hold"]>;
 type Event = NonNullable<Hold["seen"]>[number];
 
+export function producedPr(url?: string) {
+  const match = /^https:\/\/github\.com\/([\w-]+\/[\w.-]+)\/pull\/([1-9]\d*)\/?$/.exec(url ?? "");
+  return match ? `${match[1]!.toLowerCase()}#${match[2]}` : undefined;
+}
+
 export function watchedPr(run: Run) {
-  const match = /^https:\/\/github\.com\/([\w-]+\/[\w.-]+)\/pull\/([1-9]\d*)\/?$/.exec(run.prUrl ?? "");
-  return run.hold?.pr ?? (match ? `${match[1]!.toLowerCase()}#${match[2]}` : undefined);
+  return run.hold?.pr ?? producedPr(run.prUrl);
 }
 
 async function github(args: string[], signal: AbortSignal) {
