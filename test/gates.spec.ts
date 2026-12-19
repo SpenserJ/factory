@@ -69,21 +69,27 @@ test.each([
   {
     name: "Posting",
     run: posting,
-    expired: { ...posting, batch: { phase: "complete", items: [], posted: [] } } satisfies Run,
+    expired: [{ ...posting, batch: { phase: "complete", items: [], posted: [] } }] satisfies Run[],
     decide: (gates: ReturnType<typeof createGates>) => gates.posting(base.id, approval),
     conflict: "Gate no longer pending",
   },
   {
     name: "Findings",
     run: review,
-    expired: { ...review, findings: [] },
+    expired: [
+      { ...review, findings: [] },
+      { ...review, status: "done" },
+    ] satisfies Run[],
     decide: (gates: ReturnType<typeof createGates>) => gates.findings(base.id, selection),
     conflict: "Findings Gate no longer pending",
   },
   {
     name: "Merge",
     run: merge,
-    expired: { ...merge, poll: undefined },
+    expired: [
+      { ...merge, poll: undefined },
+      { ...merge, status: "wait" },
+    ] satisfies Run[],
     decide: (gates: ReturnType<typeof createGates>) => gates.merge(base.id, base.runId, 2),
     conflict: "Merge Gate no longer pending",
   },
@@ -93,7 +99,7 @@ test.each([
     for (const { gates, actions } of [
       setup(),
       setup({ ...run, generation: 3 }),
-      setup(expired),
+      ...expired.map((stale) => setup(stale)),
       setup(run, "starting"),
       setup(run, "active"),
     ]) {
