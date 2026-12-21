@@ -6,11 +6,11 @@ When organizing or reviewing code, see [Naming and organizing code](docs/code-or
 
 ## Agent skills
 
-### Feature PRs
+### Pull requests
 
-When opening or updating a feature PR, use the [PR template](.github/pull_request_template.md) even when supplying the body through `gh` or a skill.
+When drafting, opening or updating a PR, use the [PR template](.github/pull_request_template.md) even when supplying the body through `gh` or a skill. Include a demo of the change and `Closes #<issue-number>` for each issue the PR resolves.
 
-Before opening or updating a feature PR here, follow [PR demos](docs/agents/pr-demos.md) to capture and attach feature-specific screenshots and videos. Use `pnpm dev` for manual previews and `pnpm dev stop` to stop only that checkout's daemon. Reserve `pnpm factory` and `pnpm build` for the active instance.
+For feature PRs, follow [PR demos](docs/agents/pr-demos.md) to capture screenshots and videos and attach them when publication is authorized. Use `pnpm dev` for manual previews and `pnpm dev stop` to stop only that checkout's daemon. Reserve `pnpm factory` and `pnpm build` for the active instance.
 
 ### Issue tracker
 
