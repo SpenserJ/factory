@@ -1,6 +1,9 @@
 @import "./base.css";
 @import "./questions.css";
 
+.triggers { margin-bottom: 1rem; overflow-wrap: anywhere; }
+.triggers details, .activation-item { margin-top: .5rem; padding: .75rem; background: white; border: 1px solid #dae0ec; border-radius: .5rem; }
+
 button:disabled { opacity: .55; cursor: default; }
 main { max-width: 92rem; margin: 1rem auto; }
 header, .identity, nav { display: flex; align-items: center; gap: .65rem; flex-wrap: wrap; }
