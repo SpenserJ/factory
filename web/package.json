@@ -6,7 +6,9 @@
     "@factory/shared": "workspace:*",
     "@tanstack/react-query": "^5",
     "react": "^19",
-    "react-dom": "^19"
+    "react-dom": "^19",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
     "@testing-library/dom": "^10",

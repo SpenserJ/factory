@@ -40,6 +40,17 @@ export const question = z.strictObject({
     })
     .optional(),
 });
+export type SessionEvent = z.infer<typeof sessionEvent>;
+export type OutputChunk = {
+  runId: string;
+  sessionId: string;
+  step: string;
+  attempt: number;
+  offset: number;
+  text: string;
+  position: number;
+  tool?: string;
+};
 export type Question = z.infer<typeof question>;
 export const answers = z.record(z.string(), value);
 export type Answers = z.infer<typeof answers>;

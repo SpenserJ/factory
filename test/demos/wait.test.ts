@@ -154,8 +154,9 @@ for (const scenario of [
 
     writeFileSync(join(workspace, "finish"), "");
     response(scenario.final);
-    await page.getByText("implement: done").waitFor();
-    await page.getByText(/No changes needed/).waitFor();
+    await page.getByRole("button", { name: "Full path" }).click();
+    await page.getByText("implement: done").click();
+    await page.getByText("No changes needed", { exact: true }).waitFor();
     assert.equal((await show()).status, "done");
     await shot(scenario.outcome);
   });

@@ -72,7 +72,7 @@ esac
   const { id } = JSON.parse((await cli("queue", "dev", "app#42", "--workspace", workspace)).stdout);
   const { page, click, shot } = await record(t, name);
   await page.goto((await cli("open", "--print")).stdout.trim());
-  await page.getByText("implement: running").waitFor();
+  await page.getByText("running: implement").waitFor();
   const activations = async () => (await read("triggers")).activations;
   await shot("running");
   writeFileSync(join(workspace, "finish"), "");
@@ -85,7 +85,7 @@ esac
   }
   await page.getByText("Run 1: done").waitFor();
   const review = page.getByRole("article").filter({ hasText: "other/lib#7" });
-  await click(review.getByText(/^Pipeline .*inspect \(running\)/));
+  await click(review.getByRole("button", { name: "Full path" }));
   await review.getByText("inspect: running").waitFor();
   const [activation] = await activations();
   assert.equal(activation.sourceRun, id);

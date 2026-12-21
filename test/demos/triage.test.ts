@@ -52,9 +52,15 @@ test("mixed Pipelines keep drafts, link earlier Handoffs and show recorded Step 
   await shot("quick-retry");
   await click(button(/^Review · 1/));
   assert.equal(await page.getByLabel("Notes", { exact: true }).inputValue(), "Keep this draft");
+  await click(
+    page
+      .getByRole("article")
+      .filter({ hasText: "review · example/app#5" })
+      .getByRole("button", { name: "Earlier decisions" }),
+  );
   await click(page.getByRole("link", { name: "prepare" }));
   const step = page.getByRole("listitem").filter({ hasText: "prepare: done" });
-  await step.getByText("Handoff", { exact: true }).waitFor();
+  await click(step.getByText("Full Handoff", { exact: true }));
   await click(step.getByText("Diff (2)"));
   await step.getByText("new value").waitFor();
   await step.getByText("-old +new", { exact: true }).waitFor();
