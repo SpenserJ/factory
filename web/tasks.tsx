@@ -465,7 +465,7 @@ function Card({
           <>
             <div className="quick">
               <div>
-                <strong>
+                <strong title={item.merge ? undefined : cause}>
                   {item.merge ? (
                     `Merge ${run.hold?.pr}`
                   ) : (
@@ -513,7 +513,11 @@ function Card({
           </div>
         )}
         {run && (!quick || context) && (
-          <InlinePath run={run} expansion={expansion} anchor={item.question ? `${run.id}-${item.question.id}` : run.id} />
+          <InlinePath
+            run={run}
+            expansion={expansion}
+            anchor={item.question ? `${run.id}-${item.question.id}` : run.id}
+          />
         )}
         {form.content}
         {info.content}
@@ -539,6 +543,7 @@ function Card({
               expansion={expansion}
               stepName={step ?? run.step}
               kind={kind}
+              merge={item.merge}
               overview={
                 <>
                   {info.pane}
@@ -635,7 +640,13 @@ export function Tasks() {
           const shown =
             visible.includes(item) && (name !== "Done" || allDone || visible.indexOf(item) < 3 || active === item);
           return (
-            <div key={item.key} hidden={!shown} aria-hidden={!!active && active !== item} id={item.first ? `task-${item.task.id}` : undefined} tabIndex={-1}>
+            <div
+              key={item.key}
+              hidden={!shown}
+              aria-hidden={!!active && active !== item}
+              id={item.first ? `task-${item.task.id}` : undefined}
+              tabIndex={-1}
+            >
               <Card
                 item={item}
                 expansion={expansion}

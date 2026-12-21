@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
   draft,
+  pendingGate,
   remaining,
   results,
   reviewDraft,
@@ -117,8 +118,7 @@ export function reviewBatch(task: Kickoff, source: RunStep, dir: string): Batch 
 
 export function decide(batch: Batch, decision: Decision): Batch {
   const reconcile = batch.phase === "reconcile";
-  if (reconcile !== (decision.action === "reconcile") || (decision.action === "send-back" && batch.phase !== "preview"))
-    throw Error("Invalid Gate action");
+  if (!pendingGate(batch) || reconcile !== (decision.action === "reconcile")) throw Error("Invalid Gate action");
   const pending = reconcile ? remaining(batch) : batch.items;
   if (decision.items.length !== pending.length) throw Error("Expected one decision per item");
   const posted = [...batch.posted];
@@ -142,7 +142,7 @@ export function decide(batch: Batch, decision: Decision): Batch {
   return {
     items: reconcile ? batch.items : items,
     posted,
-    phase: decision.action === "send-back" ? "preview" : "posting",
+    phase: decision.action !== "send-back" ? "posting" : batch.phase === "revise" ? "revising" : "preview",
   };
 }
 
@@ -150,18 +150,29 @@ export const postingDir = join(import.meta.dirname, "posting");
 
 export function postingPrompt(batch: Batch) {
   const skill = join(postingDir, ".github/skills/factory-post/SKILL.md");
-  const item = remaining(batch)[0];
+  const items = remaining(batch);
+  const item = items[0];
+  const legacy = items.some((i) => i.note)
+    ? "\nThis retry includes legacy approvals. For items with a note, the approved text includes that note's edits. Apply them to text only."
+    : "";
   const instructions = item?.review
-    ? `\nSubmit ONE GitHub pull request review with gh api --method POST repos/${item.target.locator.replace("#", "/pulls/")}/reviews --input -. Immediately before posting verify the PR is open and still at the approved commit, and check for a matching prior review. Use content as body, commit as commit_id, review.event exactly as selected and review.comments as comments. Apply approved edits to text only. Never post standalone comments, change event, or fall back to another action. Report the review html_url for ID review. If submission is impossible, report failed with missing or uncertain as appropriate, not a replacement Draft.`
+    ? `\nSubmit ONE GitHub pull request review with gh api --method POST repos/${item.target.locator.replace("#", "/pulls/")}/reviews --input -. Immediately before posting verify the PR is open and still at the approved commit, and check for a matching prior review. Use content as body, commit as commit_id, review.event exactly as selected and review.comments as comments. Preserve the approved text. Never post standalone comments, change event, or fall back to another action. Report the review html_url for ID review. If submission is impossible, report failed with missing or uncertain as appropriate, not a replacement Draft.`
     : "";
   return `/factory-post
-This is a factory posting Step. Use the factory-post skill from ${skill}. If not listed, read that file directly. If unavailable, stop without posting.${instructions}
+This is a factory posting Step. Use the factory-post skill from ${skill}. If not listed, read that file directly. If unavailable, stop without posting.${instructions}${legacy}
 Approved items for this attempt only:
-${JSON.stringify(remaining(batch))}`;
+${JSON.stringify(items)}`;
 }
 
 function readDraft(dir: string) {
   return draft.parse(JSON.parse(readFileSync(join(dir, "DRAFT.json"), "utf8"))).items;
+}
+
+function revisedBatch(dir: string, missing: string[], posted: Batch["posted"]): Batch {
+  const items = readDraft(dir);
+  if (items.length !== missing.length || items.some((i) => !missing.includes(i.id)))
+    throw Error("Revise exactly the missing IDs");
+  return { phase: "revise", items, posted };
 }
 
 export function readBatch(
@@ -179,6 +190,14 @@ export function readBatch(
       return { phase: "preview", items: readDraft(dir), posted: [] };
     return;
   }
+  if (batch.phase === "revising")
+    return status === "done"
+      ? revisedBatch(
+          dir,
+          batch.items.map((item) => item.id),
+          batch.posted,
+        )
+      : batch;
   const { posted, missing, uncertain } = results.parse(header);
   const ids = new Set(remaining(batch).map((i) => i.id));
   for (const id of [...posted.map((p) => p.id), ...missing, ...uncertain])
@@ -193,10 +212,7 @@ export function readBatch(
   if (status === "blocked") {
     if (splitMap) throw Error("Preserve the approved split and report partial failure or uncertainty");
     if (batch.items.some((item) => item.review)) throw Error("Report an unsubmitted review as failed, not blocked");
-    const items = readDraft(dir);
-    if (items.length !== missing.length || items.some((i) => !missing.includes(i.id)))
-      throw Error("Revise exactly the missing IDs");
-    return { phase: "revise", items, posted: receipts };
+    return revisedBatch(dir, missing, receipts);
   }
   return { ...batch, phase: missing.length ? "retry" : "complete", posted: receipts };
 }

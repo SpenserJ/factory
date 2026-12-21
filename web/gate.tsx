@@ -278,12 +278,10 @@ export function Gate({
                   />
                   Include
                 </label>
-                {batch.phase === "preview" && (
-                  <label>
-                    Notes or edits
-                    <textarea value={choice.note} onChange={(e) => edit({ note: e.target.value })} />
-                  </label>
-                )}
+                <label>
+                  Notes or edits
+                  <textarea value={choice.note} onChange={(e) => edit({ note: e.target.value })} />
+                </label>
               </>
             )}
           </fieldset>
@@ -314,11 +312,9 @@ export function Gate({
                 ? `Approve (${count})`
                 : "Skip posting"}
           </button>
-          {batch.phase === "preview" && (
-            <button type="button" disabled={action.isPending} onClick={() => action.mutate("send-back")}>
-              Send back
-            </button>
-          )}
+          <button type="button" disabled={action.isPending} onClick={() => action.mutate("send-back")}>
+            Send back
+          </button>
         </>
       )}
       {action.error && <p role="alert">{action.error.message}</p>}

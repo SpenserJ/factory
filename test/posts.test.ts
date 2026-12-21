@@ -363,3 +363,27 @@ test("human confirmation of a missing item preserves known receipts and approved
   assert.match(done.steps![1]!.prompt, /Body second/);
   assert.deepEqual(done.steps![1]!.batch?.posted, [first, second]);
 });
+
+test("Send back after partial posting revises only missing IDs and preserves receipts across Retry", async (t) => {
+  const { put, gate, preview, cli, id, settled } = await setup(t);
+  put("draft", { items: [items[1]] });
+  put("report", { status: "blocked", produced: [first.url], posted: [first], missing: ["second"] });
+  const blocked = await gate(preview, "approve", choices);
+  put("draft", { items });
+  const failed = await gate(blocked, "send-back", [{ ...choices[1], note: "Shorter" }]);
+  assert.equal(failed.status, "failed");
+  assert.match(failed.error!, /Revise exactly the missing IDs/);
+  put("draft", { items: [{ ...items[1], content: "Short" }] });
+  await cli("retry", id);
+  const revised = await settled();
+  assert.equal(revised.batch?.phase, "revise");
+  assert.deepEqual(revised.batch.posted, [first]);
+  assert.match(revised.steps[1]!.prompt, /Shorter/);
+  assert.doesNotMatch(revised.steps[1]!.prompt, /\/factory-post/);
+  put("report", { status: "done", produced: [second.url], posted: [second], missing: [] });
+  const done = await gate(revised, "approve", [choices[1]!]);
+  assert.equal(done.step, "next");
+  assert.match(done.steps[1]!.prompt, /"content":"Short"/);
+  assert.doesNotMatch(done.steps[1]!.prompt, /Body first/);
+  assert.deepEqual(done.steps[1]!.batch?.posted, [first, second]);
+});

@@ -204,7 +204,7 @@ In the browser, select items and enter per-item changes. Notes, even on excluded
 
 Inline review comments show matching GitHub patch hunks when the PR head matches the reviewed commit before and after fetching the files. A changed head, missing patch or unavailable lookup is flagged instead of substituting a different revision. The Task's **Diff** tab shows recorded tool edits and fenced `diff` or `patch` blocks, not a Git snapshot.
 
-For a partial failure, **Retry** sends only confirmed missing items. If the Session was interrupted or its results are uncertain, check the destinations and mark each unresolved item missing or supply its posted URL. If all were posted, record completion without another posting Session. Material changes require a revised Draft and renewed approval, not **Clear**.
+For a partial failure, **Retry** sends only confirmed missing items. If the Session was interrupted or its results are uncertain, check the destinations and mark each unresolved item missing or supply its posted URL. If all were posted, record completion without another posting Session. Material changes require a revised Draft and renewed approval, not **Clear**. At renewed approval, **Send back** starts a fresh, non-posting Session to revise only the missing items. Confirmed receipts are preserved.
 
 ## Cancel or re-queue a Task
 
@@ -414,7 +414,7 @@ The dashboard shows outstanding checks, GitHub's review decision and unresolved 
 
 Any `review-feedback` reaction enables paginated GitHub polling, including for custom Steps. The first scan includes existing feedback from all authors, including bots. General comments (`comment:123`), inline comments and thread replies (`inline:123`) and submitted reviews (`review:123`) use GitHub REST IDs. Bodyless comment-only reviews are skipped because their inline comments are already collected. Edits do not retrigger a reaction. Confirmed posting receipts identify the factory's own replies. Each reaction gets a discussion snapshot for context; only the listed IDs require decisions.
 
-The bundled `/factory-pr-respond` checks related threads and earlier decisions, fixes confident in-scope issues on the Task branch and asks Questions about uncertain choices. It records a reason for every ID, including dismissals. No Draft means no Gate. Otherwise one posting Gate covers all replies, with edits, Send back and skipping as above. Manual `/pr-respond` is unchanged.
+The bundled `/factory-pr-respond` checks related threads and earlier decisions, fixes confident in-scope issues on the Task branch and asks Questions about uncertain choices. It records a reason for every ID, including dismissals. No Draft means no Gate. Otherwise one posting Gate covers all replies. Approve the selected replies as shown, **Send back** notes for revision or **Skip posting**. Manual `/pr-respond` is unchanged.
 
 Any `ci-failed` reaction polls the latest PR head for completed `FAILURE` or `TIMED_OUT` checks and `FAILURE` or `ERROR` commit statuses. Each failure is identified by `SHA:GitHub node ID`. Polling drops queued failures that no longer apply, including after a review fix. The bundled `/fix-ci` diagnoses the failure, pushes a targeted fix or reruns likely transient failures once per workflow and SHA. It asks about uncertain cases and never merges.
 

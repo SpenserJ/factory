@@ -175,6 +175,8 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
   const refining = previous?.status === "gate" && previous.findings;
   const revision = decision?.action === "send-back" || !!refining;
   const selection = previous?.batch && decision ? decide(previous.batch, decision) : undefined;
+  const revising =
+    previous?.batch?.phase === "revising" ? previous.batch : selection?.phase === "revising" ? selection : undefined;
   const posting =
     previous?.batch?.phase === "retry"
       ? { ...previous.batch, phase: "posting" as const }
@@ -222,11 +224,14 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
     feedback: earlier,
     reviewRole,
   } of plan.slice(steps.length)) {
-    const batch = steps.length === start ? posting : undefined;
-    const prompt = batch
-      ? postingPrompt(batch) +
-        (splitMap ? `\n${splitPost(batch)}` : kickoff.wayfinder ? `\n${planningPost(kickoff, batch)}` : "")
-      : original;
+    const batch = steps.length === start ? (posting ?? revising) : undefined;
+    const prompt =
+      batch?.phase === "revising"
+        ? `Revise only the missing Draft items. This is a non-posting Session. Do not publish. Return a done Handoff and DRAFT.json with exactly these IDs, incorporating the notes into the content and omitting the note fields:\n${JSON.stringify(batch.items)}`
+        : batch
+          ? postingPrompt(batch) +
+            (splitMap ? `\n${splitPost(batch)}` : kickoff.wayfinder ? `\n${planningPost(kickoff, batch)}` : "")
+          : original;
     const prior = previous?.steps.find((s) => s.name === name);
     if (prior && preserveReview(reviewRole, prior.status)) {
       steps.push(prior);
@@ -275,7 +280,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
         message += `\nUse the factory-pr-respond skill at ${reviewDir}/.github/skills/factory-pr-respond/SKILL.md. Read it directly if not listed. Original Task parameters: ${JSON.stringify(kickoff.params)}.`;
     }
     const barePr = !batch && draftsPr(original) && original.trim() === "/pr";
-    const requiredGate = gate ?? ((retry && revision) || barePr ? "posts" : undefined);
+    const requiredGate = gate ?? ((retry && revision && !batch) || barePr ? "posts" : undefined);
     if (review)
       message += `\nFindings Gate ${gate}: review ${kickoff.reviewTarget} at ${kickoff.startingSha}. Return FINDINGS.json with a done Handoff, not a Draft. Never post.`;
     else if (requiredGate)
@@ -294,13 +299,14 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
     const feedback =
       retry && revision && review
         ? `Answer each note in a new Handoff and rewrite the complete FINDINGS.json in the new output directory. Preserve earlier versions and IDs. Read ${retry.folder}/${name}/FINDINGS.json.\nPrevious Handoff:\n${retry.handoff}\nHuman notes:\n${refining ? reviewReply(retry.selections!) : JSON.stringify(selection?.items)}`
-        : retry && revision
+        : retry && revision && !batch
           ? `Revise DRAFT.json and write a new Handoff in the new output directory. Preserve earlier versions. Human selections and notes:\n${JSON.stringify(selection?.items)}\nPrevious Handoff:\n${retry.handoff}`
           : (retry || moving) && !batch
             ? earlier
             : undefined;
     if (feedback) message += `\n${feedback}`;
-    if (retry && batch) message += `\nPrior results are not permission to repost. Only process the listed IDs.`;
+    if (retry && batch?.phase === "posting")
+      message += `\nPrior results are not permission to repost. Only process the listed IDs.`;
     else if (retry && !revision && retry.status === "blocked")
       message += `\nBlocker cleared. Previous Handoff:\n${retry.handoff}`;
     else if (retry && !revision) message += `\nPrevious attempt failed: ${retry.error ?? retry.handoff}`;
@@ -392,7 +398,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
     const attempt = generation;
     const requestedSession = resume
       ? priorSession(step)
-      : revision && step === steps[start]
+      : revision && !revising && step === steps[start]
         ? previous?.sessionId
         : undefined;
     let sessionId: string | undefined;
@@ -565,7 +571,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
               result.handoff = `---\n${header}---\n${result.body}`;
               writeFileSync(join(workspace, handoff), result.handoff);
             }
-            return { status: result.status, handoff: result.handoff, batch };
+            return { status: batch?.phase === "revise" ? "blocked" : result.status, handoff: result.handoff, batch };
           } catch (error) {
             if (repairs++ >= 2) throw error;
             const extra =

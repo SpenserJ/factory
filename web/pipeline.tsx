@@ -76,7 +76,14 @@ function Diffs({ data, patches }: { data: Output; patches: RegExpMatchArray[] })
 
 function attemptKey(run: Run, step: RunStep) {
   // Generation advances during normal progress, but a retry gets a new log.
-  return JSON.stringify([run.id, run.runId, run.number, step.name, step.log || step.sessionId || run.generation, step.attempts?.length]);
+  return JSON.stringify([
+    run.id,
+    run.runId,
+    run.number,
+    step.name,
+    step.log || step.sessionId || run.generation,
+    step.attempts?.length,
+  ]);
 }
 
 export function Flowchart({
@@ -84,6 +91,7 @@ export function Flowchart({
   expansion,
   stepName,
   kind,
+  merge,
   overview,
   controls,
   children,
@@ -92,6 +100,7 @@ export function Flowchart({
   expansion: ReturnType<typeof useExpansion>;
   stepName: string;
   kind?: string;
+  merge: boolean;
   overview: ReactNode;
   controls: ReactNode;
   children: ReactNode;
@@ -104,7 +113,6 @@ export function Flowchart({
   const pane = useRef<HTMLElement>(null);
   const pair = run.steps && reviewPair(run);
   const holds = [...(run.pastHolds ?? []), ...(run.hold ? [run.hold] : []), ...(run.remainingHolds ?? [])];
-  const merge = kind === "Gate" && run.status === "gate" && run.hold?.mergeGate && run.poll?.readiness;
   const currentHold = run.hold && (merge || run.status === run.hold.kind) && !run.hold.active ? run.hold : undefined;
   const active = currentHold
     ? `${merge ? "merge" : "hold"}:${holds.indexOf(currentHold)}`
@@ -154,14 +162,20 @@ export function Flowchart({
   const step = steps.find((s) => `step:${s.name}` === selected || `gate:${s.name}` === selected);
   const hold = holds.find((_, i) => `hold:${i}` === selected || `merge:${i}` === selected);
   const snapshot = step && details.data?.[step.name];
-  const data = snapshot && snapshot.runId === run.runId && snapshot.generation === run.generation && snapshot.sessionId === step?.sessionId ? snapshot : undefined;
+  const data =
+    snapshot &&
+    snapshot.runId === run.runId &&
+    snapshot.generation === run.generation &&
+    snapshot.sessionId === step?.sessionId
+      ? snapshot
+      : undefined;
   const text = data?.sessionOutput ?? data?.output ?? "";
   const patches = Array.from(text.matchAll(/^```(?:diff|patch)[ \t]*\r?\n([\s\S]*?)^```/gm));
   const tabs = [
     selected === active && (kind === "Question" || kind === "Gate") && kind,
     step?.handoff && "Handoff",
-    (text || data?.sessionEvents?.length) && "Session output",
     step?.prompt && "Input",
+    (text || data?.sessionEvents?.length) && "Session output",
     (data?.diffs?.length || patches.length) && "Diff",
   ].filter((t): t is string => !!t);
   const shown = tab && tabs.includes(tab) ? tab : tabs[0];
@@ -175,7 +189,7 @@ export function Flowchart({
           {steps.map((s, i) => {
             const branches = pair?.includes(s) ? pair : [s];
             if (branches[0] !== s) return null;
-            const gate = s.gate ?? (active === `gate:${s.name}` ? "Decision" : undefined);
+            const gate = s.gate ?? (active === `gate:${s.name}` ? "Posting" : undefined);
             return (
               <li key={s.name}>
                 <div className="branches">
@@ -227,9 +241,15 @@ export function Flowchart({
                 </details>
               </>
             )}
-            {shown === "Session output" && (data?.sessionEvents?.length ? (
-              <Exchange events={data.sessionEvents} tools={(id) => expansion(`${attemptKey(run, step)}:tool:${id}`)} />
-            ) : <Markdown>{text}</Markdown>)}
+            {shown === "Session output" &&
+              (data?.sessionEvents?.length ? (
+                <Exchange
+                  events={data.sessionEvents}
+                  tools={(id) => expansion(`${attemptKey(run, step)}:tool:${id}`)}
+                />
+              ) : (
+                <Markdown>{text}</Markdown>
+              ))}
             {shown === "Diff" && data && <Diffs data={data} patches={patches} />}
             <AttemptHistory attempts={step.attempts} />
             {"recovery" in step && step.recovery && (
