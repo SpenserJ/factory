@@ -33,8 +33,17 @@ test("review earlier Session history and jump to the follow-up reply", async (t)
   await click(page.getByRole("button", { name: "Tool activity" }));
   await page.getByText("Inspect", { exact: true }).waitFor();
   await shot("initial");
-  await page.getByRole("textbox", { name: "Reply" }).fill("Yes\nin full");
+  const reply = page.getByRole("textbox", { name: "Reply" });
+  await reply.fill("Yes");
   await click(page.getByText("Preview reply"));
+  await page.getByText(/^Task: .*Run .*Step: .*Question:/).waitFor();
+  await shot("preview");
+  await click(page.getByText("Edit", { exact: true }));
+  assert.equal(await reply.inputValue(), "Yes");
+  await reply.fill("Yes\nin full");
+  await click(page.getByText("Preview reply"));
+  assert.equal(await page.locator(".question pre").filter({ hasText: "in full" }).innerText(), "Yes\nin full");
+  await shot("edited");
   await click(page.getByText("Send reply"));
   await page.getByRole("heading", { name: "Next" }).waitFor();
   await click(page.getByText("Conversation", { exact: true }));
@@ -77,4 +86,15 @@ test("preview a reply without borrowing another Session's context", async (t) =>
   await page.locator("pre").filter({ hasText: "Hold until Friday." }).waitFor();
   assert.ok(await page.getByText("Send reply").isEnabled());
   await shot("preview");
+  await page.route("**/answer/**", (route) => route.fulfill({ status: 503, json: "Temporarily unavailable" }), {
+    times: 1,
+  });
+  await click(page.getByText("Send reply"));
+  await page.getByText("Temporarily unavailable").waitFor();
+  await shot("failed");
+  await click(page.getByText("Open Task", { exact: true }));
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText("Temporarily unavailable").waitFor();
+  assert.equal(await dialog.locator("pre").filter({ hasText: "Hold until Friday." }).innerText(), "Hold until Friday.");
+  await shot("retained");
 });

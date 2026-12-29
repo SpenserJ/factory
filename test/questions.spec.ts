@@ -1,7 +1,51 @@
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test } from "vitest";
+import { assert, expect, test } from "vitest";
 import { withDaemon } from "./daemon.ts";
+import { dev } from "./fixture.ts";
+import type { Run } from "../shared/index.ts";
+
+test("only the intended live reviewer receives the formatted reply once", () =>
+  withDaemon(async ({ adopt, configure, request }) => {
+    const { workspace } = adopt();
+    const names = ["my-code-review", "code-review"];
+    configure({
+      dev: {
+        ...dev,
+        items: [
+          ...dev.items,
+          { kind: "parallel", steps: names.map((name) => ({ kind: "step", name, prompt: `/${name}` })) },
+          { kind: "step", name: "address-review", prompt: "/address-review" },
+        ],
+      },
+    });
+    writeFileSync(join(workspace, "dev-reviews"), "");
+    for (const name of names) writeFileSync(join(workspace, name), "[]");
+    writeFileSync(join(workspace, "finish"), "ask-reviewers");
+    const run: Run = await request("POST", "/queue", { pipeline: "dev", args: ["app#1"], workspace }, 201);
+    const show = async (): Promise<Run> => (await request("GET", "/tasks"))[0];
+    await expect.poll(async () => (await show()).questions, { timeout: 4000 }).toHaveLength(2);
+    const { questions } = await show();
+    const target = questions?.find((q) => q.step === "code-review");
+    const sibling = questions?.find((q) => q.step === "my-code-review");
+    assert.isDefined(target);
+    assert.isDefined(sibling);
+    const reply = { target: "stage\nWait until Friday", checks: ["unit", "web", "Run twice"], note: "Go ahead" };
+    const path = (runId: string) => `/answer/${run.id}/${runId}/${target.id}`;
+    await request("POST", path(crypto.randomUUID()), reply, 409);
+    await request("POST", path(run.runId), reply);
+    await request("POST", path(run.runId), reply, 409);
+    await expect.poll(async () => (await show()).steps.find((s) => s.name === "code-review")?.status).toBe("done");
+    expect((await show()).questions).toEqual([sibling]);
+    await request("POST", `/cancel/${run.id}`);
+    const { folder } = run;
+    assert.isDefined(folder);
+    const transcript = (name: string) => readFileSync(join(workspace, folder, name, "TRANSCRIPT.md"), "utf8");
+    expect(transcript("code-review").split("## Human\n\n").slice(1)).toEqual([
+      "target: Environment\nstage\nWait until Friday\n\nchecks: Tests\nunit, web, Run twice\n\nnote: Notes\nGo ahead\n",
+    ]);
+    expect(transcript("my-code-review")).not.toContain("## Human");
+  }));
 
 test("a plain Question points to its original turn, not subsequent repair output", () =>
   withDaemon(async ({ request }) => {
@@ -29,6 +73,7 @@ test("an unmatched native callback stays answerable without borrowing the Step's
     await expect.poll(pending).toBeDefined();
     const first = await pending();
     expect(first.context).toBeUndefined();
+    expect(first.step).toBe("implement");
     await request("POST", `/answer/${run.id}/${first.id}`, { reply: "Yes\nin full" });
     await request("POST", `/answer/${run.id}/${first.id}`, { reply: "Duplicate" }, 409);
     await expect.poll(async () => (await pending())?.message).toBe("AgainAgain");

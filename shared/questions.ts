@@ -25,6 +25,7 @@ const sessionEvent = z.strictObject({
 });
 export const question = z.strictObject({
   id: z.uuid(),
+  step: z.string().optional(),
   message: z.string(),
   items: z.array(questionItem),
   context: z

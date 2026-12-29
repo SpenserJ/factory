@@ -224,12 +224,12 @@ test("inspect earlier work and return to the same pending reply", async (t) => {
     await card.locator("pre").innerText(),
     "Q1: Storage location\nWorkspace\n\nQ2: Who should publish it?\nPosting Step after approval",
   );
-  await Promise.all([page.waitForResponse("**/answer/405/where"), click(card.getByText("Send reply"))]);
+  await Promise.all([page.waitForResponse("**/answer/405/run-405/where"), click(card.getByText("Send reply"))]);
   await card.waitFor({ state: "hidden" });
   await page.getByText("Separate request").waitFor();
   await shot("sent", false);
   assert.deepEqual(posts, [
-    { path: "/answer/405/where", body: { Q1: "Workspace", Q2: "Posting Step after approval" } },
+    { path: "/answer/405/run-405/where", body: { Q1: "Workspace", Q2: "Posting Step after approval" } },
   ]);
 });
 

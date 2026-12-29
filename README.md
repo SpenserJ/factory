@@ -99,6 +99,8 @@ Act inline or click a row or **Open Task** to see that request with its Pipeline
 
 Expand **Conversation** for your last reply and the Session output leading up to the ask, or the exchange from the start for a first ask. Expand **Earlier Session history** or **Tool activity** for more detail. **Jump to reply** focuses the fields. If the factory cannot place the ask or your last reply, including after a resume without a verified reply, **Recent context unavailable** leaves the form usable. Open **Raw Session output** separately when the factory can identify the matching attempt and Session.
 
+Answer every item, then choose **Preview reply** to check the exact message, Task, Run, Step and Question. Choose **Edit** to revise it or **Send reply** to answer just that Question. Each pending Question keeps its own draft and preview while you switch Tasks or Pipelines on the same page. Reloading the page clears them.
+
 Pipeline tabs filter both the queue and the Running, Waiting (including paused Tasks) and Done sidebar. Open a Wait for its condition, known blockers, check errors or unknown readiness, and the next check when available. Neither a Wait nor PR readiness alone counts as a request or enables Merge.
 
 Progress counts completed Steps against all known Steps, excluding Gates and Waits. Posting Steps and Reactions increase the total when added. Skipped and cancelled Steps count toward the total but not as completed. Parallel reviews show each outcome and error. Retry explains what will repeat, and Clear shows the blocked Step's Open items or Handoff when available. Done includes cancelled Runs and initially shows the latest three.

@@ -246,7 +246,11 @@ for await (const line of createInterface({ input: process.stdin })) {
       questions = `${dir}/QUESTIONS.json`;
       writeFileSync(questions, "{}");
       finish(id, "idle");
-    } else if (mode === "native" || (assignment === "/implement" && existsSync("ask-implement"))) {
+    } else if (
+      mode === "native" ||
+      (mode === "ask-reviewers" && ["/my-code-review", "/code-review"].includes(assignment)) ||
+      (assignment === "/implement" && existsSync("ask-implement"))
+    ) {
       assert.ok(forms);
       promptId = id;
       send({

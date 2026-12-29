@@ -503,7 +503,7 @@ test.each([
   await user.type(screen.getByRole("textbox"), "Proceed");
   await user.click(screen.getByRole("button", { name: "Preview reply" }));
   await user.click(screen.getByRole("button", { name: "Send reply" }));
-  expect(posts).toEqual(["/answer/dev/middle"]);
+  expect(posts).toEqual(["/answer/dev/run2/middle"]);
 });
 
 test("a plain ask appears once with its reply box, without dropping earlier identical output", async () => {
@@ -1072,6 +1072,58 @@ test("orders by effort and age, preserving ties and putting unknown ages last wi
   expect(screen.getAllByRole("button", { name: "Merge" })).toHaveLength(1);
 });
 
+test("keeps reviewer previews by destination and sends only the edited reply once", async () => {
+  const items = [
+    { id: "target", prompt: "Environment", options: [{ id: "stage", label: "Staging" }] },
+    { id: "note", prompt: "Notes" },
+  ];
+  const current = {
+    ...review,
+    questions: review.questions.map((q) => ({
+      ...q,
+      items,
+      step: q.id === "first" ? "code-review" : "my-code-review",
+    })),
+  };
+  const bodies: unknown[] = [];
+  const { user, posts } = await queue([current, dev], undefined, (body) => {
+    bodies.push(body && JSON.parse(body));
+    return Response.json("Answered");
+  });
+  const click = (name: string | RegExp) => user.click(screen.getByRole("button", { name }));
+  const notes = () => screen.getByRole("textbox", { name: "Notes" });
+  const preview = () => within(screen.getByRole("dialog")).getByText(/^target: Environment/).textContent;
+  await user.click(within(screen.getByRole("article", { name: "First reviewer" })).getByText("Open Task"));
+  await user.click(screen.getByRole("radio", { name: "Staging" }));
+  expect(screen.getByRole("button", { name: "Preview reply" })).toHaveProperty("disabled", true);
+  await user.type(notes(), "Friday");
+  await click("Preview reply");
+  await click(/Question 2:/);
+  expect(notes()).toHaveProperty("value", "");
+  await user.type(screen.getByRole("textbox", { name: "Environment" }), "local");
+  await user.type(notes(), "Monday");
+  await click("Preview reply");
+  await click("Back to queue");
+  await click(/Dev · 1/);
+  await click(/Review · 2/);
+  await user.click(within(screen.getByRole("article", { name: "First reviewer" })).getByText("Open Task"));
+  expect(preview()).toBe("target: Environment\nstage\n\nnote: Notes\nFriday");
+  await click("Edit");
+  await user.type(notes(), " only");
+  await click("Preview reply");
+  expect(within(screen.getByRole("dialog")).getByText(/^Task: review · app#1 · Run 1/).textContent).toContain(
+    "run1 · Step: code-review · Question: first",
+  );
+  expect(preview()).toBe("target: Environment\nstage\n\nnote: Notes\nFriday only");
+  await user.dblClick(screen.getByRole("button", { name: "Send reply" }));
+  await screen.findByText("Reply sent");
+  expect(screen.queryByRole("button", { name: "Send reply" })).toBeNull();
+  expect(posts).toEqual(["/answer/review/run1/first"]);
+  expect(bodies).toEqual([{ target: "stage", note: "Friday only" }]);
+  await click(/Question 2:/);
+  expect(preview()).toBe("target: Environment\nlocal\n\nnote: Notes\nMonday");
+});
+
 test("opens the exact request from a row or button and keeps sibling replies independent", async () => {
   const { user, posts } = await queue([review, dev]);
   const button = (name: string) => screen.getByRole("button", { name });
@@ -1091,7 +1143,7 @@ test("opens the exact request from a row or button and keeps sibling replies ind
   expect(screen.getByRole("textbox")).toHaveProperty("value", "Later reply");
   await user.click(button("Preview reply"));
   await user.click(button("Send reply"));
-  expect(posts).toEqual(["/answer/review/later"]);
+  expect(posts).toEqual(["/answer/review/run1/later"]);
   await user.click(button("Question 1: First reviewer"));
   expect(screen.getByRole("textbox", { name: "A" })).toHaveProperty("value", "First reply");
 });

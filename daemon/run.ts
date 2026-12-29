@@ -414,7 +414,10 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
         if (questions.length) {
           clock?.pause();
           stalled.delete(step);
-          pending.set(step, questions);
+          pending.set(
+            step,
+            questions.map((question) => ({ ...question, step: step.name })),
+          );
         } else {
           pending.delete(step);
           clock?.reply();
