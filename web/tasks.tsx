@@ -396,7 +396,7 @@ function Card({
     ),
   );
   return (
-    <article aria-hidden={active} aria-label={item.question?.message} onClick={openRow}>
+    <article id={item.key} aria-hidden={active} aria-label={item.question?.message} onClick={openRow}>
       {!kind ? (
         <button className="background" type="button" onClick={() => open(item)}>
           <Sources task={task} visible={visible} compact />
@@ -498,6 +498,11 @@ function TaskDialog({
       modal.close();
     };
   }, []);
+  useLayoutEffect(() => {
+    // A new Question can change the row key while the inspector still has focus.
+    const modal = dialog.current;
+    if (modal && !modal.contains(document.activeElement)) modal.querySelector("h1")?.focus();
+  }, [item.key]);
   const history = task.history?.map((run) => (
     <details key={run.number}>
       <summary>
@@ -579,6 +584,38 @@ function TaskDialog({
   );
 }
 
+// Moving an existing DOM node clears native text selections. Keep surviving
+// cards mounted in place and let layout order them by current priority.
+function Rows({
+  rows,
+  inTask,
+  children,
+}: {
+  rows: Row[];
+  inTask: boolean;
+  children: (row: Row, index: number) => ReactNode;
+}) {
+  const [keys, setKeys] = useState(() => rows.map((row) => row.key));
+  const [wasInTask, setWasInTask] = useState(inTask);
+  if (wasInTask !== inTask) setWasInTask(inTask);
+  const positions = new Map(rows.map((row, index) => [row.key, { row, index }]));
+  // On return, refresh DOM order for browsers without reading-flow.
+  const mounted = wasInTask && !inTask ? [...positions.keys()] : keys.filter((key) => positions.has(key));
+  const existing = new Set(mounted);
+  for (const [key, { index }] of positions) {
+    if (!existing.has(key)) mounted.splice(index, 0, key);
+  }
+  if (mounted.length !== keys.length || mounted.some((key, i) => keys[i] !== key)) setKeys(mounted);
+  return (
+    <div className="rows">
+      {mounted.map((key) => {
+        const item = positions.get(key);
+        return item && children(item.row, item.index);
+      })}
+    </div>
+  );
+}
+
 export function Tasks() {
   const expansion = useExpansion();
   const queue = useQuery<Task[]>({ queryKey, queryFn: () => request("/tasks"), retry: false });
@@ -595,10 +632,12 @@ export function Tasks() {
   const positions = useRef(new Map<string, number>());
   const selectedTab = useRef<HTMLButtonElement>(null);
   const previous = useRef<string | undefined>(undefined);
+  const place = useRef<{ row: HTMLElement; top: number; scroll: number }>(undefined);
   const [allDone, setAllDone] = useState(false);
   const [now, setNow] = useState(Date.now);
   const openAll = useCallback(() => {
-    setTarget(undefined);
+    place.current = undefined;
+    if (previous.current) history.back();
     setTab("");
     window.scrollTo(0, 0);
   }, []);
@@ -621,23 +660,52 @@ export function Tasks() {
   }
   const siblings = active ? pending.filter((item) => item.task === active.task) : [];
   function openTask(item: Row) {
-    if (!active) origin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setTarget({
+    const task = {
       key: item.key,
       taskId: item.task.id,
       runId: item.run?.runId,
       kind: item.kind,
-    });
+    };
+    if (active) history.replaceState({ task }, "");
+    else {
+      origin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const row = document.getElementById(item.key);
+      if (row) place.current = { row, top: row.getBoundingClientRect().top, scroll: window.scrollY };
+      history.pushState({ task }, "");
+    }
+    setTarget(task);
   }
   useEffect(() => {
+    if (history.state?.task) history.replaceState(null, "");
+    const restoration = history.scrollRestoration;
+    history.scrollRestoration = "manual";
+    const navigate = (event: PopStateEvent) => setTarget(event.state?.task);
+    window.addEventListener("popstate", navigate);
+    return () => {
+      window.removeEventListener("popstate", navigate);
+      history.scrollRestoration = restoration;
+    };
+  }, []);
+  useLayoutEffect(() => {
     if (previous.current === active?.key) return;
     previous.current = active?.key;
     void client.invalidateQueries({ queryKey: ["source"] });
-    if (!active)
+    if (active) {
+      if (history.state?.task?.key !== active.key) history.replaceState({ task: target }, "");
+    } else {
+      if (place.current) {
+        const { row, top, scroll } = place.current;
+        window.scrollTo(
+          0,
+          row.getClientRects().length ? window.scrollY + row.getBoundingClientRect().top - top : scroll,
+        );
+      }
+      if (history.state?.task) history.back();
       (origin.current?.isConnected && origin.current !== document.body ? origin.current : selectedTab.current)?.focus({
         preventScroll: true,
       });
-  }, [active?.key]);
+    }
+  }, [active?.key, target]);
   useEffect(() => {
     document.title = `(${count}) Needs you | Software Factory`;
     const timer = window.setInterval(() => setNow(Date.now()), 15000);
@@ -656,29 +724,32 @@ export function Tasks() {
         <h2>
           {name} · {visible.length}
         </h2>
-        {rows.map((item) => {
-          const shown =
-            visible.includes(item) && (name !== "Done" || allDone || visible.indexOf(item) < 3 || active === item);
-          return (
-            <div
-              key={item.key}
-              hidden={!shown}
-              aria-hidden={!!active && active !== item}
-              id={item.first ? `task-${item.task.id}` : undefined}
-              tabIndex={-1}
-            >
-              <Card
-                item={item}
-                expansion={expansion}
-                visible={shown}
-                report={(message) => setErrors((old) => [...new Set([...old, message])])}
-                slots={active === item ? slots : undefined}
-                now={now}
-                open={openTask}
-              />
-            </div>
-          );
-        })}
+        <Rows rows={rows} inTask={!!active}>
+          {(item, index) => {
+            const shown =
+              visible.includes(item) && (name !== "Done" || allDone || visible.indexOf(item) < 3 || active === item);
+            return (
+              <div
+                key={item.key}
+                style={{ order: index }}
+                hidden={!shown}
+                aria-hidden={!!active && active !== item}
+                id={item.first ? `task-${item.task.id}` : undefined}
+                tabIndex={-1}
+              >
+                <Card
+                  item={item}
+                  expansion={expansion}
+                  visible={shown}
+                  report={(message) => setErrors((old) => [...new Set([...old, message])])}
+                  slots={active === item ? slots : undefined}
+                  now={now}
+                  open={openTask}
+                />
+              </div>
+            );
+          }}
+        </Rows>
         {name === "Done" && visible.length > 3 && (
           <button type="button" onClick={() => setAllDone(!allDone)}>
             {allDone ? "Show fewer" : "Show all"}
@@ -745,7 +816,7 @@ export function Tasks() {
           expansion={expansion}
           slots={slots}
           siblings={siblings}
-          close={() => setTarget(undefined)}
+          close={() => history.back()}
           open={openTask}
         />
       )}
