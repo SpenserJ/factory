@@ -47,10 +47,10 @@ export function prProposal(task: Kickoff, batch: Batch) {
   return { action: fields[1]!, base: fields[3]! };
 }
 
-export async function taskPrReceipt(task: Kickoff, batch: Batch, signal: AbortSignal) {
-  const { base } = prProposal(task, batch);
+export async function taskPrReceipt(task: Kickoff, batch: Batch, signal: AbortSignal, reconciling = false) {
+  const { action, base } = prProposal(task, batch);
   const receipt = batch.posted[0];
-  if (receipt) return verifyTaskPr(task, receipt.url, signal, base);
+  if (receipt) return verifyTaskPr(task, receipt.url, signal, { base, allowMerged: reconciling && action === "open" });
 }
 
 export function preventReplay(batch: Batch, retired: RunStep[]) {

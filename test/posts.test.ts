@@ -28,7 +28,10 @@ test("Draft validation rejects empty content, duplicate IDs and invalid targets"
     assert.throws(() => draft.parse({ items: [{ ...items[0], ...change }, items[1]] }));
 });
 
-async function setup(t: TestContext, pr?: { prompt: string; gated: boolean }) {
+async function setup(
+  t: TestContext,
+  pr?: { prompt: string; gated: boolean; action?: "open" | "update"; condition?: "merged" | "ready-to-merge" },
+) {
   const { home, adopt, configure, cli, request } = fixture(t);
   const { workspace } = adopt();
   const put = (file: string, value: unknown) => writeFileSync(join(workspace, file), JSON.stringify(value));
@@ -43,8 +46,13 @@ async function setup(t: TestContext, pr?: { prompt: string; gated: boolean }) {
       ]
     : [];
   const publish = pr?.gated === false ? [] : [{ kind: "gate", name: "publish" }];
+  const waits = pr?.condition ? [{ kind: "wait", condition: pr.condition }] : [];
+  const ship = pr?.condition === "ready-to-merge" ? [{ kind: "gate", name: "Ship", action: "merge" }] : [];
   configure({
-    dev: { ...dev, items: [...dev.items, ...review, ...publish, { kind: "step", name: "next", prompt: "/next" }] },
+    dev: {
+      ...dev,
+      items: [...dev.items, ...review, ...publish, ...waits, ...ship, { kind: "step", name: "next", prompt: "/next" }],
+    },
   });
   if (pr) {
     put("dev-reviews", true);
@@ -56,7 +64,7 @@ async function setup(t: TestContext, pr?: { prompt: string; gated: boolean }) {
         {
           id: "pr",
           target: { kind: "github-pr", locator: "example/app" },
-          content: "Action: open\nHead: factory/TASK_ID\nBase: main\nTitle: Fix\n\nBody",
+          content: `Action: ${pr.action ?? "open"}\nHead: factory/TASK_ID\nBase: main\nTitle: Fix\n\nBody`,
           why: "Reviewed",
         },
       ],
@@ -69,7 +77,7 @@ async function setup(t: TestContext, pr?: { prompt: string; gated: boolean }) {
   async function settled(): Promise<Run> {
     for (let i = 0; i < 100; i++) {
       const run = (await (await fetch(`${origin}/runs/${id}`, { headers: headers() })).json()) as Run;
-      if (run.status !== "running") return run;
+      if (run.status !== "running" && run.status !== "wait") return run;
       await wait(40);
     }
     throw Error("Run did not settle");
@@ -125,13 +133,24 @@ test("rewinding after posting preserves receipts and requires a new decision wit
 });
 
 const pull = { id: "pr", url: "https://github.com/example/app/pull/12" };
-function github(home: string, id: string, base = "main") {
+function github(home: string, id: string, base = "main", overrides: object = {}) {
   const repo = { full_name: "Example/App" };
-  const data = { state: "open", head: { repo, ref: `factory/${id}` }, base: { repo, ref: base } };
+  const data = {
+    number: 12,
+    state: "open",
+    merged: false,
+    head: { repo, ref: `factory/${id}` },
+    base: { repo, ref: base },
+    ...overrides,
+  };
   writeFileSync(
     join(home, "gh"),
     `#!/bin/sh
-test "$4" = repos/example/app/pulls/12 || exit 1
+case "$*" in
+  "api --hostname github.com repos/example/app/pulls/12") ;;
+  "api --hostname github.com --include repos/example/app/pulls/12") printf 'HTTP/2 200 OK\\n\\n' ;;
+  *) exit 1 ;;
+esac
 echo '${JSON.stringify(data)}'
 `,
   );
@@ -182,6 +201,72 @@ test("reconciliation rejects mismatched head and base branches before accepting 
   assert.equal(done.prUrl, pull.url);
   assert.ok(done.steps[5]?.handoff?.includes(pull.url));
 });
+
+const merged = { state: "closed", merged: true };
+const receipt = [{ ...pull, include: false }];
+
+for (const condition of ["merged", "ready-to-merge"] as const) {
+  test(`reconciling a merged open after posting exits clears ${condition} without another decision`, async (t) => {
+    const { home, workspace, cli, id, gate, preview } = await setup(t, { prompt: "/pr", gated: true, condition });
+    writeFileSync(join(workspace, "finish"), "exit");
+    const failed = await gate(preview, "approve", [{ id: "pr", include: true }]);
+    assert.equal(failed.batch?.phase, "reconcile");
+    writeFileSync(join(workspace, "finish"), "");
+    github(home, id, "main", merged);
+    const done = await gate(failed, "reconcile", receipt);
+    assert.equal(done.status, "done", done.error);
+    assert.equal(done.step, "next");
+    assert.equal(done.prUrl, pull.url);
+    const posts = done.steps.filter((step) => step.name === "pr.post");
+    assert.equal(posts.length, 1);
+    assert.equal(posts[0]?.sessionId, undefined);
+    assert.equal(posts[0]?.batch?.phase, "complete");
+    assert.deepEqual(posts[0]?.batch?.posted, [pull]);
+    assert.ok(posts[0]?.handoff?.includes(`produced:\n  - ${pull.url}`));
+    await cli("stop");
+    const restored: Run = JSON.parse((await cli("show", id)).stdout);
+    assert.equal(restored.status, "done");
+    assert.equal(restored.prUrl, pull.url);
+    assert.deepEqual(
+      restored.steps.filter((step) => step.name === "pr.post"),
+      posts,
+    );
+  });
+}
+
+for (const action of ["open", "update"] as const) {
+  test(`unverified ${action} receipts leave interrupted posting recoverable`, async (t) => {
+    const { home, workspace, id, gate, preview } = await setup(t, { prompt: "/pr", gated: true, action });
+    writeFileSync(join(workspace, "finish"), "exit");
+    const failed = await gate(preview, "approve", [{ id: "pr", include: true }]);
+    assert.equal(failed.batch?.phase, "reconcile");
+    writeFileSync(join(workspace, "finish"), "");
+    const other = { full_name: "example/other" };
+    const repo = { full_name: "example/app" };
+    const invalid =
+      action === "update"
+        ? [merged]
+        : [
+            { state: "closed", merged: false },
+            { state: "closed", merged: undefined },
+            { state: "open", merged: true },
+            { ...merged, number: 13 },
+            { ...merged, head: { repo: other, ref: `factory/${id}` } },
+            { ...merged, base: { repo: other, ref: "main" } },
+            { ...merged, head: { repo, ref: "factory/other" } },
+            { ...merged, base: { repo, ref: "release" } },
+          ];
+    for (const response of invalid) {
+      github(home, id, "main", response);
+      const pending = await gate(failed, "reconcile", receipt, 400);
+      assert.equal(pending.prUrl, undefined);
+      assert.equal(pending.generation, failed.generation);
+      assert.deepEqual(pending.batch, failed.batch);
+    }
+    github(home, id);
+    assert.equal((await gate(failed, "reconcile", receipt)).status, "done");
+  });
+}
 
 test("bare /pr requires a valid Task branch before preview even without a declared Gate", async (t) => {
   const { cli, configure, adopt } = fixture(t);
