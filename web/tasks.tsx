@@ -228,7 +228,8 @@ function Card({
 }) {
   const { task, run, kind, since } = item;
   const reportGateError = (error: Error) => report(`${identity(task)}: ${error.message}`);
-  const [context, setContext] = useState(false);
+  const contextToggle = expansion(JSON.stringify([task.id, run?.runId, task.number, "context"]));
+  const context = contextToggle["aria-expanded"];
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const modal = dialog.current;
@@ -483,7 +484,7 @@ function Card({
                 </div>
               </div>
               {item.merge ? form.inline : !active && <RecoveryControls run={run} generation={generation} quick />}
-              <button type="button" aria-expanded={context} onClick={() => setContext(!context)}>
+              <button type="button" {...contextToggle}>
                 Context
               </button>
             </div>

@@ -3,6 +3,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { formatReply, type Answers, type Question, type Run, type SessionEvent } from "@factory/shared";
 import { refresh, request } from "./client.ts";
 import { outputQuery } from "./output.ts";
+import { Markdown } from "./markdown.tsx";
 
 type Toggle = { "aria-expanded": boolean; onClick: () => void };
 type Source = Pick<Run, "id" | "runId" | "generation" | "steps">;
@@ -11,7 +12,7 @@ export function Exchange({ events, tools }: { events: SessionEvent[]; tools?: (i
   const groups: SessionEvent[][] = [];
   for (const event of events) {
     const last = groups.at(-1);
-    if (event.kind === "tool" && last?.[0]?.kind === "tool") last.push(event);
+    if ((event.kind === "tool" || event.kind === "assistant") && last?.[0]?.kind === event.kind) last.push(event);
     else groups.push([event]);
   }
   return (
@@ -27,7 +28,10 @@ export function Exchange({ events, tools }: { events: SessionEvent[]; tools?: (i
               ))}
             </Disclosure>
           );
-        if (kind === "assistant") return <span key={id}>{text}</span>;
+        if (kind === "assistant") {
+          const message = group.map((chunk) => chunk.text).join("");
+          return tools ? <Markdown key={id}>{message}</Markdown> : <span key={id}>{message}</span>;
+        }
         return (
           <div key={id}>
             <strong>{kind === "human" ? "Your reply" : "Question"}</strong>

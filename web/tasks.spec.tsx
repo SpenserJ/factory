@@ -142,7 +142,7 @@ test("Full path groups only verified reviews and retains only unchanged Step att
   await user.click(button("code-review: failed"));
   await user.click(button("my-code-review: done"));
   await user.click(button("Open Task"));
-  expect(path().getByText("code-review")).toBeDefined();
+  expect(path().getByRole("button", { name: "code-review: failed", pressed: true })).toBeDefined();
   await user.click(button("Back to queue"));
   await user.click(button(/^Review ·/));
   await user.click(button("Full path"));
@@ -238,8 +238,11 @@ test("Session output preserves event order, hides tools and rejects mismatched e
   expect(screen.getByRole("region", { name: "Session output" }).textContent).toMatch(/Before.*Read files.*After/);
   expect(screen.queryByText("Unfiltered")).toBeNull();
   await click("Open Task");
-  expect(screen.getByText("After")).toBeDefined();
-  expect(screen.getByText("Read files")).toBeDefined();
+  await click("inspect: done");
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByText("After")).toBeDefined();
+  expect(dialog.getByText("Read files")).toBeDefined();
+  await click("Back to queue");
   const next = Promise.withResolvers<Response>();
   const fetch = globalThis.fetch;
   vi.spyOn(globalThis, "fetch").mockImplementation((path, init) =>

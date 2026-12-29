@@ -11,6 +11,7 @@ test("stopping the development preview leaves the other Session running", async 
   assert.notEqual(new URL(login).origin, new URL(dashboard).origin);
   await click(page.getByRole("button", { name: "Start" }));
   await click(page.getByText("Run 1: running"));
+  await click(page.getByRole("button", { name: "Session output" }));
   await page.getByText("Working now").waitFor();
   const before = await show();
   assert.ok(before.sessionId);
@@ -23,6 +24,7 @@ test("stopping the development preview leaves the other Session running", async 
   await page.goto(dashboard);
   await page.getByText("Software Factory / test").waitFor();
   await click(page.getByText("Run 1: running"));
+  await click(page.getByRole("button", { name: "Session output" }));
   await page.getByText("Working now").waitFor();
   const after = await show();
   assert.equal(after.status, "running");

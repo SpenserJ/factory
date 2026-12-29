@@ -147,12 +147,14 @@ test("browser Start reports setup errors, then streams the Step through its Hand
   await path.fill(workspace);
   await page.getByRole("button", { name: "Start" }).click();
   await page.getByText("Run 1: running").click();
+  await page.getByRole("button", { name: "Session output" }).click();
   await page.getByText("Working now").waitFor();
   await page.route("**/runs/*", (route) => route.abort());
   writeFileSync(join(workspace, "continue"), "");
   await page.getByText("Working now, still running").waitFor();
   writeFileSync(join(workspace, "finish"), "");
   await page.getByRole("dialog").getByText("Run 1: done").waitFor();
+  await page.getByRole("button", { name: "Handoff", exact: true }).click();
   await page
     .locator(".pane .markdown")
     .getByText(/No changes needed/)

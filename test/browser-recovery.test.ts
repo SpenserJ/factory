@@ -52,6 +52,7 @@ test("Stop Step, Retry and Clear keep earlier attempts separate from fresh outpu
   page.setDefaultTimeout(5000);
   await page.goto((await cli("open", "--print")).stdout.trim());
   await page.getByText("Run 1: running").click();
+  await page.getByRole("button", { name: "Session output" }).click();
   await page.getByText("Working now").waitFor();
   await page.getByRole("button", { name: "Stop Step" }).click();
   await page

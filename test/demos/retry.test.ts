@@ -7,6 +7,7 @@ test("stop and retry a simulated Step", async (t) => {
   const { page, click, shot, workspace } = await pausedTask(t, "retry");
   await click(page.getByRole("button", { name: "Start" }));
   await click(page.getByText("Run 1: running"));
+  await click(page.getByRole("button", { name: "Session output" }));
   await page.getByText("Working now").waitFor();
   await shot("running");
   await click(page.getByRole("button", { name: "Stop Step" }));
