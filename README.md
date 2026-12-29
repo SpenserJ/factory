@@ -81,7 +81,9 @@ The factory's `address-review` skill reads all three Handoffs and both Findings 
 
 After `address-review`, the example runs `/pr` and previews one `github-pr` Draft at the posting Gate. Check the action, repository, head, base, title and body. Approve with optional edits, send it back for revision or skip posting. A bare `/pr` requires a Draft even without a declared Gate. Any PR Draft from a `/pr` Step uses the same format and receipt check. Only `factory/<task-id>` in the primary repository may be pushed, including in an adopted Workspace.
 
-On approval a fresh posting Session uses `gh` to open the PR or reuse an exact open match. An approved update cannot create a PR. The daemon checks the receipt against GitHub for an open PR with the approved base, Task branch and repositories, including after manual reconciliation. The URL appears in the posting Handoff's `produced` list and as `prUrl` in `factory show`. For an explicitly authorized unattended action, report the URL in both `prUrl` and `produced` in the Handoff frontmatter. Links in `produced` alone never select the Task's PR.
+On approval a fresh posting Session uses `gh` to open the PR or reuse an exact open match. An approved update cannot create a PR. The daemon checks the supplied PR number, approved base, Task branch and repositories against GitHub. The PR must be open except when manually reconciling an approved `open` action. In that case, GitHub confirmation that the exact PR merged also suffices. A closed, unmerged PR never qualifies, and a merge cannot prove an update occurred.
+
+The URL appears in the posting Handoff's `produced` list and as `prUrl` in `factory show`. For an explicitly authorized unattended action, report the URL in both `prUrl` and `produced` in the Handoff frontmatter. Links in `produced` alone never select the Task's PR.
 
 ## Triage Tasks
 

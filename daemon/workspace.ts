@@ -46,21 +46,32 @@ export async function verifyReviewReceipt(batch: Batch, signal: AbortSignal) {
     throw Error("Cannot confirm the approved reviewer, commit and verdict on GitHub");
 }
 
-export async function verifyTaskPr(task: Kickoff, url: unknown, signal: AbortSignal, base?: string) {
+export async function verifyTaskPr(
+  task: Kickoff,
+  url: unknown,
+  signal: AbortSignal,
+  proposal?: { base: string; allowMerged: boolean },
+) {
   if (typeof url !== "string") throw Error("Expected a PR URL");
   const match = /^https:\/\/github\.com\/([\w-]+\/[\w.-]+)\/pull\/([1-9]\d*)\/?$/.exec(url);
   const repo = task.primaryRepo;
   if (!repo || !match || match[1]!.toLowerCase() !== repo || task.reviewTarget || task.wayfinder)
     throw Error("Expected a GitHub pull request URL for the Task's primary repository");
   const pr = await pull(repo, match[2]!, signal);
+  const open = pr?.state === "open" && pr.merged === false;
+  const merged = pr?.state === "closed" && pr.merged === true;
   if (
-    pr?.state !== "open" ||
+    (!open && !(proposal?.allowMerged && merged)) ||
+    String(pr.number) !== match[2] ||
+    !Number.isSafeInteger(pr.number) ||
     pr.base?.repo?.full_name?.toLowerCase() !== repo ||
     pr.head?.repo?.full_name?.toLowerCase() !== repo ||
     pr.head.ref !== `factory/${task.id}` ||
-    (base && pr.base.ref !== base)
+    (proposal && pr.base.ref !== proposal.base)
   )
-    throw Error(`Expected an open ${repo} PR from factory/${task.id}${base ? ` to ${base}` : ""}`);
+    throw Error(
+      `Expected an open${proposal?.allowMerged ? " or merged" : ""} ${repo} PR from factory/${task.id}${proposal ? ` to ${proposal.base}` : ""}`,
+    );
   return url;
 }
 

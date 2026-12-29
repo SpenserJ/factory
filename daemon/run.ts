@@ -191,7 +191,8 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
   const draftsPr = (prompt: string) => !kickoff.reviewTarget && !kickoff.wayfinder && /^\/pr(?:\s|$)/.test(prompt);
   const source = previous?.steps.find((s) => s.name === previous.step.replace(/\.post$/, ""));
   const postsPr = posting && source && !source.review && draftsPr(source.originalPrompt);
-  if (postsPr && posting.posted.length) prUrl = await taskPrReceipt(kickoff, posting, signal);
+  if (postsPr && posting.posted.length)
+    prUrl = await taskPrReceipt(kickoff, posting, signal, decision?.action === "reconcile");
   if (posting && decision?.action === "reconcile") await verifyReviewReceipt(posting, signal);
   if (posting && previous?.batch?.phase === "preview") {
     const source = plan[start]!;

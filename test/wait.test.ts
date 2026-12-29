@@ -620,7 +620,7 @@ test("the verified Task PR is watched by default and a missing PR never passes",
     path("gh"),
     `#!/bin/sh
 if test "$4" = repos/example/app/pulls/12; then
-  echo '{"state":"open","head":{"repo":{"full_name":"example/app"},"ref":"factory/${id}"},"base":{"repo":{"full_name":"example/app"}}}'
+  echo '{"number":12,"state":"open","merged":false,"head":{"repo":{"full_name":"example/app"},"ref":"factory/${id}"},"base":{"repo":{"full_name":"example/app"}}}'
   exit
 fi
 test "$5" = repos/example/app/pulls/12 || exit 1

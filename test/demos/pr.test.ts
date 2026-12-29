@@ -9,7 +9,13 @@ const url = "https://github.com/example/app/pull/12";
 
 function github(home: string, id: string) {
   const repo = { full_name: "Example/App" };
-  const data = { state: "open", head: { repo, ref: `factory/${id}` }, base: { repo, ref: "main" } };
+  const data = {
+    number: 12,
+    state: "open",
+    merged: false,
+    head: { repo, ref: `factory/${id}` },
+    base: { repo, ref: "main" },
+  };
   writeFileSync(
     join(home, "gh"),
     `#!/bin/sh
