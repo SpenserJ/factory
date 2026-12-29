@@ -42,7 +42,7 @@ test("live queue changes preserve a Question draft and caret", async (t) => {
   await reply.press("ArrowLeft");
   await reply.press("Shift+ArrowLeft");
   const top = await position();
-  await shot("draft-in-place");
+  await shot("draft-in-place", false);
 
   async function update(message: string) {
     const refreshed = page.waitForResponse("**/tasks");
@@ -63,13 +63,14 @@ test("live queue changes preserve a Question draft and caret", async (t) => {
 
   tasks.push(question(2));
   await update("Question 2");
+  await shot("question-added", false);
   tasks[0] = question(1, "dev", "A longer Question replaces the first item");
   tasks[3] = {
     ...question(5, "dev", "Question 5 moves earlier"),
-    waitingSince: { task5: since - 1_000 },
+    waitingSince: { task5: since + 3_500 },
   };
   await update("A longer Question replaces the first item");
-  await shot("draft-after-reorder");
+  await shot("draft-after-reorder", false);
 });
 
 test("Back restores the selected pipeline and reading position", async (t) => {
@@ -80,6 +81,8 @@ test("Back restores the selected pipeline and reading position", async (t) => {
     question(3, "review", "Check API compatibility"),
     question(4),
     question(5, "review", "Verify release checks"),
+    question(6, "review", "Confirm rollout timing"),
+    question(7, "review", "Review the migration plan"),
   ];
   const { page, click, shot } = await record(t, "reader-back");
   await page.route("**/tasks", (route) => route.fulfill({ json: tasks }));
@@ -89,19 +92,20 @@ test("Back restores the selected pipeline and reading position", async (t) => {
 
   const review = page.getByRole("button", { name: /^Review ·/ });
   await click(review);
-  const article = page.getByRole("article", { name: "Review release notes" });
-  const passage = article.getByRole("heading", { name: "Review release notes" });
+  const article = page.getByRole("article", { name: "Verify release checks" });
+  const passage = article.getByRole("heading", { name: "Verify release checks" });
   await passage.evaluate((el) => el.scrollIntoView({ block: "center" }));
-  const top = await passage.evaluate((el) => el.getBoundingClientRect().top);
   const position = () => passage.evaluate((el) => el.getBoundingClientRect().top);
-  await shot("filtered-queue");
+  const top = await position();
+  assert.ok((await page.evaluate(() => window.scrollY)) > 0);
+  await shot("filtered-queue", false);
 
   await click(article.getByRole("button", { name: "Open Task" }));
   await page.getByRole("heading", { name: /^Task:/ }).waitFor();
-  await shot("task-open");
+  await shot("task-open", false);
   await click(page.getByRole("button", { name: "Back to queue" }));
-  await page.getByRole("heading", { name: "Needs you" }).waitFor();
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
   await page.getByRole("button", { name: /^Review ·/, pressed: true }).waitFor();
   assert.ok(Math.abs((await position()) - top) <= 1);
-  await shot("queue-restored");
+  await shot("queue-restored", false);
 });
