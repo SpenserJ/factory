@@ -55,9 +55,14 @@ async function queue(
 ) {
   vi.spyOn(Date, "now").mockReturnValue(at(15));
   vi.stubGlobal("scrollTo", vi.fn());
+  let events: { onmessage?: (event: MessageEvent) => void };
   vi.stubGlobal(
     "EventSource",
     class {
+      onmessage?: (event: MessageEvent) => void;
+      constructor() {
+        events = this;
+      }
       addEventListener() {}
       close() {}
     },
@@ -80,7 +85,11 @@ async function queue(
     </QueryClientProvider>,
   );
   await screen.findAllByRole("article");
-  return { user: userEvent.setup(), posts };
+  return {
+    user: userEvent.setup(),
+    posts,
+    emit: (data: object) => events.onmessage?.(new MessageEvent("message", { data: JSON.stringify(data) })),
+  };
 }
 
 const failure = {
@@ -98,6 +107,170 @@ const failure = {
   ],
   remainingHolds: [{ kind: "gate" }, { kind: "wait" }],
 };
+
+test("Full path groups only verified reviews and retains only unchanged Step attempts", async () => {
+  const run = {
+    ...failure,
+    steps: failure.steps.map((step) => ({ ...step, sessionId: step.name, attempts: [] as object[] })),
+  };
+  const tasks = [
+    run,
+    {
+      ...review,
+      questions: [],
+      status: "running",
+      steps: [
+        { name: "a", status: "done" },
+        { name: "b", status: "done" },
+      ],
+    },
+  ];
+  const { user } = await queue(tasks);
+  const button = (name: string | RegExp) => screen.getByRole("button", { name });
+  expect(screen.queryByRole("list", { name: "Pipeline" })).toBeNull();
+  expect(screen.getAllByRole("button", { name: "Full path" })).toHaveLength(1);
+  await user.click(button("Context"));
+  await user.click(screen.getAllByRole("button", { name: "Full path" })[0]!);
+  const path = () => within(screen.getAllByRole("list", { name: "Pipeline" })[0]!);
+  expect(path().getByText("Parallel reviews")).toBeDefined();
+  await user.click(button("code-review: failed"));
+  await user.click(button("my-code-review: done"));
+  await user.click(button("Open Task"));
+  expect(path().getByText("code-review")).toBeDefined();
+  await user.click(button("Back to queue"));
+  await user.click(button(/^Review ·/));
+  await user.click(button("Full path"));
+  expect(path().queryByText("Parallel reviews")).toBeNull();
+  await user.click(button("Earlier decisions"));
+  expect(screen.getByText("No recorded decisions")).toBeDefined();
+  await user.click(button(/^All ·/));
+  expect(path().getByText("code-review")).toBeDefined();
+  run.generation++;
+  run.steps[2]!.attempts.push({ status: "failed" });
+  await refresh();
+  await waitFor(() => expect(path().queryByText("code-review")).toBeNull());
+  expect(path().getByText("my-code-review")).toBeDefined();
+  run.runId = "replacement";
+  await refresh();
+  await waitFor(() => expect(screen.queryByRole("button", { name: "my-code-review: done" })).toBeNull());
+});
+
+test("an unknown path exposes only the recorded current Step", async () => {
+  const { user } = await queue([dev]);
+  await user.click(screen.getByRole("button", { name: "Full path" }));
+  const path = within(screen.getByRole("list", { name: "Pipeline" }));
+  expect(path.queryByText("Parallel reviews")).toBeNull();
+  await user.click(path.getByRole("button", { name: "reviewers: waiting" }));
+  expect(await path.findByText("Session output unavailable")).toBeDefined();
+});
+
+test("Earlier decisions opens the matching Step with formatted evidence and exact source", async () => {
+  const handoff =
+    "---\nstatus: done\nproduced: []\n---\n## Produced\n[Change](https://example.org)\n## Decisions and why\n**Keep** `x`\n\n![](https://example.org/demo.png) [file](web/x.ts)\n\n|Choice|\n|---|\n|First|\n\n```ts\n## Open items\n  x < y\n```\n## Open items\n- Check again";
+  const { user } = await queue([
+    {
+      ...dev,
+      step: "review",
+      steps: [
+        { name: "prepare", status: "done", handoff },
+        { name: "missing", status: "skipped" },
+        { name: "review", status: "waiting", handoff },
+      ],
+    },
+  ]);
+  expect(screen.queryByText("Keep")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Earlier decisions" }));
+  expect(screen.queryByRole("link", { name: "review" })).toBeNull();
+  expect(screen.getByRole("cell", { name: "First" })).toBeDefined();
+  expect(screen.getByRole("link", { name: "https://example.org/demo.png" }).getAttribute("target")).toBe("_blank");
+  expect(screen.getByText("web/x.ts")).toBeDefined();
+  expect(screen.getAllByRole("strong").map((text) => text.textContent)).toContain("Keep");
+  expect(screen.getByText(/x < y/).textContent).toContain("## Open items\n  x < y");
+  expect(screen.queryByText("Check again")).toBeNull();
+  await user.click(screen.getByRole("link", { name: "prepare" }));
+  const step = within(screen.getByRole("region", { name: "prepare" }));
+  expect(step.getByText("Keep")).toBeDefined();
+  await user.click(step.getByRole("button", { name: "Full Handoff" }));
+  expect(step.getByRole("link", { name: "Change" }).getAttribute("href")).toBe("https://example.org");
+  expect(step.getByRole("link", { name: "Change" }).getAttribute("target")).toBe("_blank");
+  expect(step.getByText("Check again")).toBeDefined();
+  await user.click(step.getByText("Source text"));
+  expect(step.getByText((_, el) => el?.textContent === handoff)).toBeDefined();
+  await user.click(screen.getByRole("button", { name: "missing: skipped" }));
+  expect(within(screen.getByRole("region", { name: "missing" })).queryByText("Full Handoff")).toBeNull();
+});
+
+test("Session output preserves event order, hides tools and rejects mismatched evidence", async () => {
+  const steps = [
+    { name: "inspect", status: "done", sessionId: "a", log: "inspect.log" },
+    { name: "check", status: "running", sessionId: "b" },
+  ];
+  const run = { ...dev, generation: 3, steps };
+  const detail = {
+    ...run,
+    steps: steps.map((step) => ({
+      ...step,
+      sessionId: "a",
+      output: "Unfiltered",
+      diffs: [],
+      sessionEvents: [
+        { id: "1", kind: "assistant", text: "Before" },
+        { id: "2", kind: "tool", text: "Read files" },
+        { id: "3", kind: "assistant", text: "After" },
+      ],
+    })),
+  };
+  const { user } = await queue([run], undefined, undefined, detail);
+  const click = (name: string) => user.click(screen.getByRole("button", { name }));
+  await click("Full path");
+  await click("check: running");
+  await click("inspect: done");
+  await user.click(await screen.findByRole("button", { name: "Session output" }));
+  expect(within(screen.getByRole("region", { name: "check" })).getByText("Session output unavailable")).toBeDefined();
+  expect(screen.queryByText("Read files")).toBeNull();
+  await click("Tool activity");
+  expect(screen.getByRole("region", { name: "Session output" }).textContent).toMatch(/Before.*Read files.*After/);
+  expect(screen.queryByText("Unfiltered")).toBeNull();
+  await click("Open Task");
+  expect(screen.getByText("After")).toBeDefined();
+  expect(screen.getByText("Read files")).toBeDefined();
+  const next = Promise.withResolvers<Response>();
+  const fetch = globalThis.fetch;
+  vi.spyOn(globalThis, "fetch").mockImplementation((path, init) =>
+    path === "/runs/dev" ? next.promise : fetch(path, init),
+  );
+  detail.generation = ++run.generation;
+  detail.steps[0]!.sessionEvents[2]!.text = "Updated";
+  run.steps[1]!.status = "done";
+  await refresh();
+  await screen.findByRole("button", { name: "check: done" });
+  expect(screen.getByText("Read files")).toBeDefined();
+  next.resolve(Response.json(detail));
+  expect(await screen.findByText("Updated")).toBeDefined();
+  expect(screen.getByText("Read files")).toBeDefined();
+});
+
+test("live tool calls at the same text offset append once without reloading the Run", async () => {
+  const step = { name: "inspect", status: "running", sessionId: "a" };
+  const run = { ...dev, generation: 3, step: step.name, steps: [step] };
+  const { user, emit } = await queue([run], undefined, undefined, {
+    ...run,
+    steps: [{ ...step, output: "", diffs: [], sessionEvents: [] }],
+  });
+  await user.click(screen.getByRole("button", { name: "Full path" }));
+  await user.click(screen.getByRole("button", { name: "inspect: running" }));
+  await screen.findByText("Session output unavailable");
+  const requests = vi.spyOn(globalThis, "fetch");
+  const chunk = { id: run.id, runId: run.runId, sessionId: "a", step: step.name, attempt: 3, offset: 0, text: "" };
+  emit({ ...chunk, position: 0, tool: "Read" });
+  emit({ ...chunk, position: 0, tool: "Read" });
+  emit({ ...chunk, position: 1, tool: "Write" });
+  await user.click(await screen.findByRole("button", { name: "Session output" }));
+  await user.click(screen.getByRole("button", { name: "Tool activity" }));
+  expect(screen.getByText("Read")).toBeDefined();
+  expect(screen.getByText("Write")).toBeDefined();
+  expect(requests).not.toHaveBeenCalled();
+});
 
 test("shows the review pair and actual Retry scope before expanding either view", async () => {
   const { user, posts } = await queue([failure, { ...review, status: "running", questions: [] }], undefined, () =>
@@ -181,7 +354,10 @@ test("a failed Session summarizes Open items without dumping the Handoff into th
   expect(screen.getByRole("alert", { name: "code-review" }).textContent).toBe("Missing approval");
   await user.click(screen.getByRole("button", { name: "Context" }));
   expect(screen.getAllByText("Missing approval")).toHaveLength(1);
-  expect(screen.getByText(/More context/).textContent).toBe(handoff);
+  await user.click(screen.getByRole("button", { name: "Full path" }));
+  await user.click(screen.getByRole("button", { name: "code-review: failed" }));
+  await user.click(screen.getByRole("button", { name: "Full Handoff" }));
+  expect(screen.getByText("Missing approval More context")).toBeDefined();
 });
 
 test("Retry does not promise a new Session when all posts are already confirmed", async () => {
@@ -858,7 +1034,7 @@ test("opens the exact request from a row or button and keeps sibling replies ind
   await user.click(later.getByRole("button", { name: "Open Task" }));
   expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
   expect(screen.getByRole("heading", { name: "Second reviewer" })).toBeDefined();
-  expect(screen.getAllByRole("list", { name: "Pipeline" })).toHaveLength(1);
+  expect(screen.queryByRole("list", { name: "Pipeline" })).toBeNull();
   expect(screen.queryByRole("textbox", { name: "A" })).toBeNull();
   await user.click(button("Question 1: First reviewer"));
   await user.type(screen.getByRole("textbox", { name: "A" }), "First reply");

@@ -49,6 +49,12 @@ test("a plain follow-up in the same ACP turn starts after the native reply", () 
     const detail = await request("GET", `/runs/${run.id}`);
     expect(detail.output).toBe("Working nowUnrelatedAgainAgain");
     expect(detail.steps[0].sessionOutput).toBe("Working nowAgainAgain");
+    expect(detail.steps[0].sessionEvents).toMatchObject([
+      { kind: "assistant", text: "Working now" },
+      { kind: "tool", text: "Inspect" },
+      { kind: "assistant", text: "Again" },
+      { kind: "assistant", text: "Again" },
+    ]);
   }));
 
 test("pending Questions identify the exact exchange across native and file asks", () =>

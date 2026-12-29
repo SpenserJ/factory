@@ -45,6 +45,8 @@ test("an implicit Gate previews a batch and sends only selected posts and edits"
   await approve.waitFor();
   await shot("edited");
   await click(approve);
+  await click(page.getByRole("button", { name: "Full path" }));
+  await click(page.getByRole("button", { name: "implement.post: done" }));
   await page.getByRole("link", { name: url }).waitFor();
   const run = await show();
   assert.doesNotMatch(run.inputs.prompt, /Post one/);

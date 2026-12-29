@@ -14,6 +14,7 @@ export function parseHandoff(text: string) {
   const body = header ? text.slice(header[0].length) : text;
   const sections = new Set<string>();
   const decisions: string[] = [];
+  const decisionLines: string[] = [];
   const items: string[] = [];
   let title = "";
   let fence = "";
@@ -30,6 +31,7 @@ export function parseHandoff(text: string) {
       if (title === "Decisions and why") decisions.push(line);
     }
     // Preserve fenced examples for display, but never treat them as contract evidence.
+    if (title === "Decisions and why") decisionLines.push(line);
     if (title === "Open items") items.push(line);
   }
   const details = items.join("\n").trim();
@@ -37,6 +39,7 @@ export function parseHandoff(text: string) {
     frontmatter: header?.[1],
     body,
     decisions,
+    decisionMarkdown: decisionLines.join("\n"),
     complete: ["Produced", "Decisions and why", "Open items"].every((name) => sections.has(name)),
     openItems: details && !placeholder.test(details) ? details : undefined,
   };

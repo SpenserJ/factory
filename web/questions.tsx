@@ -1,14 +1,14 @@
 import { useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { formatReply, type Answers, type Question, type Run } from "@factory/shared";
+import { formatReply, type Answers, type Question, type Run, type SessionEvent } from "@factory/shared";
 import { refresh, request } from "./client.ts";
 import { outputQuery } from "./output.ts";
 
-type Events = NonNullable<Question["context"]>["events"];
+type Toggle = { "aria-expanded": boolean; onClick: () => void };
 type Source = Pick<Run, "id" | "runId" | "generation" | "steps">;
 
-function Exchange({ events }: { events: Events }) {
-  const groups: Events[] = [];
+export function Exchange({ events, tools }: { events: SessionEvent[]; tools?: (id: string) => Toggle }) {
+  const groups: SessionEvent[][] = [];
   for (const event of events) {
     const last = groups.at(-1);
     if (event.kind === "tool" && last?.[0]?.kind === "tool") last.push(event);
@@ -21,7 +21,7 @@ function Exchange({ events }: { events: Events }) {
         if (plainFrom !== undefined) return null;
         if (kind === "tool")
           return (
-            <Disclosure key={id} label="Tool activity">
+            <Disclosure key={id} label="Tool activity" toggle={tools?.(id)}>
               {group.map((tool) => (
                 <p key={tool.id}>{tool.text}</p>
               ))}
@@ -39,23 +39,23 @@ function Exchange({ events }: { events: Events }) {
   );
 }
 
-function Disclosure({ label, children }: { label: string; children: React.ReactNode }) {
+function Disclosure({ label, children, toggle }: { label: string; children: React.ReactNode; toggle?: Toggle }) {
   const [open, setOpen] = useState(false);
+  const control = toggle ?? { "aria-expanded": open, onClick: () => setOpen(!open) };
   return (
     <>
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button type="button" {...control}>
         {label}
       </button>
-      {open && children}
+      {control["aria-expanded"] && children}
     </>
   );
 }
 
 function RawOutput({ id, context }: { id: string; context: NonNullable<Question["context"]> }) {
-  // Live Step appends have no Session ID. Read a Session-filtered snapshot instead.
   const result = useQuery({
     queryKey: ["session-output", id, context.runId, context.generation, context.step, context.position],
-    queryFn: outputQuery(id, context.generation).queryFn,
+    queryFn: outputQuery(id, context.generation, context.runId).queryFn,
   });
   if (result.isPending) return <p>Loading...</p>;
   if (result.error) return <p role="alert">{result.error.message}</p>;

@@ -27,7 +27,9 @@ test("move a waiting Run to its next Step", async (t) => {
   await shot("move-preview");
   await click(page.getByRole("button", { name: "Confirm move" }));
   await page.getByText("Run 1: done").waitFor();
-  await page.getByText(/implement \(skipped\).*review \(done\)/).waitFor();
+  await click(page.getByRole("button", { name: "Full path" }));
+  await page.getByText("implement: skipped").waitFor();
+  await page.getByText("review: done").waitFor();
   assert.deepEqual(
     (await read("show", id)).steps.map((step: { status: string }) => step.status),
     ["skipped", "done"],
@@ -55,6 +57,8 @@ test("restart a waiting Step with a fresh Session", async (t) => {
   const after = await read("show", id);
   assert.notEqual(after.steps[0].sessionId, before.steps[0].sessionId);
   assert.equal(after.steps[0].attempts[0].sessionId, before.steps[0].sessionId);
+  await click(page.getByRole("button", { name: "Full path" }));
+  await click(page.getByText("implement: done"));
   await page.getByText(/Attempt 1:/).waitFor();
   await shot("restarted");
 });

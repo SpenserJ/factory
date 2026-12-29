@@ -28,6 +28,7 @@ for (const retry of [false, true]) {
     const { page, click, shot } = await record(t, retry ? "review-retry" : "reviews");
     await page.goto((await cli("open", "--print")).stdout.trim());
     await click(page.getByRole("button", { name: "Start" }));
+    await click(page.getByRole("button", { name: "Full path" }));
     const step = (name: string) => page.getByRole("heading", { name, exact: true });
     await step("my-code-review: running").waitFor();
     await step("code-review: running").waitFor();
@@ -60,7 +61,8 @@ for (const retry of [false, true]) {
       await click(page.getByRole("button", { name: "Retry", exact: true }));
     }
     await step("address-review: done").waitFor();
-    await page.getByText(decision, { exact: false }).last().scrollIntoViewIfNeeded();
+    await click(page.getByText("address-review: done"));
+    await page.getByText(decision.slice(2), { exact: true }).scrollIntoViewIfNeeded();
     assert.equal((await show()).status, "done");
     await shot("decision");
   });

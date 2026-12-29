@@ -34,7 +34,15 @@ export {
   type Batch,
   type Decision,
 } from "./posts.ts";
-export { answers, formatReply, questionsFile, type Answers, type Question } from "./questions.ts";
+export {
+  answers,
+  formatReply,
+  questionsFile,
+  type Answers,
+  type Question,
+  type SessionEvent,
+  type OutputChunk,
+} from "./questions.ts";
 export {
   input,
   needs,

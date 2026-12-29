@@ -48,6 +48,9 @@ test("Stop Step, Retry and Clear keep earlier attempts separate from fresh outpu
   const page = await (await browserContext(t)).newPage();
   page.setDefaultTimeout(5000);
   await page.goto((await cli("open", "--print")).stdout.trim());
+  await page.getByRole("button", { name: "Full path" }).click();
+  await page.getByText("implement: running").click();
+  await page.getByRole("button", { name: "Session output" }).click();
   await page.getByText("Working now").waitFor();
   await page.getByRole("button", { name: "Stop Step" }).click();
   await page
@@ -59,7 +62,8 @@ test("Stop Step, Retry and Clear keep earlier attempts separate from fresh outpu
   await page.getByText("implement: blocked").waitFor();
   writeFileSync(join(workspace, "finish"), "");
   await page.getByRole("button", { name: "Clear" }).click();
-  await page.getByText("implement: done").waitFor();
+  await page.getByText("implement: done").click();
+  await page.getByRole("button", { name: "Session output" }).click();
   await page.getByText("Read blocked Handoff", { exact: true }).waitFor();
   await page.getByText("Attempt 1: failed").waitFor();
   await page.getByText("Attempt 2: blocked").waitFor();
