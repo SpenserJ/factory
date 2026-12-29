@@ -6,7 +6,7 @@ import { handoffSummary, needs, pendingGate, type RequestRecord, type Run } from
 import { client, queryKey, refresh, request } from "./client.ts";
 import { Alerts } from "./alerts.tsx";
 import { FindingsGate, Gate } from "./gate.tsx";
-import { QuestionCard } from "./questions.tsx";
+import { QuestionCard, QuestionDrafts } from "./questions.tsx";
 import { Flowchart, InlinePath, StepProgress, useExpansion } from "./pipeline.tsx";
 import { Triggers } from "./triggers.tsx";
 import { identity, Sources } from "./sources.tsx";
@@ -749,15 +749,17 @@ export function Tasks() {
           open={openTask}
         />
       )}
-      <div className="board">
-        <div>
-          {queue.data && !pending.some((i) => !selected || i.task.pipeline === selected) && (
-            <p>Nothing needs you here.</p>
-          )}
-          {effort.map(group)}
+      <QuestionDrafts tasks={queue.data ?? []}>
+        <div className="board">
+          <div>
+            {queue.data && !pending.some((i) => !selected || i.task.pipeline === selected) && (
+              <p>Nothing needs you here.</p>
+            )}
+            {effort.map(group)}
+          </div>
+          <aside>{sidebar.map(group)}</aside>
         </div>
-        <aside>{sidebar.map(group)}</aside>
-      </div>
+      </QuestionDrafts>
     </>
   );
 }

@@ -23,7 +23,10 @@ import { createTriggers } from "./triggers.ts";
 import { readSource, ReviewHeadChanged, reviewHunks, taskContext } from "./sources.ts";
 
 const token = randomBytes(32).toString("hex");
-const active = new Map<string, { answer(id: string, body: unknown): boolean; stop(cancel?: boolean): Promise<Run> }>();
+const active = new Map<
+  string,
+  { runId: string; answer(id: string, body: unknown): boolean; stop(cancel?: boolean): Promise<Run> }
+>();
 const shutdown = new AbortController();
 const tickets = new Set<string>();
 const session = randomBytes(32).toString("hex");
@@ -60,6 +63,7 @@ const tasks = createTasks(
       .finally(() => active.delete(id));
     void finished.catch(console.error);
     active.set(id, {
+      runId: session.run.runId,
       answer: session.answer,
       stop: async (cancel) => {
         await session.stop(cancel);
@@ -252,8 +256,9 @@ const server = createServer(async (req, res) => {
         return typeof result === "string" ? send(409, result) : send(201, result);
       }
       if (url.startsWith("/answer/")) {
-        const [, , run, question] = url.split("/");
-        if (!run || !question || !active.get(run)?.answer(question, JSON.parse(body)))
+        const [, taskId, runId, questionId] = url.match(/^\/answer\/([^/]+)\/(?:([^/]+)\/)?([^/]+)$/) ?? [];
+        const target = taskId && active.get(taskId);
+        if (!target || !questionId || (runId && target.runId !== runId) || !target.answer(questionId, JSON.parse(body)))
           return send(409, "Question no longer pending");
         return send(200, "Answered");
       }

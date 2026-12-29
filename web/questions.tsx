@@ -1,12 +1,53 @@
-import { useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { formatReply, type Answers, type Question, type Run, type SessionEvent } from "@factory/shared";
+import {
+  formatReply,
+  type Answers,
+  type Question,
+  type RequestRecord,
+  type Run,
+  type SessionEvent,
+} from "@factory/shared";
 import { refresh, request } from "./client.ts";
 import { currentOutput, outputQuery } from "./output.ts";
 import { Markdown } from "./markdown.tsx";
+import { identity } from "./sources.tsx";
 
 type Toggle = { "aria-expanded": boolean; onClick: () => void };
-type Source = Pick<Run, "id" | "runId" | "generation" | "steps">;
+type Source = RequestRecord & Pick<Run, "runId" | "generation" | "steps">;
+
+type Draft = {
+  fields: Record<string, { selected: string[]; text: string }>;
+  mode: "edit" | "preview" | "sending";
+  error?: string;
+};
+type Replies = Record<string, Draft | "sent">;
+const RepliesContext = createContext<{
+  replies: Replies;
+  setReplies: React.Dispatch<React.SetStateAction<Replies>>;
+} | null>(null);
+
+function replyKey(runId: string, questionId: string) {
+  return JSON.stringify([runId, questionId]);
+}
+
+export function QuestionDrafts({ tasks, children }: { tasks: (Run | RequestRecord)[]; children: React.ReactNode }) {
+  const [replies, setReplies] = useState<Replies>({});
+  useEffect(() => {
+    const pending = new Set<string>();
+    for (const task of tasks) {
+      if ("runId" in task) for (const q of task.questions ?? []) pending.add(replyKey(task.runId, q.id));
+    }
+    setReplies((old) => {
+      const closed = Object.keys(old).filter((key) => !pending.has(key));
+      if (!closed.length) return old;
+      const next = { ...old };
+      for (const key of closed) delete next[key];
+      return next;
+    });
+  }, [tasks]);
+  return <RepliesContext.Provider value={{ replies, setReplies }}>{children}</RepliesContext.Provider>;
+}
 
 export function Exchange({ events, tools }: { events: SessionEvent[]; tools?: (id: string) => Toggle }) {
   const groups: SessionEvent[][] = [];
@@ -114,7 +155,13 @@ function SessionContext({ run, question, jump }: { run: Source; question: Questi
 
 export function QuestionCard({ run, question }: { run: Source; question: Question }) {
   const card = useRef<HTMLDivElement>(null);
-  const [drafts, setDrafts] = useState<Record<string, { selected: string[]; text: string }>>({});
+  const page = useContext(RepliesContext);
+  if (!page) throw Error("QuestionCard requires QuestionDrafts");
+  const { replies, setReplies } = page;
+  const key = replyKey(run.runId, question.id);
+  const reply = replies[key];
+  const { fields: drafts, mode, error }: Draft = !reply || reply === "sent" ? { fields: {}, mode: "edit" } : reply;
+  const save = (mode: Draft["mode"], fields = drafts) => setReplies((old) => ({ ...old, [key]: { fields, mode } }));
   const fields: Question["items"] = question.items.length ? question.items : [{ id: "reply", prompt: "Reply" }];
   const answers: Answers = Object.fromEntries(
     fields.map(({ id, multiSelect }) => {
@@ -125,11 +172,19 @@ export function QuestionCard({ run, question }: { run: Source; question: Questio
       return [id, multiSelect ? values : values.join("\n")];
     }),
   );
-  const [preview, setPreview] = useState(false);
   const send = useMutation({
-    mutationFn: () => request(`/answer/${run.id}/${question.id}`, "POST", answers),
-    onSettled: refresh,
+    networkMode: "always",
+    mutationFn: () => request(`/answer/${run.id}/${run.runId}/${question.id}`, "POST", answers),
+    onSettled: (_, error) => {
+      setReplies((old) => {
+        const current = old[key];
+        if (!current || current === "sent") return old;
+        return { ...old, [key]: error ? { ...current, mode: "preview", error: error.message } : "sent" };
+      });
+      return refresh();
+    },
   });
+  if (reply === "sent") return <p role="status">Reply sent</p>;
   const complete = Object.values(answers).every((answer) => answer.length > 0);
   return (
     <div className="question" ref={card}>
@@ -144,13 +199,25 @@ export function QuestionCard({ run, question }: { run: Source; question: Questio
           }
         />
       </details>
-      {preview ? (
+      {mode !== "edit" ? (
         <>
+          <p>
+            Task: {identity(run)} · Run {run.number}: {run.runId} · Step: {question.step ?? "unavailable"} · Question:{" "}
+            {question.id}
+          </p>
           <pre tabIndex={-1}>{formatReply(question.items, answers)}</pre>
-          <button className="primary" type="button" disabled={send.isPending} onClick={() => send.mutate()}>
+          <button
+            className="primary"
+            type="button"
+            disabled={mode === "sending"}
+            onClick={() => {
+              save("sending");
+              send.mutate();
+            }}
+          >
             Send reply
           </button>
-          <button type="button" disabled={send.isPending} onClick={() => setPreview(false)}>
+          <button type="button" disabled={mode === "sending"} onClick={() => save("edit")}>
             Edit
           </button>
         </>
@@ -159,7 +226,7 @@ export function QuestionCard({ run, question }: { run: Source; question: Questio
           {fields.map(({ id, prompt, context, options = [], multiSelect, recommended }) => {
             const { selected = [], text = "" } = drafts[id] ?? {};
             const update = (changes: { selected?: string[]; text?: string }) =>
-              setDrafts({ ...drafts, [id]: { selected, text, ...changes } });
+              save("edit", { ...drafts, [id]: { selected, text, ...changes } });
             const suggested = recommended ? [recommended.answer].flat() : [];
             const isOption = (value: string) => options.some((option) => option.id === value);
             return (
@@ -186,7 +253,7 @@ export function QuestionCard({ run, question }: { run: Source; question: Questio
                   <label key={option.id}>
                     <input
                       type={multiSelect ? "checkbox" : "radio"}
-                      name={`${question.id}:${id}`}
+                      name={`${key}:${id}`}
                       checked={selected.includes(option.id)}
                       onChange={(event) => {
                         if (!multiSelect) update({ selected: [option.id] });
@@ -215,12 +282,12 @@ export function QuestionCard({ run, question }: { run: Source; question: Questio
               </fieldset>
             );
           })}
-          <button className="primary" type="button" disabled={!complete} onClick={() => setPreview(true)}>
+          <button className="primary" type="button" disabled={!complete} onClick={() => save("preview")}>
             Preview reply
           </button>
         </>
       )}
-      {send.error && <p role="alert">{send.error.message}</p>}
+      {error && <p role="alert">{error}</p>}
     </div>
   );
 }
