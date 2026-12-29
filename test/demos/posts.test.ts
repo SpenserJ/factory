@@ -37,20 +37,20 @@ async function draft(t: TestContext, name: string) {
   return { page, click, shot, url, show: () => read("show", id) };
 }
 
-test("an implicit Gate previews a batch and sends only selected posts and edits", async (t) => {
+test("an implicit Gate requires revision or clearing notes and sends only selected posts", async (t) => {
   const { page, click, shot, url, show } = await draft(t, "approve-edits");
   await click(page.getByLabel("Include").last());
   await page.getByLabel("Notes or edits").last().fill("Mention rollout");
-  const approve = page.getByRole("button", { name: "Approve with edits (1)" });
-  await approve.waitFor();
+  const approve = page.getByRole("button", { name: "Approve (1)" });
+  assert.ok(await approve.isDisabled());
   await shot("edited");
+  await page.getByLabel("Notes or edits").last().clear();
   await click(approve);
-  await click(page.getByRole("button", { name: "Full path" }));
-  await click(page.getByRole("button", { name: "implement.post: done" }));
+  await click(page.getByText("Run 1: done"));
   await page.getByRole("link", { name: url }).waitFor();
   const run = await show();
   assert.doesNotMatch(run.inputs.prompt, /Post one/);
-  assert.match(run.inputs.prompt, /Mention rollout/);
+  assert.doesNotMatch(run.inputs.prompt, /Mention rollout/);
   await shot("posted");
 });
 

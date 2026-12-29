@@ -2,7 +2,8 @@ import { useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { formatReply, type Answers, type Question, type Run, type SessionEvent } from "@factory/shared";
 import { refresh, request } from "./client.ts";
-import { outputQuery } from "./output.ts";
+import { currentOutput, outputQuery } from "./output.ts";
+import { Markdown } from "./markdown.tsx";
 
 type Toggle = { "aria-expanded": boolean; onClick: () => void };
 type Source = Pick<Run, "id" | "runId" | "generation" | "steps">;
@@ -11,7 +12,7 @@ export function Exchange({ events, tools }: { events: SessionEvent[]; tools?: (i
   const groups: SessionEvent[][] = [];
   for (const event of events) {
     const last = groups.at(-1);
-    if (event.kind === "tool" && last?.[0]?.kind === "tool") last.push(event);
+    if ((event.kind === "tool" || event.kind === "assistant") && last?.[0]?.kind === event.kind) last.push(event);
     else groups.push([event]);
   }
   return (
@@ -27,7 +28,10 @@ export function Exchange({ events, tools }: { events: SessionEvent[]; tools?: (i
               ))}
             </Disclosure>
           );
-        if (kind === "assistant") return <span key={id}>{text}</span>;
+        if (kind === "assistant") {
+          const message = group.map((chunk) => chunk.text).join("");
+          return tools ? <Markdown key={id}>{message}</Markdown> : <span key={id}>{message}</span>;
+        }
         return (
           <div key={id}>
             <strong>{kind === "human" ? "Your reply" : "Question"}</strong>
@@ -59,16 +63,9 @@ function RawOutput({ id, context }: { id: string; context: NonNullable<Question[
   });
   if (result.isPending) return <p>Loading...</p>;
   if (result.error) return <p role="alert">{result.error.message}</p>;
-  const output = result.data[context.step];
+  const output = currentOutput(result.data[context.step], context, context.sessionId);
   const text = output?.sessionOutput ?? output?.output;
-  if (
-    !output ||
-    !text ||
-    output.runId !== context.runId ||
-    output.generation !== context.generation ||
-    output.sessionId !== context.sessionId
-  )
-    return <p>Raw output unavailable</p>;
+  if (!text) return <p>Raw output unavailable</p>;
   return (
     <section aria-label="Raw Session output">
       <pre>{text}</pre>
@@ -137,17 +134,20 @@ export function QuestionCard({ run, question }: { run: Source; question: Questio
   return (
     <div className="question" ref={card}>
       <h3>{question.message}</h3>
-      <SessionContext
-        run={run}
-        question={question}
-        jump={() =>
-          card.current?.querySelector<HTMLElement>("fieldset input, fieldset textarea, pre[tabindex]")?.focus()
-        }
-      />
+      <details>
+        <summary>Conversation</summary>
+        <SessionContext
+          run={run}
+          question={question}
+          jump={() =>
+            card.current?.querySelector<HTMLElement>("fieldset input, fieldset textarea, pre[tabindex]")?.focus()
+          }
+        />
+      </details>
       {preview ? (
         <>
           <pre tabIndex={-1}>{formatReply(question.items, answers)}</pre>
-          <button type="button" disabled={send.isPending} onClick={() => send.mutate()}>
+          <button className="primary" type="button" disabled={send.isPending} onClick={() => send.mutate()}>
             Send reply
           </button>
           <button type="button" disabled={send.isPending} onClick={() => setPreview(false)}>
@@ -215,7 +215,7 @@ export function QuestionCard({ run, question }: { run: Source; question: Questio
               </fieldset>
             );
           })}
-          <button type="button" disabled={!complete} onClick={() => setPreview(true)}>
+          <button className="primary" type="button" disabled={!complete} onClick={() => setPreview(true)}>
             Preview reply
           </button>
         </>

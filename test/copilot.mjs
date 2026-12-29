@@ -82,7 +82,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       } else
         assert.match(
           message,
-          /Incomplete Handoff|FINDINGS.json|Missing decisions|duplicate decision|Draft exactly one github-pr/,
+          /Incomplete Handoff|FINDINGS.json|Missing decisions|duplicate decision|Draft exactly one github-pr|Revise exactly the missing IDs/,
         );
       send({
         method: "session/update",
@@ -145,7 +145,7 @@ for await (const line of createInterface({ input: process.stdin })) {
           },
         },
       });
-    const assignment = message.match(/^\/.+$/m)[0];
+    const assignment = message.match(/^Step prompt:\n(.+)$/m)?.[1] ?? message.match(/^\/.+$/m)[0];
     if (assignment === "/factory-post") writeFileSync(`${process.env.FACTORY_HOME}/posting-session`, "");
     if (existsSync("diff")) {
       send({
@@ -178,6 +178,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (mode === "exit") process.exit(1);
     if (
       (assignment === "/implement" ||
+        assignment.startsWith("Revise only the missing Draft items.") ||
         assignment === "/to-tickets" ||
         assignment === "/draft-review" ||
         assignment === "/factory-pr-respond" ||

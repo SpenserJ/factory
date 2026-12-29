@@ -84,7 +84,7 @@ export const batch = z.strictObject({
     }),
   ),
   posted: z.array(receipt),
-  phase: z.enum(["preview", "posting", "retry", "reconcile", "revise", "complete"]),
+  phase: z.enum(["preview", "posting", "retry", "reconcile", "revise", "revising", "complete"]),
 });
 export type Batch = z.infer<typeof batch>;
 export function remaining(batch: Batch) {

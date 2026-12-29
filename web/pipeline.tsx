@@ -1,11 +1,10 @@
-import { useState, type ReactNode } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import { handoffSummary, parseHandoff, reviewPair, type Run, type RunStep } from "@factory/shared";
-import { outputQuery, type Output } from "./output.ts";
-import { AttemptHistory } from "./recovery.tsx";
 import { Exchange } from "./questions.tsx";
+import { useRef, useState, type ReactNode } from "react";
+import { Markdown, Patch } from "./markdown.tsx";
+import { handoffSummary, parseHandoff, reviewPair, type Run, type RunStep } from "@factory/shared";
+import { currentOutput, outputQuery, type Output } from "./output.ts";
+import { AttemptHistory } from "./recovery.tsx";
 
 function StepStatus({ step }: { step: RunStep }) {
   return (
@@ -14,7 +13,7 @@ function StepStatus({ step }: { step: RunStep }) {
         {step.status}: {step.name}
       </span>
       {step.status === "failed" && (
-        <div role="alert" aria-label={step.name}>
+        <div data-status="failed">
           {step.error || handoffSummary(step.handoff, "openItems") || "Error details unavailable"}
         </div>
       )}
@@ -55,11 +54,266 @@ export function StepProgress({ run }: { run: Run }) {
   );
 }
 
+function fencedPatches(text: string) {
+  return Array.from(text.matchAll(/^```(?:diff|patch)[ \t]*\r?\n([\s\S]*?)^```/gm));
+}
+
+function Diffs({ data, patches }: { data: Output; patches: RegExpMatchArray[] }) {
+  return (
+    <>
+      {data.diffs.map(({ path, before, after }, i) => (
+        <div key={i}>
+          <code>{path}</code>
+          <pre>
+            <del>{before}</del>
+            {"\n"}
+            <ins>{after}</ins>
+          </pre>
+        </div>
+      ))}
+      {patches.map((match, i) => (
+        <Patch key={i} text={match[1]!} />
+      ))}
+    </>
+  );
+}
+
+function attemptKey(run: Run, step: RunStep) {
+  // Generation advances during normal progress, but a retry gets a new log.
+  return JSON.stringify([
+    run.id,
+    run.runId,
+    run.number,
+    step.name,
+    step.log || step.sessionId || run.generation,
+    step.attempts?.length,
+  ]);
+}
+
+export function Flowchart({
+  run,
+  expansion,
+  stepName,
+  kind,
+  merge,
+  overview,
+  controls,
+  children,
+}: {
+  run: Run;
+  expansion: ReturnType<typeof useExpansion>;
+  stepName: string;
+  kind?: string;
+  merge: boolean;
+  overview: ReactNode;
+  controls: ReactNode;
+  children: ReactNode;
+}) {
+  const steps = run.steps ?? [{ ...run, name: run.step }];
+  const generation = run.generation ?? run.attempts?.length ?? 0;
+  const details = useQuery(outputQuery(run.id, generation, run.runId));
+  const [selection, select] = useState<string>();
+  const [tab, setTab] = useState<string>();
+  const pane = useRef<HTMLElement>(null);
+  const pair = run.steps && reviewPair(run);
+  const holds = [...(run.pastHolds ?? []), ...(run.hold ? [run.hold] : []), ...(run.remainingHolds ?? [])];
+  const currentHold = run.hold && (merge || run.status === run.hold.kind) && !run.hold.active ? run.hold : undefined;
+  const active = currentHold
+    ? `${merge ? "merge" : "hold"}:${holds.indexOf(currentHold)}`
+    : `${kind === "Gate" ? "gate" : "step"}:${stepName}`;
+  const selected = selection ?? active;
+  const node = (id: string, name: string, status: string) => (
+    <button
+      type="button"
+      key={id}
+      aria-pressed={selected === id}
+      data-status={status}
+      onClick={() => {
+        select(id);
+        setTab(undefined);
+        if (pane.current) pane.current.scrollTop = 0;
+      }}
+    >
+      {name}: <small>{status}</small>
+    </button>
+  );
+  function barriers(after: number) {
+    return holds.map((hold, i) => {
+      if (hold.after !== after) return null;
+      const past = run.pastHolds?.includes(hold);
+      return (
+        <li key={`hold:${i}`}>
+          {node(
+            `hold:${i}`,
+            `${hold.kind === "wait" ? "Wait" : "Gate"}: ${hold.label}`,
+            past || (hold === currentHold && merge) ? "done" : hold === currentHold ? "active" : "pending",
+          )}
+          {hold.mergeGate && (
+            <ol>
+              <li>
+                {node(
+                  `merge:${i}`,
+                  `Gate: ${hold.mergeGate}`,
+                  past ? "done" : hold === currentHold && merge ? "active" : "pending",
+                )}
+              </li>
+            </ol>
+          )}
+        </li>
+      );
+    });
+  }
+  const step = steps.find((s) => `step:${s.name}` === selected || `gate:${s.name}` === selected);
+  const hold = holds.find((_, i) => `hold:${i}` === selected || `merge:${i}` === selected);
+  const data = step && currentOutput(details.data?.[step.name], run, step.sessionId);
+  const text = data?.sessionOutput ?? data?.output ?? "";
+  const patches = fencedPatches(text);
+  const tabs = [
+    selected === active && (kind === "Question" || kind === "Gate") && kind,
+    step?.handoff && "Handoff",
+    step?.prompt && "Input",
+    (text || data?.sessionEvents?.length) && "Session output",
+    (data?.diffs?.length || patches.length) && "Diff",
+  ].filter((t): t is string => !!t);
+  const shown = tab && tabs.includes(tab) ? tab : tabs[0];
+  return (
+    <div className="inspector">
+      <div className="rail">
+        {overview}
+        <code>{run.startingSha?.slice(0, 12)}</code>
+        <ol aria-label="Pipeline">
+          {barriers(0)}
+          {steps.map((s, i) => {
+            const branches = pair?.includes(s) ? pair : [s];
+            if (branches[0] !== s) return null;
+            const gate = s.gate ?? (active === `gate:${s.name}` ? "Posting" : undefined);
+            return (
+              <li key={s.name}>
+                <div className="branches">
+                  {branches.map((branch) => node(`step:${branch.name}`, branch.name, branch.status))}
+                </div>
+                <ol>
+                  {gate && (
+                    <li>
+                      {node(
+                        `gate:${s.name}`,
+                        `Gate: ${gate}`,
+                        active === `gate:${s.name}` ? "active" : s.status === "done" ? "done" : "pending",
+                      )}
+                    </li>
+                  )}
+                  {barriers(i + branches.length)}
+                </ol>
+              </li>
+            );
+          })}
+        </ol>
+        {controls}
+      </div>
+      <section className="pane" ref={pane}>
+        <h2>{step?.name ?? hold?.label ?? stepName}</h2>
+        {hold && (
+          <p>
+            {selected.startsWith("merge:") ? hold.mergeGate : hold.kind}: {hold.pr ?? hold.issue} {hold.bypassReason}
+          </p>
+        )}
+        {details.error && <p role="alert">{details.error.message}</p>}
+        <nav aria-label="Step details">
+          {tabs.map((name) => (
+            <button key={name} type="button" aria-pressed={shown === name} onClick={() => setTab(name)}>
+              {name}
+            </button>
+          ))}
+        </nav>
+        <div hidden={selected !== active || shown !== kind}>{children}</div>
+        {step && (
+          <div key={step.name}>
+            {step.error && <p role="alert">{step.error}</p>}
+            {shown === "Handoff" && step.handoff && (
+              <>
+                <Markdown>{parseHandoff(step.handoff).body}</Markdown>
+                <details>
+                  <summary>Raw Handoff</summary>
+                  <pre>{step.handoff}</pre>
+                </details>
+              </>
+            )}
+            {shown === "Session output" &&
+              (data?.sessionEvents?.length ? (
+                <Exchange
+                  events={data.sessionEvents}
+                  tools={(id) => expansion(`${attemptKey(run, step)}:tool:${id}`)}
+                />
+              ) : (
+                <Markdown>{text}</Markdown>
+              ))}
+            {shown === "Diff" && data && <Diffs data={data} patches={patches} />}
+            <AttemptHistory attempts={step.attempts} />
+            {"recovery" in step && step.recovery && (
+              <p>
+                Requested recovery mode: {step.recovery.mode}. {step.recovery.note}
+              </p>
+            )}
+            {step.sessionId && (
+              <div>
+                Session <code>{step.sessionId}</code>
+              </div>
+            )}
+            {shown === "Input" && (
+              <div>
+                Model: <code>{step.model ?? "Copilot default"}</code>
+                <h3>Step prompt</h3>
+                {step.originalPrompt && <pre>{step.originalPrompt}</pre>}
+                <h3>Session input</h3>
+                <pre>{step.prompt}</pre>
+                {run.inputs?.brief && (
+                  <>
+                    <h3>Brief</h3>
+                    <pre>{run.inputs?.brief}</pre>
+                  </>
+                )}
+                <h3>Contract</h3>
+                <pre>{step.contract ?? run.contract}</pre>
+              </div>
+            )}
+            {step.batch?.posted.map((p) => (
+              <p key={p.id}>
+                {p.id}: <a href={p.url}>{p.url}</a>
+              </p>
+            ))}
+          </div>
+        )}
+        {run.pastHolds?.map(
+          (hold, i) =>
+            hold.bypassReason && (
+              <p key={i}>
+                Bypassed {hold.label}: {hold.bypassReason}
+              </p>
+            ),
+        )}
+        {run.retired?.map((step) => (
+          <details key={step.log}>
+            <summary>Historical: {step.name}</summary>
+            <AttemptHistory attempts={step.attempts} />
+            <code>
+              {step.sessionId} {step.log}
+            </code>
+            <pre>{step.handoff ?? step.error}</pre>
+            {step.batch?.posted.map((receipt) => (
+              <p key={receipt.id}>{receipt.url}</p>
+            ))}
+          </details>
+        ))}
+      </section>
+    </div>
+  );
+}
+
 type Toggle = { "aria-expanded": boolean; onClick: () => void };
 
 function SessionOutput({ data, toggle, tools }: { data: Output; toggle: Toggle; tools: (id: string) => Toggle }) {
   const text = data.sessionOutput ?? data.output;
-  const patches = Array.from(text.matchAll(/^```(?:diff|patch)[ \t]*\r?\n([\s\S]*?)^```/gm));
+  const patches = fencedPatches(text);
   return (
     <>
       {data.sessionEvents?.length || text ? (
@@ -79,52 +333,9 @@ function SessionOutput({ data, toggle, tools }: { data: Output; toggle: Toggle; 
       <details>
         <summary>Diff ({data.diffs.length + patches.length})</summary>
         {!data.diffs.length && !patches.length && <p>No recorded diffs</p>}
-        {data.diffs.map(({ path, before, after }, i) => (
-          <div key={i}>
-            <code>{path}</code>
-            <pre>
-              <del>{before}</del>
-              {"\n"}
-              <ins>{after}</ins>
-            </pre>
-          </div>
-        ))}
-        {patches.map((match, i) => (
-          <pre key={i}>{match[1]}</pre>
-        ))}
+        <Diffs data={data} patches={patches} />
       </details>
     </>
-  );
-}
-
-function evidenceLink(url: string | undefined, label: ReactNode) {
-  if (!url) return label;
-  if (!/^https?:\/\//i.test(url))
-    return (
-      <>
-        {label} (<code>{url}</code>)
-      </>
-    );
-  return (
-    <a href={url} target="_blank" rel="noreferrer">
-      {label || url}
-    </a>
-  );
-}
-
-function Evidence({ text }: { text: string }) {
-  return (
-    <div className="evidence">
-      <Markdown
-        remarkPlugins={[remarkGfm]}
-        components={{
-          a: ({ href, children }) => evidenceLink(href, children),
-          img: ({ src, alt }) => evidenceLink(typeof src === "string" ? src : undefined, alt),
-        }}
-      >
-        {text}
-      </Markdown>
-    </div>
   );
 }
 
@@ -141,7 +352,7 @@ export function useExpansion(): (key: string) => Toggle {
   });
 }
 
-export function Flowchart({
+export function InlinePath({
   run,
   expansion,
   anchor = run.id,
@@ -164,17 +375,13 @@ export function Flowchart({
           return text?.trim() ? [{ step, text }] : [];
         })
       : [];
-  function attemptKey(step: (typeof steps)[number]) {
-    // Run generation also advances on ordinary progress. A retry gets a new log even when resuming a Session.
-    return JSON.stringify([...scope, step.name, step.log || step.sessionId || generation, step.attempts?.length]);
-  }
   const details = useQuery({
     ...outputQuery(run.id, generation, run.runId),
     placeholderData: keepPreviousData,
-    enabled: path["aria-expanded"] && steps.some((step) => expansion(attemptKey(step))["aria-expanded"]),
+    enabled: path["aria-expanded"] && steps.some((step) => expansion(attemptKey(run, step))["aria-expanded"]),
   });
   function row(step: (typeof steps)[number]) {
-    const key = attemptKey(step);
+    const key = attemptKey(run, step);
     const toggle = expansion(key);
     const full = expansion(`${key}:handoff`);
     const handoff = toggle["aria-expanded"] && step.handoff && parseHandoff(step.handoff);
@@ -235,7 +442,7 @@ export function Flowchart({
                 {!full["aria-expanded"] && handoff.decisionMarkdown.trim() && (
                   <>
                     <h3>Decisions and why</h3>
-                    <Evidence text={handoff.decisionMarkdown} />
+                    <Markdown>{handoff.decisionMarkdown}</Markdown>
                   </>
                 )}
                 <button type="button" {...full}>
@@ -243,7 +450,7 @@ export function Flowchart({
                 </button>
                 {full["aria-expanded"] && (
                   <>
-                    <Evidence text={handoff.body} />
+                    <Markdown>{handoff.body}</Markdown>
                     <details>
                       <summary>Source text</summary>
                       <pre>{step.handoff}</pre>
@@ -263,7 +470,7 @@ export function Flowchart({
     );
   }
   return (
-    <section>
+    <section className="inline-path">
       <button type="button" {...path}>
         Full path
       </button>
@@ -274,7 +481,7 @@ export function Flowchart({
         <section aria-label="Earlier decisions">
           {!decisions.length && <p>No recorded decisions</p>}
           {decisions.map(({ step, text }) => {
-            const toggle = expansion(attemptKey(step));
+            const toggle = expansion(attemptKey(run, step));
             return (
               <div key={step.name}>
                 <a
@@ -286,7 +493,7 @@ export function Flowchart({
                 >
                   {step.name}
                 </a>
-                <Evidence text={text} />
+                <Markdown>{text}</Markdown>
               </div>
             );
           })}
@@ -295,7 +502,7 @@ export function Flowchart({
       {path["aria-expanded"] && (
         <>
           <div>
-            {run.workspace} at <code>{run.startingSha.slice(0, 12)}</code>
+            {run.workspace} <code>{run.startingSha?.slice(0, 12)}</code>
           </div>
           {details.error && <p role="alert">{details.error.message}</p>}
           <ol aria-label="Pipeline">

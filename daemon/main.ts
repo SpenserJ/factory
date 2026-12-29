@@ -20,7 +20,7 @@ import { cancelled, show } from "./run.ts";
 import { createGates } from "./gates.ts";
 import { createTasks, replace } from "./tasks.ts";
 import { createTriggers } from "./triggers.ts";
-import { readSource, taskContext } from "./sources.ts";
+import { readSource, ReviewHeadChanged, reviewHunks, taskContext } from "./sources.ts";
 
 const token = randomBytes(32).toString("hex");
 const active = new Map<string, { answer(id: string, body: unknown): boolean; stop(cancel?: boolean): Promise<Run> }>();
@@ -139,6 +139,16 @@ const server = createServer(async (req, res) => {
     }
     if (method === "GET" && url === "/paused") return send(200, tasks.paused());
     if (method === "GET" && url === "/tasks") return send(200, tasks.list());
+    const hunks = url?.match(/^\/review-hunks\/([^/]+)\/([^/]+)\/(\d+)$/);
+    if (method === "GET" && hunks) {
+      const run = tasks.run(hunks[1]!);
+      if (!run || run.runId !== hunks[2] || run.generation !== Number(hunks[3])) return send(409, "Review changed");
+      try {
+        return send(200, await reviewHunks(run));
+      } catch (error) {
+        return send(409, error instanceof ReviewHeadChanged ? error.message : "Review diff unavailable");
+      }
+    }
     const source = url?.match(/^\/sources\/([^/]+)(?:\/(.+))?$/);
     if (method === "GET" && source) {
       const task = tasks.request(source[1]!) ?? tasks.run(source[1]!);

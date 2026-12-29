@@ -53,6 +53,12 @@ async function queue(
   respond?: (body?: string) => Response,
   detail: unknown = { steps: [] },
 ) {
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
   vi.spyOn(Date, "now").mockReturnValue(at(15));
   vi.stubGlobal("scrollTo", vi.fn());
   let events: { onmessage?: (event: MessageEvent) => void };
@@ -136,7 +142,7 @@ test("Full path groups only verified reviews and retains only unchanged Step att
   await user.click(button("code-review: failed"));
   await user.click(button("my-code-review: done"));
   await user.click(button("Open Task"));
-  expect(path().getByText("code-review")).toBeDefined();
+  expect(path().getByRole("button", { name: "code-review: failed", pressed: true })).toBeDefined();
   await user.click(button("Back to queue"));
   await user.click(button(/^Review ·/));
   await user.click(button("Full path"));
@@ -232,8 +238,11 @@ test("Session output preserves event order, hides tools and rejects mismatched e
   expect(screen.getByRole("region", { name: "Session output" }).textContent).toMatch(/Before.*Read files.*After/);
   expect(screen.queryByText("Unfiltered")).toBeNull();
   await click("Open Task");
-  expect(screen.getByText("After")).toBeDefined();
-  expect(screen.getByText("Read files")).toBeDefined();
+  await click("inspect: done");
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByText("After")).toBeDefined();
+  expect(dialog.getByText("Read files")).toBeDefined();
+  await click("Back to queue");
   const next = Promise.withResolvers<Response>();
   const fetch = globalThis.fetch;
   vi.spyOn(globalThis, "fetch").mockImplementation((path, init) =>
@@ -272,7 +281,7 @@ test("live tool calls at the same text offset append once without reloading the 
   expect(requests).not.toHaveBeenCalled();
 });
 
-test("shows the review pair and actual Retry scope before expanding either view", async () => {
+test("shows Retry scope and the review pair in Context and Task", async () => {
   const { user, posts } = await queue([failure, { ...review, status: "running", questions: [] }], undefined, () =>
     Response.json("Step attempt changed. Refresh and try again.", { status: 409 }),
   );
@@ -286,6 +295,8 @@ test("shows the review pair and actual Retry scope before expanding either view"
     expect(summary.getByText("Invalid Findings")).toBeDefined();
     expect(screen.getByText("Retry starts a fresh Session for code-review only.")).toBeDefined();
   }
+  expect(screen.queryByText("Retry starts a fresh Session for code-review only.")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Context" }));
   progress();
   await user.click(screen.getByRole("button", { name: "Open Task" }));
   progress();
@@ -296,7 +307,7 @@ test("shows the review pair and actual Retry scope before expanding either view"
 });
 
 test("keeps the review pair in place without listing unrelated finished Steps", async () => {
-  await queue([
+  const { user } = await queue([
     {
       ...failure,
       status: "running",
@@ -312,6 +323,7 @@ test("keeps the review pair in place without listing unrelated finished Steps", 
       ],
     },
   ]);
+  await user.click(screen.getByText("Run 1: running"));
   const progress = screen.getByRole("region", { name: "Step progress" });
   expect(progress.textContent).toMatch(
     /3 of 6 Steps completed.*Parallel reviews.*done: left.*done: right.*running: address-review/,
@@ -320,7 +332,7 @@ test("keeps the review pair in place without listing unrelated finished Steps", 
 });
 
 test("keeps concurrent statuses and branch errors separate without guessing topology or error ownership", async () => {
-  await queue([
+  const { user } = await queue([
     {
       ...failure,
       status: "running",
@@ -334,35 +346,37 @@ test("keeps concurrent statuses and branch errors separate without guessing topo
     },
     { ...review, status: "failed", questions: [], error: "Closed", hold: { intervention: "wait" } },
   ]);
-  const [unknown, active] = screen.getAllByRole("region", { name: "Step progress" });
+  await user.click(screen.getByRole("button", { name: "Context" }));
+  const unknown = screen.getByRole("region", { name: "Step progress" });
   expect(unknown?.textContent).toContain("Run: Closed");
   expect(unknown?.textContent).not.toMatch(/Steps completed|Parallel reviews/);
   expect(screen.getByText("Retry checks the PR again.")).toBeDefined();
   expect(screen.queryByText("Parallel reviews")).toBeNull();
+  await user.click(screen.getByText("Run 1: running"));
+  const active = screen.getByRole("region", { name: "Step progress" });
   expect(active?.textContent).toContain("running: lint");
   expect(active?.textContent).toContain("waiting: test");
-  expect(screen.getByRole("alert", { name: "one" }).textContent).toBe("Missing report");
-  expect(screen.getByRole("alert", { name: "two" }).textContent).toBe("Could not compile");
+  expect(active.textContent).toMatch(/failed: one.*Missing report/);
+  expect(active.textContent).toMatch(/failed: two.*Could not compile/);
   expect(active?.textContent).toContain("Run: Invalid Findings");
 });
 
-test("a failed Session summarizes Open items without dumping the Handoff into the alert", async () => {
+test("a failed Session shows its cause without announcing the collapsed row as an alert", async () => {
   const handoff =
     "---\nstatus: failed\nproduced: []\n---\n## Produced\nReport\n## Decisions and why\nStopped\n## Open items\nMissing approval\nMore context";
   const steps = [{ name: "code-review", status: "failed", handoff }];
   const { user } = await queue([{ ...failure, error: undefined, handoff, steps }]);
-  expect(screen.getByRole("alert", { name: "code-review" }).textContent).toBe("Missing approval");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByText("Missing approval")).toBeDefined();
   await user.click(screen.getByRole("button", { name: "Context" }));
-  expect(screen.getAllByText("Missing approval")).toHaveLength(1);
-  await user.click(screen.getByRole("button", { name: "Full path" }));
-  await user.click(screen.getByRole("button", { name: "code-review: failed" }));
-  await user.click(screen.getByRole("button", { name: "Full Handoff" }));
-  expect(screen.getByText("Missing approval More context")).toBeDefined();
+  expect(within(screen.getByRole("region", { name: "Step progress" })).getByText("Missing approval")).toBeDefined();
+  expect(screen.getByText(/More context/).textContent).toBe(handoff);
 });
 
 test("Retry does not promise a new Session when all posts are already confirmed", async () => {
   const batch = { phase: "retry", items: [{ id: "issue", include: true }], posted: [{ id: "issue" }] };
-  await queue([{ ...dev, questions: [], status: "failed", step: "split.post", batch }]);
+  const { user } = await queue([{ ...dev, questions: [], status: "failed", step: "split.post", batch }]);
+  await user.click(screen.getByRole("button", { name: "Context" }));
   expect(screen.getByText("Retry verifies the recorded posts without a new Session.")).toBeDefined();
   expect(screen.getByRole("button", { name: "Retry" })).toBeDefined();
 });
@@ -375,7 +389,10 @@ const blockedReview = {
 };
 
 test("Retry exposes the sibling blocker it will clear", async () => {
-  await queue([{ ...failure, steps: [blockedReview, failure.steps[2]] }]);
+  const { user } = await queue([{ ...failure, steps: [blockedReview, failure.steps[2]] }]);
+  expect(screen.getByRole("button", { name: "Retry both reviews" })).toBeDefined();
+  expect(screen.queryByRole("region", { name: "Blocker" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Context" }));
   const blocker = screen.getByRole("region", { name: "Blocker" });
   expect(blocker.textContent).toMatch(/my-code-review.*Grant access/);
   expect(screen.getByText(/Retry clears the blocker and starts fresh Sessions for both reviewers/)).toBeDefined();
@@ -401,7 +418,7 @@ test.each(["Nothing", "- None.", "N/A", "None at this time"])(
       { ...failure, id: "failed", error: undefined, steps: [{ ...step, status: "failed" }] },
     ]);
     expect(screen.getByRole("region", { name: "Blocker" }).textContent).toBe(body);
-    expect(screen.getByRole("alert", { name: step.name }).textContent).toBe("Needs access");
+    expect(screen.getByText("Needs access")).toBeDefined();
   },
 );
 
@@ -430,7 +447,7 @@ test("Clear uses only its blocked Step's Open items, then its Handoff, then an e
     "Blocker details unavailable.",
     "Blocker details unavailable.",
   ]);
-  expect(screen.getAllByRole("button", { name: "Clear" })).toHaveLength(4);
+  expect(screen.getAllByRole("button", { name: "Open Task" })).toHaveLength(4);
 });
 
 test.each([
@@ -575,13 +592,14 @@ test("queue and Task show only the exchange through the selected ask", async () 
   expect(first.getByText("Inspect")).toBeDefined();
   expect(first.getByText("Read")).toBeDefined();
   await user.click(first.getByRole("button", { name: "Open Task" }));
-  await user.click(first.getByText("Earlier Session history"));
+  const modal = within(screen.getByRole("dialog"));
+  await user.click(modal.getByText("Earlier Session history"));
   expect(
-    first.getByText("Opening").compareDocumentPosition(first.getByText("Yes in full")) &
+    modal.getByText("Opening").compareDocumentPosition(modal.getByText("Yes in full")) &
       Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
-  await user.click(first.getByRole("button", { name: "Jump to reply" }));
-  expect(document.activeElement).toBe(first.getByRole("textbox", { name: "A" }));
+  await user.click(modal.getByRole("button", { name: "Jump to reply" }));
+  expect(document.activeElement).toBe(modal.getByRole("textbox", { name: "A" }));
 });
 
 function gates() {
@@ -606,7 +624,19 @@ function gates() {
   return { merge, wait, post, thread, pr };
 }
 
-test("moves work between the shared sidebar and filtered decisions without counting readiness", async () => {
+test("Gate Conversation rejects output from a different Session of the same Step", async () => {
+  const { post } = gates();
+  const step = { name: post.step, sessionId: "current" };
+  const { user } = await queue([{ ...post, steps: [step] }], undefined, undefined, {
+    ...post,
+    steps: [{ ...step, sessionId: "old", output: "Stale context", diffs: [] }],
+  });
+  await user.click(screen.getByText("Conversation"));
+  expect(await screen.findByText("Session output unavailable")).toBeDefined();
+  expect(screen.queryByText("Stale context")).toBeNull();
+});
+
+test("filters sidebar and decisions together without counting readiness", async () => {
   const { merge } = gates();
   const running = { ...dev, status: "running", questions: [] };
   const paused = { id: "paused", pipeline: "dev", number: 1, params: {}, key: { issue: "lib#7" } };
@@ -620,17 +650,25 @@ test("moves work between the shared sidebar and filtered decisions without count
     await sidebar.findByRole("heading", { name: heading });
   }
   await user.click(tab(/Review · 2/));
+  expect(sidebar.queryByRole("article")).toBeNull();
+  await user.click(tab(/All · 2/));
   expect(sidebar.getByRole("heading", { name: "Running · 1" })).toBeDefined();
-  expect(sidebar.getByRole("button", { name: "Start" })).toBeDefined();
+  expect(sidebar.getByText("Run 1: paused")).toBeDefined();
   await update({ ...merge, status: "wait", poll: undefined }, "Waiting · 2");
-  expect(sidebar.getByText(/Readiness unknown/)).toBeDefined();
-  expect(sidebar.queryByText(/Next check/)).toBeNull();
+  await user.click(sidebar.getByText("Run 1: wait"));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByText(/Readiness unknown/)).toBeDefined();
+  expect(dialog.queryByText(/Next check/)).toBeNull();
   await update({ ...merge, status: "wait" }, "Waiting · 2");
-  await sidebar.findByText("abcdef123456");
-  expect(sidebar.getByText("PR is still open.")).toBeDefined();
+  await dialog.findByText("abcdef123456");
+  expect(dialog.getByText("PR is still open.")).toBeDefined();
   expect(tab(/Dev · 0/)).toBeDefined();
   expect(screen.queryByRole("button", { name: "Merge" })).toBeNull();
-  await update(merge, "Waiting · 1");
+  await user.click(tab(/^Back to queue$/));
+  await user.click(tab(/Review · 2/));
+  tasks[0] = merge;
+  await refresh();
+  await screen.findByRole("button", { name: /All · 3/ });
   expect(sidebar.queryByText("dev · lib#2")).toBeNull();
   expect(tab(/All · 3/)).toBeDefined();
   expect(screen.queryByRole("button", { name: "Merge" })).toBeNull();
@@ -641,8 +679,10 @@ test("moves work between the shared sidebar and filtered decisions without count
   expect(tab(/Dev · 0/)).toBeDefined();
   expect(screen.queryByRole("button", { name: "Merge" })).toBeNull();
   await update({ ...running, number: 2, runId: "next", history: [done] }, "Running · 1");
-  await user.click(sidebar.getByText("Run 1: done"));
-  expect(sidebar.getByText("Shipped")).toBeDefined();
+  await user.click(sidebar.getByText("Run 2: running"));
+  const history = within(screen.getByRole("dialog"));
+  await user.click(history.getByText("Run 1: done"));
+  expect(history.getByText("Shipped")).toBeDefined();
   expect(posts).toEqual([]);
 });
 
@@ -656,13 +696,15 @@ test("keeps the Wait condition and known blockers visible when checks fail or ar
   const tasks: unknown[] = [
     { ...wait, poll: { result: "error", error: "GitHub unavailable", failures: 1, nextCheck: at(20) } },
   ];
-  await queue(tasks);
-  expect(screen.getByText(/GitHub unavailable/)).toBeDefined();
+  const { user } = await queue(tasks);
+  await user.click(screen.getByText("Run 1: wait"));
+  const modal = within(screen.getByRole("dialog"));
+  expect(modal.getByText(/GitHub unavailable/)).toBeDefined();
   expect(screen.getByText(/waiting for open planning tickets to close/i)).toBeDefined();
   expect(screen.getByText(/Next check/).textContent).toContain(new Date(at(20)).toLocaleString());
   tasks[0] = { ...wait, poll: { result: "unknown", blockers: ["lib#8"], failures: 0, nextCheck: at(30) } };
   await refresh();
-  await screen.findByText(/Waiting on lib#8/);
+  await modal.findByText(/Waiting on lib#8/);
   expect(screen.getByText(/Readiness unknown/)).toBeDefined();
   expect(screen.getByText(/Next check/).textContent).toContain(new Date(at(30)).toLocaleString());
   expect(screen.queryByText(/GitHub unavailable/)).toBeNull();
@@ -697,7 +739,7 @@ test("reviews the produced PR separately from its issue and confirms only the pe
   expect(button()).toBeDefined();
   await user.click(screen.getByText("dev · lib#2"));
   expect(screen.getByText("Implementation issue: lib#2")).toBeDefined();
-  const task = within(screen.getByRole("article"));
+  const task = within(screen.getByRole("dialog"));
   expect(task.getByRole("link", { name: pr }).getAttribute("href")).toBe(pr);
   expect(task.getByText(/Produced PR:/)).toBeDefined();
   expect(task.getByText("abcdef123456")).toBeDefined();
@@ -765,7 +807,7 @@ test.each([true, false])(
     await user.click(screen.getByText("dev · lib#4"));
     expect(posts).toEqual([]);
     await user.click(screen.getByRole("button", { name: include ? "Approve (1)" : "Skip posting" }));
-    await screen.findByRole("heading", { name: "Needs you" });
+    await screen.findByRole("button", { name: /All · 1/ });
     expect(posts).toEqual(["/gate/post"]);
     expect(decisions).toEqual([
       {
@@ -794,14 +836,18 @@ test("same titles open the correct issues, with expandable context and a separat
         }
       : { sources: [{ role: "Issue", key: `${owner}/app#7` }], brief: `Fix ${owner}` };
   });
-  await waitFor(() =>
-    expect(screen.getAllByRole("link", { name: "Same title" }).map((link) => link.getAttribute("href"))).toEqual([
-      "https://github.com/one/app/issues/7",
-      "https://github.com/two/app/issues/7",
-    ]),
+  expect(await screen.findByRole("link", { name: "Same title" })).toHaveProperty(
+    "href",
+    "https://github.com/one/app/issues/7",
+  );
+  await user.click(screen.getByText("Run 1: paused"));
+  expect(await screen.findByRole("link", { name: "Same title" })).toHaveProperty(
+    "href",
+    "https://github.com/two/app/issues/7",
   );
   expect(screen.getByText("Fix two")).toBeDefined();
   expect(screen.getByRole("button", { name: "Start" })).toHaveProperty("disabled", false);
+  await user.click(screen.getByText("Back to queue"));
   const row = within(screen.getByRole("article", { name: "Implementation" }));
   expect(row.getByText("First line Second line")).toBeDefined();
   expect(row.queryByText(/Last detail/)).toBeNull();
@@ -875,6 +921,7 @@ test.each(["denied", "missing"])(
       };
     });
     const click = async (name: string) => user.click(await screen.findByRole("button", { name }));
+    await click("Context");
     await screen.findByText("Original");
     expect(screen.getByText("Produced PR")).toBeDefined();
     expect(screen.queryByRole("link", { name: "Original" })).toBeNull();
@@ -916,7 +963,7 @@ test("a refused refresh hides shared PR text in every reviewer card and leaves t
   refused = true;
   await user.click(card.getByRole("button", { name: "Open Task" }));
   await waitFor(() => expect(screen.queryAllByText("Restricted change")).toHaveLength(0));
-  expect(card.getByText("Context change")).toBeDefined();
+  expect(within(screen.getByRole("dialog")).getByText("Context change")).toBeDefined();
   expect(screen.getByRole("heading", { name: "Task: review · target: org/app#1" })).toBeDefined();
 });
 
@@ -1009,7 +1056,7 @@ test("orders by effort and age, preserving ties and putting unknown ages last wi
       .getAllByRole("heading", { level: 2 })
       .map((h) => h.textContent)
       .filter((s) => s?.includes(" · ")),
-  ).toEqual(["Quick · 2", "Read, then decide · 4", "Needs thought · 2", "Running · 0", "Waiting · 1", "Done · 0"]);
+  ).toEqual(["Quick · 2", "Read, then decide · 4", "Needs thought · 2", "Waiting · 1"]);
   expect(screen.getAllByRole("article").map((row) => within(row).getByText(/^dev · |^review · /).textContent)).toEqual([
     "dev · merge",
     "dev · retry",
@@ -1032,14 +1079,14 @@ test("opens the exact request from a row or button and keeps sibling replies ind
   await user.type(later.getByRole("textbox"), "Later reply");
   expect(screen.getAllByRole("article")).toHaveLength(3);
   await user.click(later.getByRole("button", { name: "Open Task" }));
-  expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+  expect(document.activeElement).toBe(within(screen.getByRole("dialog")).getByRole("heading", { level: 1 }));
   expect(screen.getByRole("heading", { name: "Second reviewer" })).toBeDefined();
-  expect(screen.queryByRole("list", { name: "Pipeline" })).toBeNull();
+  expect(screen.getAllByRole("list", { name: "Pipeline" })).toHaveLength(1);
   expect(screen.queryByRole("textbox", { name: "A" })).toBeNull();
   await user.click(button("Question 1: First reviewer"));
   await user.type(screen.getByRole("textbox", { name: "A" }), "First reply");
   await user.click(button("Back to queue"));
-  expect(document.activeElement).toBe(screen.getByRole("button", { name: /All · 3/ }));
+  expect(document.activeElement).toBe(later.getByRole("button", { name: "Open Task" }));
   await user.click(screen.getByText("Question · 10m"));
   expect(screen.getByRole("textbox")).toHaveProperty("value", "Later reply");
   await user.click(button("Preview reply"));
@@ -1056,6 +1103,23 @@ test("shows shared recovery actions only in Task view for concurrent Questions",
   await user.click(screen.getByText("Question · 10m"));
   expect(screen.getByRole("button", { name: "Stop Step" })).toBeDefined();
   expect(screen.getByRole("button", { name: "Cancel Run" })).toBeDefined();
+});
+
+test("a replacement Run or Question cannot reuse a preview or send its answers", async () => {
+  const tasks = [structuredClone(dev)];
+  const { user, posts } = await queue(tasks);
+  for (const change of [
+    { runId: "replacement" },
+    { questions: [{ id: "next", message: "Implementation", items: [] }] },
+  ]) {
+    await user.type(screen.getByRole("textbox"), "Pending note");
+    await user.click(screen.getByRole("button", { name: "Preview reply" }));
+    tasks[0] = { ...tasks[0]!, ...change };
+    await refresh();
+    expect(await screen.findByRole("textbox")).toHaveProperty("value", "");
+    expect(screen.queryByRole("button", { name: "Send reply" })).toBeNull();
+  }
+  expect(posts).toEqual([]);
 });
 
 test("refetch selects the oldest pending sibling, then returns to the selected Pipeline", async () => {

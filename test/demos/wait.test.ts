@@ -35,12 +35,14 @@ echo '${JSON.stringify(pull)}'\n`,
   const { id } = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout);
   const { page, shot } = await record(t, "merge-wait");
   await page.goto((await cli("open", "--print")).stdout.trim());
+  await page.getByText("Run 1: wait", { exact: true }).click();
   await page.getByText("Wait for merge: example/app#12").waitFor();
   await page.getByText("PR is still open.").waitFor();
   await page.getByText(/^Next check:/).waitFor();
   await shot("watching");
   renameSync(join(workspace, "finish"), join(workspace, "pause"));
   await request("POST", `/reactions/${id}`, { event: "review-feedback", id: "first" });
+  await page.getByRole("dialog").getByText("Run 1: running").waitFor();
   await page.getByText("Active: respond.1").waitFor();
   await request("POST", `/reactions/${id}`, { event: "review-feedback", id: "second" });
   await page.getByText("Pending: review-feedback (1)").waitFor();
@@ -139,12 +141,16 @@ for (const scenario of [
     const show = () => read("show", id);
     const { page, shot } = await record(t, scenario.name);
     await page.goto((await cli("open", "--print")).stdout.trim());
+    await page.getByText("Run 1: wait", { exact: true }).click();
     await page.getByText(`${issue}: Waiting for issue blockers to clear.`).waitFor();
     if (scenario.result === "unknown") {
       await page.getByText("Readiness unknown. Could not verify all blockers.").waitFor();
     } else {
       await page.getByText("Still blocked.").waitFor();
-      await page.getByText(`Waiting on ${scenario.jira ? "LIB-17" : "example/lib#17"}.`).waitFor();
+      await page
+        .getByRole("dialog")
+        .getByText(`Waiting on ${scenario.jira ? "LIB-17" : "example/lib#17"}.`)
+        .waitFor();
     }
     await page.getByText(/^Next check:/).waitFor();
     const held = await show();
@@ -154,9 +160,12 @@ for (const scenario of [
 
     writeFileSync(join(workspace, "finish"), "");
     response(scenario.final);
-    await page.getByRole("button", { name: "Full path" }).click();
-    await page.getByText("implement: done").click();
-    await page.getByText("No changes needed", { exact: true }).waitFor();
+    await page.getByRole("dialog").getByText("Run 1: done").waitFor();
+    await page.getByRole("button", { name: "implement: done" }).waitFor();
+    await page
+      .locator(".pane .markdown")
+      .getByText(/No changes needed/)
+      .waitFor();
     assert.equal((await show()).status, "done");
     await shot(scenario.outcome);
   });

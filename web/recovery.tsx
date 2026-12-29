@@ -223,7 +223,7 @@ function blockerDetails(text = "") {
   return openItems || body.trim() || "Blocker details unavailable.";
 }
 
-function RecoveryDetails({ run }: { run: Run }) {
+export function RecoveryDetails({ run }: { run: Run }) {
   const clear = run.status === "blocked";
   const scope = retryScope(run);
   const current = run.steps?.find((step) => step.name === run.step && step.status === "blocked");
@@ -264,7 +264,15 @@ function RecoveryDetails({ run }: { run: Run }) {
   );
 }
 
-export function RecoveryControls({ run, generation }: { run: Run; generation: number }) {
+export function RecoveryControls({
+  run,
+  generation,
+  quick = false,
+}: {
+  run: Run;
+  generation: number;
+  quick?: boolean;
+}) {
   // A pending request can outlive the card when a Task changes groups.
   const mutationKey = ["recovery", run.runId ?? run.id];
   const error = useMutationState({ filters: { mutationKey }, select: (m) => m.state.error }).at(-1);
@@ -278,18 +286,24 @@ export function RecoveryControls({ run, generation }: { run: Run; generation: nu
     <>
       {!pendingGate(run.batch) && ["running", "waiting", "blocked", "failed"].includes(run.status) && (
         <>
-          {command !== "stop-step" && <RecoveryDetails run={run} />}
-          <button type="button" disabled={action.isPending} onClick={() => action.mutate(command)}>
+          {!quick && command !== "stop-step" && <RecoveryDetails run={run} />}
+          <button
+            className={quick ? "primary" : undefined}
+            type="button"
+            disabled={action.isPending}
+            onClick={() => action.mutate(command)}
+          >
             {command === "clear" ? "Clear" : command === "retry" ? "Retry" : "Stop Step"}
+            {quick && retryScope(run) === "both-reviews" && " both reviews"}
           </button>
         </>
       )}
-      {(pendingGate(run.batch) || !["done", "failed", "cancelled"].includes(run.status)) && (
+      {!quick && (pendingGate(run.batch) || !["done", "failed", "cancelled"].includes(run.status)) && (
         <button type="button" disabled={action.isPending} onClick={() => action.mutate("cancel")}>
           Cancel Run
         </button>
       )}
-      {recoverable(run) && <MoveControls key={run.runId} run={run} />}
+      {!quick && recoverable(run) && <MoveControls key={run.runId} run={run} />}
       {error && <p role="alert">{error.message}</p>}
     </>
   );

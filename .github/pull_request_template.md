@@ -4,9 +4,11 @@
 
 <!-- For features, show how to use it and what result to expect before the demos. For new configuration, name the file and where the settings go, include a minimal working example, and explain defaults, omission and how to verify the result. -->
 
-## Evidence
+<!-- For each issue this PR resolves, add a closing keyword such as: Closes #123 -->
 
-<!-- Show the before and after. For features, follow docs/agents/pr-demos.md for screenshots and videos. -->
+## Demo and evidence
+
+<!-- Show how to exercise the change and compare the result before and after. For features, include screenshots and videos as described in docs/agents/pr-demos.md. -->
 
 ## Merge Danger
 

@@ -42,7 +42,8 @@ test("split previews show labels and require Send back for changes except Skip a
     </QueryClientProvider>,
   );
   const second = within(screen.getByRole("group", { name: "b: github-issue at example/app" }));
-  for (const text of ["Finish", "Blocked by: a", "Labels: ready-for-agent", slice.content])
+  expect(second.getByRole("link")).toHaveProperty("href", "https://github.com/example/app/issues/1");
+  for (const text of ["Finish", "Blocked by: a", "Labels: ready-for-agent"])
     expect(second.getByText(text)).toBeDefined();
   await user.type(second.getByRole("textbox"), "Rename");
   expect(screen.getByRole("button", { name: "Approve (2)" })).toHaveProperty("disabled", true);
@@ -55,7 +56,46 @@ test("split previews show labels and require Send back for changes except Skip a
   expect(screen.getByRole("button", { name: "Skip posting" })).toHaveProperty("disabled", false);
 });
 
-function preview() {
+test("the heading and action follow the selected review, even after another item", async () => {
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={client}>
+      <Gate
+        id="mixed"
+        generation={1}
+        batch={{
+          phase: "preview",
+          posted: [],
+          items: [
+            {
+              id: "note",
+              target: { kind: "jira-comment", locator: "APP-12" },
+              content: "Ready",
+              why: "Update",
+              include: true,
+            },
+            {
+              id: "review",
+              target: { kind: "github-pr-review", locator: "example/app#2" },
+              content: "Looks good",
+              why: "Checked",
+              include: true,
+              review: { event: "APPROVE", comments: [] },
+            },
+          ],
+        }}
+      />
+    </QueryClientProvider>,
+  );
+  await user.selectOptions(screen.getByRole("combobox"), "COMMENT");
+  expect(screen.getByRole("heading", { name: /Comment review on example\/app#2/ })).toBeDefined();
+  expect(screen.getByRole("button", { name: "Submit review: Comment" })).toBeDefined();
+  await user.click(within(screen.getByRole("group", { name: /^review:/ })).getByRole("checkbox"));
+  expect(screen.getByRole("heading", { name: /Review Draft/ })).toBeDefined();
+  expect(screen.getByRole("button", { name: "Approve (1)" })).toBeDefined();
+});
+
+function preview(phase: "preview" | "revise" = "preview") {
   const user = userEvent.setup();
   const requests: unknown[] = [];
   vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
@@ -69,7 +109,7 @@ function preview() {
         id="release"
         generation={3}
         batch={{
-          phase: "preview",
+          phase,
           posted: [],
           items: [
             { id: "plan", target, content: "Release on Friday", why: "Confirm schedule", include: true },
@@ -84,39 +124,42 @@ function preview() {
   return { user, requests, plan, checks };
 }
 
-test("approve only the selected Draft with its edited note", async () => {
-  const { user, requests, plan, checks } = preview();
-  const includePlan = plan.getByRole("checkbox", { name: "Include" });
-  const includeChecks = checks.getByRole("checkbox", { name: "Include" });
-  expect(includePlan).toHaveProperty("checked", true);
-  expect(includeChecks).toHaveProperty("checked", false);
-  expect(screen.getByRole("button", { name: "Approve (1)" })).toBeDefined();
-  await user.click(includeChecks);
-  expect(screen.getByRole("button", { name: "Approve (2)" })).toBeDefined();
-  await user.type(plan.getByRole("textbox", { name: "Notes or edits" }), "Confirm date");
-  expect(screen.getByRole("button", { name: "Approve with edits (2)" })).toBeDefined();
-  await user.click(includePlan);
-  expect(screen.getByRole("button", { name: "Approve (1)" })).toBeDefined();
-  await user.type(checks.getByRole("textbox", { name: "Notes or edits" }), "Mention CI");
-  expect(requests).toHaveLength(0);
-  await user.click(screen.getByRole("button", { name: "Approve with edits (1)" }));
-  await waitFor(() =>
-    expect(requests).toEqual([
-      {
-        path: "/gate/release",
-        method: "POST",
-        body: {
-          generation: 3,
-          action: "approve",
-          items: [
-            { id: "plan", include: false, note: "Confirm date" },
-            { id: "checks", include: true, note: "Mention CI" },
-          ],
+test.each(["preview", "revise"] as const)(
+  "notes on included or excluded items require Send back in %s",
+  async (phase) => {
+    const { user, requests, plan, checks } = preview(phase);
+    const includePlan = plan.getByRole("checkbox", { name: "Include" });
+    const includeChecks = checks.getByRole("checkbox", { name: "Include" });
+    expect(includePlan).toHaveProperty("checked", true);
+    expect(includeChecks).toHaveProperty("checked", false);
+    expect(screen.getByRole("button", { name: "Approve (1)" })).toBeDefined();
+    await user.click(includeChecks);
+    expect(screen.getByRole("button", { name: "Approve (2)" })).toBeDefined();
+    await user.type(plan.getByRole("textbox", { name: "Notes or edits" }), "Confirm date");
+    expect(screen.getByRole("button", { name: "Approve (2)" })).toHaveProperty("disabled", true);
+    await user.click(includePlan);
+    expect(screen.getByRole("button", { name: "Approve (1)" })).toHaveProperty("disabled", true);
+    await user.type(checks.getByRole("textbox", { name: "Notes or edits" }), "Mention CI");
+    expect(requests).toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: "Send back" }));
+    await waitFor(() =>
+      expect(requests).toEqual([
+        {
+          path: "/gate/release",
+          method: "POST",
+          body: {
+            generation: 3,
+            action: "send-back",
+            items: [
+              { id: "plan", include: false, note: "Confirm date" },
+              { id: "checks", include: true, note: "Mention CI" },
+            ],
+          },
         },
-      },
-    ]),
-  );
-});
+      ]),
+    );
+  },
+);
 
 test("Skip posting submits no selected items", async () => {
   const { user, requests, plan } = preview();

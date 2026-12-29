@@ -90,6 +90,7 @@ export function preview(run: Run, destination: string) {
   if (posting && (!posting.batch || ["posting", "reconcile"].includes(posting.batch.phase)))
     error = "Stop posting and reconcile uncertain writes before moving.";
   else if (posting?.batch?.phase === "retry") error = "Finish posting or verification with Retry before moving.";
+  else if (posting?.batch?.phase === "revising") error = "Finish revising the missing posts before moving.";
   else if (target < rewindFloor)
     error = "Earlier Gates and Waits were not recorded for this Run. Cannot safely rewind.";
   else if (barrier)

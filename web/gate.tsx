@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   placement,
   reviewReply,
@@ -10,6 +10,7 @@ import {
   type Selections,
 } from "@factory/shared";
 import { refresh, request } from "./client.ts";
+import { Markdown, Patch } from "./markdown.tsx";
 
 export function FindingsGate({
   id,
@@ -61,11 +62,11 @@ export function FindingsGate({
                 <a href={f.priorUrl}>Previous comment</a>
               </p>
             )}
-            <pre>{f.body}</pre>
+            <Markdown>{f.body}</Markdown>
             <p>
               Recommendation: {f.recommendation.action}. {f.recommendation.reason}
             </p>
-            <pre>{f.draftComment}</pre>
+            <Markdown>{f.draftComment}</Markdown>
             {["Keep", "Drop"].map((label) => (
               <label key={label}>
                 <input
@@ -85,13 +86,14 @@ export function FindingsGate({
           </fieldset>
         );
       })}
+      <p>Selection only, not a post: {items.map((item) => `${item.id} ${item.action}`).join(", ")}</p>
       {reply && (
         <>
           <h4>Preview reply</h4>
           <pre>{reply}</pre>
         </>
       )}
-      <button type="button" disabled={action.isPending} onClick={() => action.mutate()}>
+      <button className="primary" type="button" disabled={action.isPending} onClick={() => action.mutate()}>
         {reply
           ? "Ask or refine"
           : draftReview
@@ -107,14 +109,29 @@ export function FindingsGate({
 
 const verdicts = { APPROVE: "Approve", REQUEST_CHANGES: "Request changes", COMMENT: "Comment" };
 
+function DraftText({ text }: { text: string }) {
+  const [raw, setRaw] = useState(false);
+  return (
+    <>
+      <Markdown>{text}</Markdown>
+      <details onToggle={(event) => setRaw(event.currentTarget.open)}>
+        <summary>Exact Markdown</summary>
+        {raw && <pre>{text}</pre>}
+      </details>
+    </>
+  );
+}
+
 export function Gate({
   id,
+  runId,
   generation,
   batch,
   name,
   onError,
 }: {
   id: string;
+  runId?: string;
   generation: number;
   batch: Batch;
   name?: string;
@@ -150,6 +167,15 @@ export function Gate({
   });
   const count = choices.filter((c) => (reconcile ? c.result === "missing" : c.include)).length;
   const split = reconcile ? undefined : splitApproval(batch, choices);
+  const notes = choices.some((c) => c.note.trim());
+  const review = items.find((item) => item.review);
+  const verdict = choices.find((choice) => choice.id === review?.id && choice.include)?.event;
+  const hunks = useQuery<(string | null)[]>({
+    queryKey: ["review-hunks", id, runId, generation, review?.commit],
+    queryFn: () => request(`/review-hunks/${id}/${runId}/${generation}`),
+    enabled: !!runId && !!review?.review?.comments.length,
+    retry: false,
+  });
   return (
     <div className="question">
       <h3>
@@ -158,8 +184,11 @@ export function Gate({
           ? "Confirm uncertain posts"
           : batch.phase === "revise"
             ? "Material changes require renewed approval"
-            : "Review Draft"}
+            : review && verdict
+              ? `${verdicts[verdict]} review on ${review.target.locator}`
+              : "Review Draft"}
       </h3>
+      {hunks.error && <p role="alert">{hunks.error.message}</p>}
       {split && <p>File in this order. Send back changes for revision, or deselect all to skip.</p>}
       {!reconcile && (
         <p>
@@ -210,11 +239,16 @@ export function Gate({
                 <h4>Review body</h4>
               </>
             )}
-            <pre>{item.content}</pre>
+            <DraftText text={item.content} />
             {item.review?.comments.map((comment, index) => (
               <div key={index}>
                 <code>{placement({ ...comment, startLine: comment.start_line })}</code>
-                <pre>{comment.body}</pre>
+                {hunks.data?.[index] && !hunks.error ? (
+                  <Patch text={hunks.data[index]} />
+                ) : (
+                  <p>{hunks.isFetching ? "Loading diff..." : "Diff unavailable for this location"}</p>
+                )}
+                <DraftText text={comment.body} />
               </div>
             ))}
             <p>Why: {item.why}</p>
@@ -264,22 +298,20 @@ export function Gate({
         </button>
       ) : (
         <>
+          {notes && (
+            <p role="status">Send back all notes for a revised preview, or clear them before approval or skipping.</p>
+          )}
           <button
+            className="primary"
             type="button"
-            disabled={action.isPending || split === "send-back"}
+            disabled={action.isPending || notes || split === "send-back"}
             onClick={() => action.mutate("approve")}
           >
-            {count && choices[0]?.event
-              ? `Submit review: ${verdicts[choices[0].event]}`
-              : count
-                ? `${!split && choices.some((c) => c.include && c.note.trim()) ? "Approve with edits" : "Approve"} (${count})`
-                : "Skip posting"}
+            {verdict ? `Submit review: ${verdicts[verdict]}` : count ? `Approve (${count})` : "Skip posting"}
           </button>
-          {batch.phase === "preview" && (
-            <button type="button" disabled={action.isPending} onClick={() => action.mutate("send-back")}>
-              Send back
-            </button>
-          )}
+          <button type="button" disabled={action.isPending} onClick={() => action.mutate("send-back")}>
+            Send back
+          </button>
         </>
       )}
       {action.error && <p role="alert">{action.error.message}</p>}

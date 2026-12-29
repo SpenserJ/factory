@@ -10,6 +10,12 @@ export type Output = Pick<Run, "runId" | "generation"> & {
   diffs: { path: string; before: string; after: string }[];
 };
 
+export function currentOutput(output: Output | undefined, run: Pick<Run, "runId" | "generation">, sessionId?: string) {
+  return output && output.runId === run.runId && output.generation === run.generation && output.sessionId === sessionId
+    ? output
+    : undefined;
+}
+
 export function outputQuery(id: string, attempt: number, runId: string) {
   return {
     queryKey: ["run", id, runId, attempt],

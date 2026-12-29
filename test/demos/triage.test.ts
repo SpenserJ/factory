@@ -52,18 +52,14 @@ test("mixed Pipelines keep drafts, link earlier Handoffs and show recorded Step 
   await shot("quick-retry");
   await click(button(/^Review · 1/));
   assert.equal(await page.getByLabel("Notes", { exact: true }).inputValue(), "Keep this draft");
-  await click(
-    page
-      .getByRole("article")
-      .filter({ hasText: "review · example/app#5" })
-      .getByRole("button", { name: "Earlier decisions" }),
-  );
-  await click(page.getByRole("link", { name: "prepare" }));
-  const step = page.getByRole("listitem").filter({ hasText: "prepare: done" });
-  await click(step.getByText("Full Handoff", { exact: true }));
-  await click(step.getByText("Diff (2)"));
+  await click(button(/^Open Task$/));
+  await click(button(/^prepare: done$/));
+  const step = page.locator(".pane");
+  await step.getByText("Handoff", { exact: true }).waitFor();
+  await click(step.getByText("Diff", { exact: true }));
   await step.getByText("new value").waitFor();
-  await step.getByText("-old +new", { exact: true }).waitFor();
+  await step.getByText("-old", { exact: true }).waitFor();
+  await step.getByText("+new", { exact: true }).waitFor();
   await shot("handoff-diff");
 });
 
@@ -167,7 +163,7 @@ test("only one connected tab receives each live alert and clicking selects All",
   await arrive(5, "failed");
   const stopped = adopt().workspace;
   const { id } = JSON.parse((await cli("queue", "dev", "app#6", "--workspace", stopped)).stdout);
-  await second.getByRole("heading", { name: "Running · 1" }).waitFor();
+  await second.getByText("1 running", { exact: true }).waitFor();
   await cli("stop-step", id);
   await second.getByRole("button", { name: /All · 5/ }).waitFor();
   await second.reload();
