@@ -492,13 +492,16 @@ function TaskDialog({
     if (!modal) return;
     modal.showModal();
     modal.addEventListener("keydown", keepFocus);
+    modal.querySelector("h1")?.focus();
     return () => {
       modal.removeEventListener("keydown", keepFocus);
       modal.close();
     };
   }, []);
   useLayoutEffect(() => {
-    dialog.current?.querySelector("h1")?.focus();
+    // A new Question can change the row key while the inspector still has focus.
+    const modal = dialog.current;
+    if (modal && !modal.contains(document.activeElement)) modal.querySelector("h1")?.focus();
   }, [item.key]);
   const history = task.history?.map((run) => (
     <details key={run.number}>
