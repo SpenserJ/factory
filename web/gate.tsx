@@ -169,6 +169,7 @@ export function Gate({
   const split = reconcile ? undefined : splitApproval(batch, choices);
   const notes = choices.some((c) => c.note.trim());
   const review = items.find((item) => item.review);
+  const verdict = choices.find((choice) => choice.id === review?.id && choice.include)?.event;
   const hunks = useQuery<(string | null)[]>({
     queryKey: ["review-hunks", id, runId, generation, review?.commit],
     queryFn: () => request(`/review-hunks/${id}/${runId}/${generation}`),
@@ -183,8 +184,8 @@ export function Gate({
           ? "Confirm uncertain posts"
           : batch.phase === "revise"
             ? "Material changes require renewed approval"
-            : review && choices[0]?.event
-              ? `${verdicts[choices[0].event]} review on ${review.target.locator}`
+            : review && verdict
+              ? `${verdicts[verdict]} review on ${review.target.locator}`
               : "Review Draft"}
       </h3>
       {hunks.error && <p role="alert">{hunks.error.message}</p>}
@@ -306,11 +307,7 @@ export function Gate({
             disabled={action.isPending || notes || split === "send-back"}
             onClick={() => action.mutate("approve")}
           >
-            {count && choices[0]?.event
-              ? `Submit review: ${verdicts[choices[0].event]}`
-              : count
-                ? `Approve (${count})`
-                : "Skip posting"}
+            {verdict ? `Submit review: ${verdicts[verdict]}` : count ? `Approve (${count})` : "Skip posting"}
           </button>
           <button type="button" disabled={action.isPending} onClick={() => action.mutate("send-back")}>
             Send back

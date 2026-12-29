@@ -19,9 +19,14 @@ test("Task flow shows each Step's inputs, status and separate output", async (t)
   page.setDefaultTimeout(5000);
   await page.goto((await cli("open", "--print")).stdout.trim());
   await page.getByText("Run 1: running").click();
-  await page.getByRole("button", { name: "review: pending" }).waitFor();
+  const selected = page.getByRole("button", { name: "implement: running" });
+  await selected.click();
+  const input = page.locator(".pane").getByRole("button", { name: "Input" });
+  await input.focus();
   writeFileSync(join(workspace, "finish"), "");
   await page.getByRole("dialog").getByText("Run 1: done").waitFor();
+  assert.ok(await input.evaluate((el) => el === document.activeElement));
+  assert.equal(await page.getByRole("button", { name: "implement: done" }).getAttribute("aria-pressed"), "true");
   await page.getByRole("button", { name: "review: done" }).click();
   const review = page.locator(".pane");
   await review.getByText("Input", { exact: true }).click();

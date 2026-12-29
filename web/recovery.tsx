@@ -286,7 +286,7 @@ export function RecoveryControls({
     <>
       {!pendingGate(run.batch) && ["running", "waiting", "blocked", "failed"].includes(run.status) && (
         <>
-          {command !== "stop-step" && <RecoveryDetails run={run} />}
+          {!quick && command !== "stop-step" && <RecoveryDetails run={run} />}
           <button
             className={quick ? "primary" : undefined}
             type="button"
@@ -294,6 +294,7 @@ export function RecoveryControls({
             onClick={() => action.mutate(command)}
           >
             {command === "clear" ? "Clear" : command === "retry" ? "Retry" : "Stop Step"}
+            {quick && retryScope(run) === "both-reviews" && " both reviews"}
           </button>
         </>
       )}

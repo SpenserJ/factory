@@ -56,6 +56,45 @@ test("split previews show labels and require Send back for changes except Skip a
   expect(screen.getByRole("button", { name: "Skip posting" })).toHaveProperty("disabled", false);
 });
 
+test("the heading and action follow the selected review, even after another item", async () => {
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={client}>
+      <Gate
+        id="mixed"
+        generation={1}
+        batch={{
+          phase: "preview",
+          posted: [],
+          items: [
+            {
+              id: "note",
+              target: { kind: "jira-comment", locator: "APP-12" },
+              content: "Ready",
+              why: "Update",
+              include: true,
+            },
+            {
+              id: "review",
+              target: { kind: "github-pr-review", locator: "example/app#2" },
+              content: "Looks good",
+              why: "Checked",
+              include: true,
+              review: { event: "APPROVE", comments: [] },
+            },
+          ],
+        }}
+      />
+    </QueryClientProvider>,
+  );
+  await user.selectOptions(screen.getByRole("combobox"), "COMMENT");
+  expect(screen.getByRole("heading", { name: /Comment review on example\/app#2/ })).toBeDefined();
+  expect(screen.getByRole("button", { name: "Submit review: Comment" })).toBeDefined();
+  await user.click(within(screen.getByRole("group", { name: /^review:/ })).getByRole("checkbox"));
+  expect(screen.getByRole("heading", { name: /Review Draft/ })).toBeDefined();
+  expect(screen.getByRole("button", { name: "Approve (1)" })).toBeDefined();
+});
+
 function preview(phase: "preview" | "revise" = "preview") {
   const user = userEvent.setup();
   const requests: unknown[] = [];

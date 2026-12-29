@@ -18,7 +18,7 @@
 [hidden] { display: none !important; }
 body { margin: 0; overflow-wrap: anywhere; }
 main { max-width: 1600px; margin: auto; padding: 0 20px 24px; }
-h1, h2, h3, legend, header strong { font: 600 16px/22px system-ui; margin: 0; }
+h1, h2, h3, legend { font: 600 16px/22px system-ui; margin: 0; }
 p, h4, pre, details, .markdown > * { margin: 8px 0; }
 header, nav, .identity, .quick, .path, .branches { display: flex; gap: 8px; align-items: center; }
 header, nav, .identity { flex-wrap: wrap; }
@@ -51,7 +51,7 @@ summary { cursor: pointer; }
 a, summary, .source b { color: var(--accent); }
 nav { margin: 12px 0 16px; }
 main > nav { position: sticky; top: 0; background: var(--canvas); z-index: 1; padding-block: 6px; }
-article :focus-visible { scroll-margin-top: 64px; }
+article, article :focus-visible { scroll-margin-top: 64px; }
 nav button { border-color: transparent; }
 nav small { margin-left: 8px; }
 button[aria-pressed=true] { background: #253e61; border-color: var(--accent); box-shadow: inset 0 -2px var(--accent); }
@@ -78,9 +78,8 @@ article[aria-label] .decision { border-color: var(--amber); }
 .quick { padding: 9px 12px; }
 .quick > div:first-child { flex: 1; }
 .quick strong { display: block; }
-.quick > p { margin: 0; max-width: 38%; color: var(--muted); font-size: 13px; }
-.quick:has([role=alert]), .quick:has(section) { flex-wrap: wrap; }
-.quick [role=alert], .quick section { width: 100%; }
+.quick:has([role=alert]) { flex-wrap: wrap; }
+.quick [role=alert] { width: 100%; }
 .background { display: grid; text-align: left; padding: 12px; width: 100%; border: none; }
 .background progress { width: 84px; height: 8px; accent-color: var(--green); }
 .progress, .reviews { margin: 8px 0; }
@@ -121,7 +120,7 @@ dialog header { padding: 12px 16px; }
   main { padding: 0 8px; }
   .decision, .inspector { display: block; }
   .quick { flex-wrap: wrap; }
-  .quick > div:first-child, .quick > p { flex: auto; width: 100%; max-width: none; }
+  .quick > div:first-child { flex: auto; width: 100%; }
   .rail, .pane { overflow: visible; }
   dialog[open] { display: block; }
 }

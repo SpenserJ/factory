@@ -5,6 +5,28 @@ import test from "node:test";
 import { browserContext } from "./browser.ts";
 import { dev, fixture } from "./fixture.ts";
 
+test("a background Task asking a Question keeps the inspector and selected tab mounted", async (t) => {
+  const { cli, adopt } = fixture(t);
+  const { workspace } = adopt();
+  await cli("queue", "dev", "app#1", "--workspace", workspace);
+  const page = await (await browserContext(t)).newPage();
+  page.setDefaultTimeout(5000);
+  await page.goto((await cli("open", "--print")).stdout.trim());
+  await page.getByText("Run 1: running").click();
+  const dialog = page.getByRole("dialog");
+  const input = dialog.getByRole("button", { name: "Input", exact: true });
+  await input.click();
+  writeFileSync(join(workspace, "finish"), "native");
+  const question = dialog.getByRole("button", { name: "Question", exact: true });
+  await question.waitFor();
+  assert.ok(await input.evaluate((el) => el === document.activeElement));
+  assert.equal(await input.getAttribute("aria-pressed"), "true");
+  await question.click();
+  await dialog.getByLabel("Environment").fill("Friday");
+  await page.keyboard.press("Escape");
+  assert.equal(await page.getByLabel("Environment").inputValue(), "Friday");
+});
+
 test("send one reply to the native Question and resume the Session in place", async (t) => {
   const { cli, adopt } = fixture(t);
   const { workspace } = adopt();

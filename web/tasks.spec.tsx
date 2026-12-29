@@ -281,7 +281,7 @@ test("live tool calls at the same text offset append once without reloading the 
   expect(requests).not.toHaveBeenCalled();
 });
 
-test("shows Retry scope inline and the review pair in Context and Task", async () => {
+test("shows Retry scope and the review pair in Context and Task", async () => {
   const { user, posts } = await queue([failure, { ...review, status: "running", questions: [] }], undefined, () =>
     Response.json("Step attempt changed. Refresh and try again.", { status: 409 }),
   );
@@ -295,7 +295,7 @@ test("shows Retry scope inline and the review pair in Context and Task", async (
     expect(summary.getByText("Invalid Findings")).toBeDefined();
     expect(screen.getByText("Retry starts a fresh Session for code-review only.")).toBeDefined();
   }
-  expect(screen.getByText("Retry starts a fresh Session for code-review only.")).toBeDefined();
+  expect(screen.queryByText("Retry starts a fresh Session for code-review only.")).toBeNull();
   await user.click(screen.getByRole("button", { name: "Context" }));
   progress();
   await user.click(screen.getByRole("button", { name: "Open Task" }));
@@ -356,17 +356,18 @@ test("keeps concurrent statuses and branch errors separate without guessing topo
   const active = screen.getByRole("region", { name: "Step progress" });
   expect(active?.textContent).toContain("running: lint");
   expect(active?.textContent).toContain("waiting: test");
-  expect(screen.getByRole("alert", { name: "one" }).textContent).toBe("Missing report");
-  expect(screen.getByRole("alert", { name: "two" }).textContent).toBe("Could not compile");
+  expect(active.textContent).toMatch(/failed: one.*Missing report/);
+  expect(active.textContent).toMatch(/failed: two.*Could not compile/);
   expect(active?.textContent).toContain("Run: Invalid Findings");
 });
 
-test("a failed Session summarizes Open items without dumping the Handoff into the alert", async () => {
+test("a failed Session shows its cause without announcing the collapsed row as an alert", async () => {
   const handoff =
     "---\nstatus: failed\nproduced: []\n---\n## Produced\nReport\n## Decisions and why\nStopped\n## Open items\nMissing approval\nMore context";
   const steps = [{ name: "code-review", status: "failed", handoff }];
   const { user } = await queue([{ ...failure, error: undefined, handoff, steps }]);
-  expect(screen.getByRole("alert", { name: "code-review" }).textContent).toBe("Missing approval");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByText("Missing approval")).toBeDefined();
   await user.click(screen.getByRole("button", { name: "Context" }));
   expect(within(screen.getByRole("region", { name: "Step progress" })).getByText("Missing approval")).toBeDefined();
   expect(screen.getByText(/More context/).textContent).toBe(handoff);
@@ -374,7 +375,8 @@ test("a failed Session summarizes Open items without dumping the Handoff into th
 
 test("Retry does not promise a new Session when all posts are already confirmed", async () => {
   const batch = { phase: "retry", items: [{ id: "issue", include: true }], posted: [{ id: "issue" }] };
-  await queue([{ ...dev, questions: [], status: "failed", step: "split.post", batch }]);
+  const { user } = await queue([{ ...dev, questions: [], status: "failed", step: "split.post", batch }]);
+  await user.click(screen.getByRole("button", { name: "Context" }));
   expect(screen.getByText("Retry verifies the recorded posts without a new Session.")).toBeDefined();
   expect(screen.getByRole("button", { name: "Retry" })).toBeDefined();
 });
@@ -387,7 +389,10 @@ const blockedReview = {
 };
 
 test("Retry exposes the sibling blocker it will clear", async () => {
-  await queue([{ ...failure, steps: [blockedReview, failure.steps[2]] }]);
+  const { user } = await queue([{ ...failure, steps: [blockedReview, failure.steps[2]] }]);
+  expect(screen.getByRole("button", { name: "Retry both reviews" })).toBeDefined();
+  expect(screen.queryByRole("region", { name: "Blocker" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Context" }));
   const blocker = screen.getByRole("region", { name: "Blocker" });
   expect(blocker.textContent).toMatch(/my-code-review.*Grant access/);
   expect(screen.getByText(/Retry clears the blocker and starts fresh Sessions for both reviewers/)).toBeDefined();
@@ -413,7 +418,7 @@ test.each(["Nothing", "- None.", "N/A", "None at this time"])(
       { ...failure, id: "failed", error: undefined, steps: [{ ...step, status: "failed" }] },
     ]);
     expect(screen.getByRole("region", { name: "Blocker" }).textContent).toBe(body);
-    expect(screen.getByRole("alert", { name: step.name }).textContent).toBe("Needs access");
+    expect(screen.getByText("Needs access")).toBeDefined();
   },
 );
 
@@ -619,6 +624,18 @@ function gates() {
   return { merge, wait, post, thread, pr };
 }
 
+test("Gate Conversation rejects output from a different Session of the same Step", async () => {
+  const { post } = gates();
+  const step = { name: post.step, sessionId: "current" };
+  const { user } = await queue([{ ...post, steps: [step] }], undefined, undefined, {
+    ...post,
+    steps: [{ ...step, sessionId: "old", output: "Stale context", diffs: [] }],
+  });
+  await user.click(screen.getByText("Conversation"));
+  expect(await screen.findByText("Session output unavailable")).toBeDefined();
+  expect(screen.queryByText("Stale context")).toBeNull();
+});
+
 test("filters sidebar and decisions together without counting readiness", async () => {
   const { merge } = gates();
   const running = { ...dev, status: "running", questions: [] };
@@ -639,11 +656,12 @@ test("filters sidebar and decisions together without counting readiness", async 
   expect(sidebar.getByText("Run 1: paused")).toBeDefined();
   await update({ ...merge, status: "wait", poll: undefined }, "Waiting · 2");
   await user.click(sidebar.getByText("Run 1: wait"));
-  expect(sidebar.getByText(/Readiness unknown/)).toBeDefined();
-  expect(sidebar.queryByText(/Next check/)).toBeNull();
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByText(/Readiness unknown/)).toBeDefined();
+  expect(dialog.queryByText(/Next check/)).toBeNull();
   await update({ ...merge, status: "wait" }, "Waiting · 2");
-  await sidebar.findByText("abcdef123456");
-  expect(sidebar.getByText("PR is still open.")).toBeDefined();
+  await dialog.findByText("abcdef123456");
+  expect(dialog.getByText("PR is still open.")).toBeDefined();
   expect(tab(/Dev · 0/)).toBeDefined();
   expect(screen.queryByRole("button", { name: "Merge" })).toBeNull();
   await user.click(tab(/^Back to queue$/));
@@ -662,8 +680,9 @@ test("filters sidebar and decisions together without counting readiness", async 
   expect(screen.queryByRole("button", { name: "Merge" })).toBeNull();
   await update({ ...running, number: 2, runId: "next", history: [done] }, "Running · 1");
   await user.click(sidebar.getByText("Run 2: running"));
-  await user.click(sidebar.getByText("Run 1: done"));
-  expect(sidebar.getByText("Shipped")).toBeDefined();
+  const history = within(screen.getByRole("dialog"));
+  await user.click(history.getByText("Run 1: done"));
+  expect(history.getByText("Shipped")).toBeDefined();
   expect(posts).toEqual([]);
 });
 
@@ -1060,7 +1079,7 @@ test("opens the exact request from a row or button and keeps sibling replies ind
   await user.type(later.getByRole("textbox"), "Later reply");
   expect(screen.getAllByRole("article")).toHaveLength(3);
   await user.click(later.getByRole("button", { name: "Open Task" }));
-  expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+  expect(document.activeElement).toBe(within(screen.getByRole("dialog")).getByRole("heading", { level: 1 }));
   expect(screen.getByRole("heading", { name: "Second reviewer" })).toBeDefined();
   expect(screen.getAllByRole("list", { name: "Pipeline" })).toHaveLength(1);
   expect(screen.queryByRole("textbox", { name: "A" })).toBeNull();

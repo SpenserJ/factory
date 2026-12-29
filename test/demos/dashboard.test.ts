@@ -246,9 +246,16 @@ test("inspect a review and select findings separately from posting", async (t) =
     assert.ok(await locator.evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight));
   await shot("queue", false);
   await Promise.all([page.waitForResponse("**/gate/221"), click(submit)]);
-  await page.getByText("Review Findings").evaluate((el) => el.scrollIntoView());
+  const heading = page.getByText("Review Findings");
+  await heading.evaluate((el) => el.closest("article")?.scrollIntoView());
   await click(page.getByLabel("Keep", { exact: true }).last());
   await page.getByText(/F1 keep, F2 keep/).waitFor();
+  assert.ok(
+    await heading.evaluate((el) => {
+      const tabs = document.querySelector("main > nav");
+      return tabs && el.getBoundingClientRect().top >= tabs.getBoundingClientRect().bottom;
+    }),
+  );
   await shot("findings", false);
   assert.deepEqual(posts, [
     {

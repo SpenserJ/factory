@@ -6,13 +6,9 @@
 
 <!-- For each issue this PR resolves, add a closing keyword such as: Closes #123 -->
 
-## Demo
+## Demo and evidence
 
-<!-- Show how to exercise the change and the result. For features, include screenshots and videos as described in docs/agents/pr-demos.md. -->
-
-## Evidence
-
-<!-- Show the before and after. For features, follow docs/agents/pr-demos.md for screenshots and videos. -->
+<!-- Show how to exercise the change and compare the result before and after. For features, include screenshots and videos as described in docs/agents/pr-demos.md. -->
 
 ## Merge Danger
 

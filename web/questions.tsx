@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { formatReply, type Answers, type Question, type Run, type SessionEvent } from "@factory/shared";
 import { refresh, request } from "./client.ts";
-import { outputQuery } from "./output.ts";
+import { currentOutput, outputQuery } from "./output.ts";
 import { Markdown } from "./markdown.tsx";
 
 type Toggle = { "aria-expanded": boolean; onClick: () => void };
@@ -63,16 +63,9 @@ function RawOutput({ id, context }: { id: string; context: NonNullable<Question[
   });
   if (result.isPending) return <p>Loading...</p>;
   if (result.error) return <p role="alert">{result.error.message}</p>;
-  const output = result.data[context.step];
+  const output = currentOutput(result.data[context.step], context, context.sessionId);
   const text = output?.sessionOutput ?? output?.output;
-  if (
-    !output ||
-    !text ||
-    output.runId !== context.runId ||
-    output.generation !== context.generation ||
-    output.sessionId !== context.sessionId
-  )
-    return <p>Raw output unavailable</p>;
+  if (!text) return <p>Raw output unavailable</p>;
   return (
     <section aria-label="Raw Session output">
       <pre>{text}</pre>

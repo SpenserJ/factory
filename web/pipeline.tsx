@@ -3,7 +3,7 @@ import { Exchange } from "./questions.tsx";
 import { useRef, useState, type ReactNode } from "react";
 import { Markdown, Patch } from "./markdown.tsx";
 import { handoffSummary, parseHandoff, reviewPair, type Run, type RunStep } from "@factory/shared";
-import { outputQuery, type Output } from "./output.ts";
+import { currentOutput, outputQuery, type Output } from "./output.ts";
 import { AttemptHistory } from "./recovery.tsx";
 
 function StepStatus({ step }: { step: RunStep }) {
@@ -13,7 +13,7 @@ function StepStatus({ step }: { step: RunStep }) {
         {step.status}: {step.name}
       </span>
       {step.status === "failed" && (
-        <div role="alert" aria-label={step.name}>
+        <div data-status="failed">
           {step.error || handoffSummary(step.handoff, "openItems") || "Error details unavailable"}
         </div>
       )}
@@ -52,6 +52,10 @@ export function StepProgress({ run }: { run: Run }) {
       {run.error && run.error !== current?.error && <div role="alert">Run: {run.error}</div>}
     </section>
   );
+}
+
+function fencedPatches(text: string) {
+  return Array.from(text.matchAll(/^```(?:diff|patch)[ \t]*\r?\n([\s\S]*?)^```/gm));
 }
 
 function Diffs({ data, patches }: { data: Output; patches: RegExpMatchArray[] }) {
@@ -161,16 +165,9 @@ export function Flowchart({
   }
   const step = steps.find((s) => `step:${s.name}` === selected || `gate:${s.name}` === selected);
   const hold = holds.find((_, i) => `hold:${i}` === selected || `merge:${i}` === selected);
-  const snapshot = step && details.data?.[step.name];
-  const data =
-    snapshot &&
-    snapshot.runId === run.runId &&
-    snapshot.generation === run.generation &&
-    snapshot.sessionId === step?.sessionId
-      ? snapshot
-      : undefined;
+  const data = step && currentOutput(details.data?.[step.name], run, step.sessionId);
   const text = data?.sessionOutput ?? data?.output ?? "";
-  const patches = Array.from(text.matchAll(/^```(?:diff|patch)[ \t]*\r?\n([\s\S]*?)^```/gm));
+  const patches = fencedPatches(text);
   const tabs = [
     selected === active && (kind === "Question" || kind === "Gate") && kind,
     step?.handoff && "Handoff",
@@ -316,7 +313,7 @@ type Toggle = { "aria-expanded": boolean; onClick: () => void };
 
 function SessionOutput({ data, toggle, tools }: { data: Output; toggle: Toggle; tools: (id: string) => Toggle }) {
   const text = data.sessionOutput ?? data.output;
-  const patches = Array.from(text.matchAll(/^```(?:diff|patch)[ \t]*\r?\n([\s\S]*?)^```/gm));
+  const patches = fencedPatches(text);
   return (
     <>
       {data.sessionEvents?.length || text ? (

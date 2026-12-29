@@ -10,7 +10,7 @@ import { QuestionCard } from "./questions.tsx";
 import { Flowchart, InlinePath, StepProgress, useExpansion } from "./pipeline.tsx";
 import { Triggers } from "./triggers.tsx";
 import { identity, Sources } from "./sources.tsx";
-import { outputQuery } from "./output.ts";
+import { currentOutput, outputQuery } from "./output.ts";
 import { Markdown } from "./markdown.tsx";
 import { ArchiveControls, AttemptHistory, RecoveryControls, RecoveryDetails } from "./recovery.tsx";
 
@@ -136,7 +136,8 @@ function WaitDetails({ run: { hold, poll } }: { run: Run }) {
 function Conversation({ run, generation }: { run: Run; generation: number }) {
   const [open, setOpen] = useState(false);
   const result = useQuery({ ...outputQuery(run.id, generation, run.runId), enabled: open });
-  const output = result.data?.[run.step];
+  const step = run.steps ? run.steps.find((s) => s.name === run.step) : run;
+  const output = step && currentOutput(result.data?.[run.step], run, step.sessionId);
   const text = output?.sessionOutput ?? output?.output;
   return (
     <details onToggle={(event) => setOpen(event.currentTarget.open)}>
@@ -146,7 +147,7 @@ function Conversation({ run, generation }: { run: Run; generation: number }) {
           <p role="alert">{result.error.message}</p>
         ) : result.isPending ? (
           <p>Loading...</p>
-        ) : output?.runId === run.runId && output?.generation === run.generation && text ? (
+        ) : text ? (
           <Markdown>{text}</Markdown>
         ) : (
           <p>Session output unavailable</p>
@@ -177,18 +178,20 @@ function Workspace({ path }: { path: string }) {
   );
 }
 
-function usePanel(active: boolean, content: ReactNode) {
+type Slot = React.RefObject<HTMLDivElement | null>;
+
+function usePanel(pane: Slot | undefined, content: ReactNode) {
   const inline = useRef<HTMLDivElement>(null);
-  const pane = useRef<HTMLDivElement>(null);
   const [host] = useState(() => document.createElement("div"));
+  useLayoutEffect(() => () => host.remove(), [host]);
   // Move the existing form or source passage without remounting its state.
   useLayoutEffect(() => {
     const slot = inline.current;
-    if (slot) slot.style.minHeight = active ? `${slot.offsetHeight}px` : "";
-    const target = (active ? pane : inline).current;
+    if (slot) slot.style.minHeight = pane ? `${slot.offsetHeight}px` : "";
+    const target = (pane ?? inline).current;
     if (target && host.parentNode !== target) target.append(host);
   });
-  return { inline: <div ref={inline} />, pane: <div ref={pane} />, content: createPortal(content, host) };
+  return { inline: <div ref={inline} />, content: createPortal(content, host) };
 }
 
 function keepFocus(this: HTMLDialogElement, event: KeyboardEvent) {
@@ -205,12 +208,20 @@ function keepFocus(this: HTMLDialogElement, event: KeyboardEvent) {
   }
 }
 
+function requestStep({ question, run }: Row) {
+  const context = question?.context;
+  return context &&
+    context.runId === run?.runId &&
+    context.generation === run.generation &&
+    run.steps?.some((s) => s.name === context.step && s.sessionId === context.sessionId)
+    ? context.step
+    : run?.step;
+}
+
 function Card({
   item,
   expansion,
-  active,
-  close,
-  siblings,
+  slots,
   now,
   visible,
   open,
@@ -218,9 +229,7 @@ function Card({
 }: {
   item: Row;
   expansion: ReturnType<typeof useExpansion>;
-  active: boolean;
-  close: () => void;
-  siblings: Row[];
+  slots?: { form: Slot; info: Slot };
   now: number;
   visible: boolean;
   open: (row: Row) => void;
@@ -230,19 +239,7 @@ function Card({
   const reportGateError = (error: Error) => report(`${identity(task)}: ${error.message}`);
   const contextToggle = expansion(JSON.stringify([task.id, run?.runId, task.number, "context"]));
   const context = contextToggle["aria-expanded"];
-  const dialog = useRef<HTMLDialogElement>(null);
-  useLayoutEffect(() => {
-    const modal = dialog.current;
-    if (modal) {
-      modal.showModal();
-      modal.addEventListener("keydown", keepFocus);
-      modal.querySelector("h1")?.focus();
-    }
-    return () => {
-      modal?.removeEventListener("keydown", keepFocus);
-      modal?.close();
-    };
-  }, [active]);
+  const active = !!slots;
   const shared = (run?.questions?.length ?? 0) > 1;
   const gate = pendingGate(run?.batch);
   const readiness = run?.poll?.readiness;
@@ -251,14 +248,7 @@ function Card({
   const index = steps.findIndex((step) => step.name === run?.step);
   const current = steps[index];
   const quick = item.group === "Quick";
-  const contextStep = item.question?.context;
-  const step =
-    contextStep &&
-    contextStep.runId === run?.runId &&
-    contextStep.generation === run.generation &&
-    steps.some((s) => s.name === contextStep.step && s.sessionId === contextStep.sessionId)
-      ? contextStep.step
-      : run?.step;
+  const step = requestStep(item);
   const cause = current?.error || run?.error || handoffSummary(current?.handoff, "openItems");
   const overview = (
     <>
@@ -333,21 +323,7 @@ function Card({
       {(run?.status === "wait" || (run?.hold?.active && gate)) && <WaitDetails run={run} />}
     </>
   );
-  const secondary = (
-    <>
-      {!run ? (
-        <Controls task={task} />
-      ) : run.status === "done" ? (
-        <ArchiveControls run={run} />
-      ) : (
-        <>
-          {shared && <p>These controls affect all reviewers in this Run.</p>}
-          <RecoveryControls run={run} generation={generation} />
-        </>
-      )}
-    </>
-  );
-  const decision = (
+  const requestForm = (
     <>
       {run && item.question && <QuestionCard run={run} question={item.question} />}
       {run && item.merge && <MergeGate key={generation} run={run} onError={reportGateError} />}
@@ -391,30 +367,6 @@ function Card({
       {run && kind === "Gate" && !item.merge && <Conversation run={run} generation={generation} />}
     </>
   );
-  const history = (
-    <>
-      {task.history?.map((run) => (
-        <details key={run.number}>
-          <summary>
-            Run {run.number}: {run.status}
-          </summary>
-          <code>{run.startingSha}</code>
-          {(run.steps ?? [{ ...run, name: run.step }]).map((step) => (
-            <section key={step.name}>
-              <h3>
-                {step.name}: {step.status}
-              </h3>
-              <AttemptHistory attempts={step.attempts} />
-              <code>
-                {step.folder}/{step.name}
-              </code>
-              <pre>{step.handoff ?? step.error}</pre>
-            </section>
-          ))}
-        </details>
-      ))}
-    </>
-  );
   const originButton = useRef<HTMLButtonElement>(null);
   const openButton = (
     <button ref={originButton} type="button" onClick={() => open(item)}>
@@ -422,7 +374,7 @@ function Card({
     </button>
   );
   const completed = steps.filter((s) => s.status === "done").length;
-  const form = usePanel(active, decision);
+  const form = usePanel(slots?.form, requestForm);
   function openRow(event: React.MouseEvent) {
     if (
       active ||
@@ -435,7 +387,7 @@ function Card({
     open(item);
   }
   const info = usePanel(
-    active,
+    slots?.info,
     (active || (kind && (!quick || context))) && (
       <>
         {overview}
@@ -444,136 +396,186 @@ function Card({
     ),
   );
   return (
-    <>
-      {/* biome-ignore lint/a11y/useKeyWithClickEvents: Open Task provides equivalent keyboard access. */}
-      <article aria-hidden={active} aria-label={item.question?.message} onClick={openRow}>
-        {!kind ? (
-          <button className="background" type="button" onClick={() => open(item)}>
-            <Sources task={task} visible={visible} compact />
-            <strong>{identity(task)}</strong>
-            <span>
-              Run {task.number}: {run?.status ?? "paused"}
-            </span>
-            <span>
-              {run?.status === "wait" ? run.hold?.label : step} {run?.updatedAt && age(now, run.updatedAt)}
-            </span>
-            {run?.poll?.error && <span role="alert">{run.poll.error}</span>}
-            {run?.poll?.blockers?.length ? <span>Waiting on {run.poll.blockers.join(", ")}</span> : null}
-            {run?.stalled && <span role="alert">No Session activity for 15 minutes</span>}
-            {steps.length > 0 && <progress aria-label="Completed Steps" value={completed} max={steps.length} />}
-          </button>
-        ) : quick && run ? (
-          <>
-            <div className="quick">
+    <article aria-hidden={active} aria-label={item.question?.message} onClick={openRow}>
+      {!kind ? (
+        <button className="background" type="button" onClick={() => open(item)}>
+          <Sources task={task} visible={visible} compact />
+          <strong>{identity(task)}</strong>
+          <span>
+            Run {task.number}: {run?.status ?? "paused"}
+          </span>
+          <span>
+            {run?.status === "wait" ? run.hold?.label : step} {run?.updatedAt && age(now, run.updatedAt)}
+          </span>
+          {run?.poll?.error && <span role="alert">{run.poll.error}</span>}
+          {run?.poll?.blockers?.length ? <span>Waiting on {run.poll.blockers.join(", ")}</span> : null}
+          {run?.stalled && <span role="alert">No Session activity for 15 minutes</span>}
+          {steps.length > 0 && <progress aria-label="Completed Steps" value={completed} max={steps.length} />}
+        </button>
+      ) : quick && run ? (
+        <>
+          <div className="quick">
+            <div>
+              <strong title={item.merge ? undefined : cause}>
+                {item.merge ? (
+                  `Merge ${run.hold?.pr}`
+                ) : (
+                  <>
+                    Retry {step}: <span data-status="failed">{cause || "Failure details unavailable"}</span>
+                  </>
+                )}
+              </strong>
               <div>
-                <strong title={item.merge ? undefined : cause}>
-                  {item.merge ? (
-                    `Merge ${run.hold?.pr}`
-                  ) : (
-                    <>
-                      Retry {step}:{" "}
-                      <span role="alert" aria-label={step}>
-                        {cause || "Failure details unavailable"}
-                      </span>
-                    </>
-                  )}
-                </strong>
-                <div>
-                  <span>{identity(task)}</span> · {age(now, since)}{" "}
-                  {item.merge && `· Squash · ${readiness?.threads.length} open threads`}
-                </div>
+                <span>{identity(task)}</span> · {age(now, since)}{" "}
+                {item.merge && `· Squash · ${readiness?.threads.length} open threads`}
               </div>
-              {item.merge ? form.inline : !active && <RecoveryControls run={run} generation={generation} quick />}
-              <button type="button" {...contextToggle}>
-                Context
-              </button>
             </div>
-            {context && (
-              <section className="context">
-                {info.inline}
-                {openButton}
-              </section>
-            )}
-          </>
-        ) : (
-          <div className="decision">
+            {item.merge ? form.inline : !active && <RecoveryControls run={run} generation={generation} quick />}
+            <button type="button" {...contextToggle}>
+              Context
+            </button>
+          </div>
+          {context && (
             <section className="context">
               {info.inline}
+              {!item.merge && !active && <RecoveryDetails run={run} />}
               {openButton}
             </section>
-            <section>
-              {kind === "Blocked" && run && !active && (
-                <>
-                  <h3>{step} is blocked</h3>
-                  <RecoveryDetails run={run} />
-                  <p>Resolve the blocker before continuing this Run.</p>
-                </>
-              )}
-              {form.inline}
-            </section>
-          </div>
-        )}
-        {run && (!quick || context) && (
-          <InlinePath
-            run={run}
-            expansion={expansion}
-            anchor={item.question ? `${run.id}-${item.question.id}` : run.id}
-          />
-        )}
-        {form.content}
-        {info.content}
-      </article>
-      {active && (
-        <dialog
-          aria-label={`Task: ${identity(task)}`}
-          ref={dialog}
-          onCancel={(e) => {
-            e.preventDefault();
-            close();
-          }}
-        >
-          <header>
-            <h1 tabIndex={-1}>Task: {identity(task)}</h1>
-            <button type="button" onClick={close}>
-              Back to queue
-            </button>
-          </header>
-          {run ? (
-            <Flowchart
-              run={run}
-              expansion={expansion}
-              stepName={step ?? run.step}
-              kind={kind}
-              merge={item.merge}
-              overview={
-                <>
-                  {info.pane}
-                  {history}
-                </>
-              }
-              controls={secondary}
-            >
-              {siblings.length > 1 && (
-                <nav aria-label="Task requests">
-                  {siblings.map((row, i) => (
-                    <button type="button" key={row.key} aria-pressed={row.key === item.key} onClick={() => open(row)}>
-                      Question {i + 1}: {row.question?.message}
-                    </button>
-                  ))}
-                </nav>
-              )}
-              {form.pane}
-            </Flowchart>
-          ) : (
-            <section className="context">
-              {info.pane}
-              {secondary}
-              {history}
-            </section>
           )}
-        </dialog>
+        </>
+      ) : (
+        <div className="decision">
+          <section className="context">
+            {info.inline}
+            {openButton}
+          </section>
+          <section>
+            {kind === "Blocked" && run && !active && (
+              <>
+                <h3>{step} is blocked</h3>
+                <RecoveryDetails run={run} />
+                <p>Resolve the blocker before continuing this Run.</p>
+              </>
+            )}
+            {form.inline}
+          </section>
+        </div>
       )}
-    </>
+      {run && (!quick || context) && (
+        <InlinePath run={run} expansion={expansion} anchor={item.question ? `${run.id}-${item.question.id}` : run.id} />
+      )}
+      {form.content}
+      {info.content}
+    </article>
+  );
+}
+
+function TaskDialog({
+  item,
+  expansion,
+  slots,
+  close,
+  siblings,
+  open,
+}: {
+  item: Row;
+  expansion: ReturnType<typeof useExpansion>;
+  slots: { form: Slot; info: Slot };
+  close: () => void;
+  siblings: Row[];
+  open: (row: Row) => void;
+}) {
+  const { task, run, kind } = item;
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const modal = dialog.current;
+    if (!modal) return;
+    modal.showModal();
+    modal.addEventListener("keydown", keepFocus);
+    modal.querySelector("h1")?.focus();
+    return () => {
+      modal.removeEventListener("keydown", keepFocus);
+      modal.close();
+    };
+  }, []);
+  const history = task.history?.map((run) => (
+    <details key={run.number}>
+      <summary>
+        Run {run.number}: {run.status}
+      </summary>
+      <code>{run.startingSha}</code>
+      {(run.steps ?? [{ ...run, name: run.step }]).map((step) => (
+        <section key={step.name}>
+          <h3>
+            {step.name}: {step.status}
+          </h3>
+          <AttemptHistory attempts={step.attempts} />
+          <code>
+            {step.folder}/{step.name}
+          </code>
+          <pre>{step.handoff ?? step.error}</pre>
+        </section>
+      ))}
+    </details>
+  ));
+  return (
+    <dialog
+      aria-label={`Task: ${identity(task)}`}
+      ref={dialog}
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
+    >
+      <header>
+        <h1 tabIndex={-1}>Task: {identity(task)}</h1>
+        <button type="button" onClick={close}>
+          Back to queue
+        </button>
+      </header>
+      {run ? (
+        <Flowchart
+          run={run}
+          expansion={expansion}
+          stepName={requestStep(item) ?? run.step}
+          kind={kind}
+          merge={item.merge}
+          overview={
+            <>
+              <div ref={slots.info} />
+              {history}
+            </>
+          }
+          controls={
+            run.status === "done" ? (
+              <ArchiveControls run={run} />
+            ) : (
+              <>
+                {siblings.length > 1 && <p>These controls affect all reviewers in this Run.</p>}
+                <RecoveryControls run={run} generation={run.generation ?? run.attempts?.length ?? 0} />
+              </>
+            )
+          }
+        >
+          {siblings.length > 1 && (
+            <nav aria-label="Task requests">
+              {siblings.map((row, i) => (
+                <button type="button" key={row.key} aria-pressed={row.key === item.key} onClick={() => open(row)}>
+                  Question {i + 1}: {row.question?.message}
+                </button>
+              ))}
+            </nav>
+          )}
+          <div ref={slots.form} />
+        </Flowchart>
+      ) : (
+        <section className="context">
+          <div ref={slots.info} />
+          <Controls task={task} />
+          {history}
+        </section>
+      )}
+    </dialog>
   );
 }
 
@@ -582,7 +584,13 @@ export function Tasks() {
   const queue = useQuery<Task[]>({ queryKey, queryFn: () => request("/tasks"), retry: false });
   const [tab, setTab] = useState("");
   const [errors, setErrors] = useState<string[]>([]);
-  const [target, setTarget] = useState<{ key: string; questionRunId?: string }>();
+  const [target, setTarget] = useState<{
+    key: string;
+    taskId: string;
+    runId?: string;
+    kind: Row["kind"];
+  }>();
+  const slots = { form: useRef<HTMLDivElement>(null), info: useRef<HTMLDivElement>(null) };
   const origin = useRef<HTMLElement | null>(null);
   const positions = useRef(new Map<string, number>());
   const selectedTab = useRef<HTMLButtonElement>(null);
@@ -602,13 +610,24 @@ export function Tasks() {
   const active = items.find((item) => item.key === target?.key);
   if (target && !active) {
     const next =
-      target.questionRunId && pending.find((item) => item.question && item.run?.runId === target.questionRunId);
-    setTarget(next ? { ...target, key: next.key } : undefined);
+      target.runId &&
+      pending.find(
+        (item) =>
+          item.task.id === target.taskId &&
+          item.run?.runId === target.runId &&
+          (!target.kind || (target.kind === "Question" && item.question)),
+      );
+    setTarget(next ? { ...target, key: next.key, kind: next.kind } : undefined);
   }
   const siblings = active ? pending.filter((item) => item.task === active.task) : [];
   function openTask(item: Row) {
     if (!active) origin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setTarget({ key: item.key, questionRunId: item.question ? item.run?.runId : undefined });
+    setTarget({
+      key: item.key,
+      taskId: item.task.id,
+      runId: item.run?.runId,
+      kind: item.kind,
+    });
   }
   useEffect(() => {
     if (previous.current === active?.key) return;
@@ -653,9 +672,7 @@ export function Tasks() {
                 expansion={expansion}
                 visible={shown}
                 report={(message) => setErrors((old) => [...new Set([...old, message])])}
-                active={active === item}
-                siblings={siblings}
-                close={() => setTarget(undefined)}
+                slots={active === item ? slots : undefined}
                 now={now}
                 open={openTask}
               />
@@ -673,7 +690,7 @@ export function Tasks() {
   return (
     <>
       <header>
-        <strong>Software Factory{import.meta.env.MODE === "production" ? "" : ` / ${import.meta.env.MODE}`}</strong>
+        <h1>Software Factory{import.meta.env.MODE === "production" ? "" : ` / ${import.meta.env.MODE}`}</h1>
         <b>{count} need you</b>
         {sidebar.map((name) => (
           <span key={name}>
@@ -722,6 +739,16 @@ export function Tasks() {
           );
         })}
       </nav>
+      {active && (
+        <TaskDialog
+          item={active}
+          expansion={expansion}
+          slots={slots}
+          siblings={siblings}
+          close={() => setTarget(undefined)}
+          open={openTask}
+        />
+      )}
       <div className="board">
         <div>
           {queue.data && !pending.some((i) => !selected || i.task.pipeline === selected) && (

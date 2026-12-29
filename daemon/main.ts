@@ -20,7 +20,7 @@ import { cancelled, show } from "./run.ts";
 import { createGates } from "./gates.ts";
 import { createTasks, replace } from "./tasks.ts";
 import { createTriggers } from "./triggers.ts";
-import { readSource, reviewHunks, taskContext } from "./sources.ts";
+import { readSource, ReviewHeadChanged, reviewHunks, taskContext } from "./sources.ts";
 
 const token = randomBytes(32).toString("hex");
 const active = new Map<string, { answer(id: string, body: unknown): boolean; stop(cancel?: boolean): Promise<Run> }>();
@@ -146,10 +146,7 @@ const server = createServer(async (req, res) => {
       try {
         return send(200, await reviewHunks(run));
       } catch (error) {
-        return send(
-          409,
-          error instanceof Error && error.message === "PR head changed" ? error.message : "Review diff unavailable",
-        );
+        return send(409, error instanceof ReviewHeadChanged ? error.message : "Review diff unavailable");
       }
     }
     const source = url?.match(/^\/sources\/([^/]+)(?:\/(.+))?$/);

@@ -18,6 +18,8 @@ import { z } from "zod";
 
 const execute = promisify(execFile);
 
+export class ReviewHeadChanged extends Error {}
+
 export async function reviewHunks(run: Run) {
   const item = pendingGate(run.batch)?.items.find((item) => item.review);
   if (!item?.review || !item.commit || item.target.locator !== run.reviewTarget)
@@ -31,7 +33,8 @@ export async function reviewHunks(run: Run) {
       })
     ).stdout;
   const check = async () => {
-    if ((await api(endpoint, "--jq", ".head.sha")).trim() !== item.commit) throw Error("PR head changed");
+    if ((await api(endpoint, "--jq", ".head.sha")).trim() !== item.commit)
+      throw new ReviewHeadChanged("PR head changed");
   };
   await check();
   const pages = await api(`${endpoint}/files?per_page=100`, "--paginate", "--slurp");
