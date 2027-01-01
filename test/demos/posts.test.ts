@@ -47,7 +47,7 @@ test("an implicit Gate requires revision or clearing notes and sends only select
   await page.getByLabel("Notes or edits").last().clear();
   await click(approve);
   await click(page.getByText("Run 1: done"));
-  await page.getByRole("link", { name: url }).waitFor();
+  await page.getByRole("paragraph").filter({ hasText: "two:" }).getByRole("link", { name: url }).waitFor();
   const run = await show();
   assert.doesNotMatch(run.inputs.prompt, /Post one/);
   assert.doesNotMatch(run.inputs.prompt, /Mention rollout/);

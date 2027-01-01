@@ -15,6 +15,7 @@ import {
 } from "@factory/shared";
 import { verifyTaskPr } from "./workspace.ts";
 import { splitBatch } from "./split.ts";
+import { githubReceipt } from "./feedback.ts";
 
 export function prPrompt(task: Kickoff) {
   return `
@@ -204,6 +205,22 @@ export function readBatch(
     if (!ids.delete(id)) throw Error(`Unexpected or repeated post: ${id}`);
   if (ids.size || (status === "done") !== (!missing.length && !uncertain.length))
     throw Error("Account for every approved item. Use done only when all posts are confirmed.");
+  for (const { id, url } of posted) {
+    const { kind, locator } = batch.items.find((item) => item.id === id)!.target;
+    if (kind !== "github-issue-comment" && kind !== "github-pr-comment" && kind !== "github-pr-review-comment")
+      continue;
+    const ref = locator
+      .toLowerCase()
+      .replace(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/(?:issues|pull)\/(\d+).*$/, "$1#$2");
+    const receipt = githubReceipt(url);
+    if (
+      receipt?.ref !== ref ||
+      (!receipt.pull && kind !== "github-issue-comment") ||
+      receipt.kind !== (kind === "github-pr-review-comment" ? "inline" : "comment") ||
+      receipt.id === githubReceipt(locator)?.id
+    )
+      throw Error(`Expected the new comment permalink for ${id} on ${ref}`);
+  }
   const receipts = [...batch.posted, ...posted];
   if (uncertain.length) {
     if (status !== "failed") throw Error("Use failed for uncertain posts");

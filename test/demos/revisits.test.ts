@@ -15,16 +15,32 @@ async function setup(t: TestContext, resume: boolean, monitor = false) {
       returnLimit: 1,
       items: [
         ...dev.items,
-        { kind: "step", name: "check", prompt: "/check", routes: { changes: "implement" } },
-        { kind: "step", name: "monitor", prompt: "/monitor", routes: { retest: "check" } },
+        {
+          kind: "step",
+          name: "check",
+          prompt: "/check",
+          routes: { changes: { target: "implement", description: "Fix a reproducible failure." } },
+        },
+        {
+          kind: "step",
+          name: "monitor",
+          prompt: "/monitor",
+          routes: { retest: { target: "check", description: "Repeat verification." } },
+        },
       ],
     },
   });
   put("finish");
   if (resume) put("resume");
-  put("outcome-check", "outcome: changes\nreason: test failed\nrevision: r1\nevidence: fix rounding\n");
+  put(
+    "outcome-check",
+    JSON.stringify({ outcome: "changes", reason: "test failed", revision: "r1", evidence: "fix rounding" }),
+  );
   if (monitor)
-    put("outcome-monitor", "outcome: retest\nreason: missing assertion\nrevision: r2\nevidence: check totals\n");
+    put(
+      "outcome-monitor",
+      JSON.stringify({ outcome: "retest", reason: "missing assertion", revision: "r2", evidence: "check totals" }),
+    );
   const { id } = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout);
   return { cli, put, show: () => read("show", id) };
 }
@@ -38,7 +54,10 @@ test("grant one extra visit and inspect its history", async (t) => {
   await dialog.getByText(/Return limit reached/).waitFor();
   assert.equal((await show()).routing.remaining, 0);
   await shot("limit");
-  put("outcome-monitor", "outcome: retest\nreason: missing assertion\nrevision: r2\nevidence: check totals\n");
+  put(
+    "outcome-monitor",
+    JSON.stringify({ outcome: "retest", reason: "missing assertion", revision: "r2", evidence: "check totals" }),
+  );
   await dialog.getByLabel("Optional guidance").fill("use cents");
   await click(dialog.getByRole("button", { name: "Allow one extra visit" }));
   await t.waitFor(async () => assert.equal((await show()).routing.returns.length, 2), { timeout: 10000 });

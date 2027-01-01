@@ -5,7 +5,7 @@ import { home } from "@factory/shared/local";
 import { z } from "zod";
 import { holdsClaim } from "./claims.ts";
 import { waitUntil } from "./scheduler.ts";
-import { replace } from "./tasks.ts";
+import { replace } from "./replace.ts";
 
 const path = join(home, "schedules.json");
 const cursor = z.strictObject({ cron: z.string(), timeZone: z.string(), nextCheck: z.int() });

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
@@ -17,7 +17,7 @@ const finding = {
   recommendation: { action: "keep", reason: "Correctness" },
 };
 
-async function setup(t: TestContext) {
+async function setup(t: TestContext, mode = "") {
   const { read, adopt, configure, cli, request } = fixture(t);
   const { workspace, sha } = adopt();
   const put = (file: string, value = "") => {
@@ -38,7 +38,7 @@ async function setup(t: TestContext) {
     },
   });
   put("dev-reviews");
-  put("finish");
+  put("finish", mode);
   const { id } = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout);
   async function until(ready: (r: Run) => boolean) {
     for (let i = 0; i < 30; i++) {
@@ -78,6 +78,33 @@ test("restart replaces both review Sessions and never runs address-review with m
   put("my-code-review", "[]");
   put("code-review", "[]");
   await until((r) => r.status === "done");
+});
+
+test("restart keeps the accepted review and requires Retry for its interrupted sibling", async (t) => {
+  const { put, until, cli, id, request } = await setup(t, "ask-reviewers");
+  put("my-code-review", "[]");
+  put("code-review", "[]");
+  const live = await until((r) => r.questions?.length === 2);
+  const question = live.questions!.find((q) => q.step === "code-review")!;
+  put("hold-accepted");
+  await request("POST", `/answer/${id}/${live.runId}/${question.id}`, {
+    target: "stage\nWait until Friday",
+    checks: ["unit", "web", "Run twice"],
+    note: "Go ahead",
+  });
+  await until((r) => !!r.steps[2]?.accepted && r.steps[1]?.status === "waiting");
+  await cli("stop");
+  unlinkSync(join(live.workspace, "hold-accepted"));
+  const failed = await until((r) => r.status === "failed");
+  assert.match(failed.error!, /Daemon restarted during Step/);
+  assert.equal(failed.steps[2]?.status, "done");
+  assert.equal(failed.steps[1]?.sessionId, live.steps[1]?.sessionId);
+  put("finish");
+  put("decisions", "None");
+  await cli("retry", id);
+  const done = await until((r) => r.status === "done");
+  assert.equal(done.steps[1]?.attempts[0]?.sessionId, live.steps[1]?.sessionId);
+  assert.equal(done.steps[2]?.sessionId, live.steps[2]?.sessionId);
 });
 
 test("independent reviews overlap, join and require a decision for each reviewer's F1", async (t) => {

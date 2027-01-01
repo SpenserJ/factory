@@ -7,7 +7,7 @@ Read the issue, Brief, implementation Handoff, both review Handoffs and both lis
 
 Decide when confident. Ask a Question only for unresolved choices, grouping independent choices with recommendations and tradeoffs. Apply accepted fixes, check for regressions and verify the result before reporting done. If a fix cannot be completed, report the blocker instead.
 
-Under `## Decisions and why` in HANDOFF.md, write exactly one line per Finding, including duplicates and rejected recommendations. Qualify each ID with its reviewer. Explain what changed and why, or why the change was rejected. Use this format:
+In the `decisions` argument of `complete_step`, write exactly one line per Finding, including duplicates and rejected recommendations. Qualify each ID with its reviewer. Explain what changed and why, or why the change was rejected. Use this format:
 
 - my-code-review:F1 accept: Describe the fix and why it was needed.
 - code-review:F1 reject: Explain why this report does not warrant a change.
