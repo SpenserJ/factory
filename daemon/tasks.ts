@@ -38,9 +38,20 @@ import { backoff, schedule } from "./scheduler.ts";
 import { collectFailures, dispatch, enqueue, inspectPr, mergeState, squash, watchedPr } from "./merge.ts";
 import { MissingPullInputsError } from "./run-inputs.ts";
 import { collectFeedback, discussion } from "./feedback.ts";
-import { move } from "./recovery.ts";
+import { move, route } from "./recovery.ts";
 
 const file = join(home, "paused.json");
+
+export function failedMove(run: Run, error: unknown) {
+  const step = run.steps.find((s) => s.name === run.step)!;
+  const attempt = randomUUID();
+  step.folder = `.factory/runs/${run.runId}/steps/${attempt}`;
+  step.log = join(runDir, `${run.runId}.${step.name}-${attempt}.jsonl`);
+  return failed(
+    { ...run, folder: step.folder, log: step.log, visit: step.visit },
+    `Cannot start ${step.name}: ${error}`,
+  );
+}
 
 function contains(root: string, path?: string) {
   return path === root || path?.startsWith(`${root}/`);
@@ -495,6 +506,18 @@ export function createTasks(
       runs.get(run.id) !== run
     )
       throw Error("Run changed. Refresh and try again.");
+    if (run.routing?.pending) {
+      if (action.action !== "extra" || run.status !== "blocked") throw Error("Cancel the Run or allow one extra visit");
+      return kickoff(route(run, run.routing.pending, action.note), run.workspace, undefined, true);
+    }
+    if (action.action === "extra") throw Error("No pending return");
+    if (action.action === "fresh-after-failed-resume") {
+      const next = structuredClone(run);
+      const step = next.steps.find((s) => s.name === run.step);
+      if (run.status !== "failed" || step?.visit?.continuity !== "resume") throw Error("No failed resume");
+      step.visit = { returnNumber: step.visit.returnNumber, continuity: "fresh" };
+      return kickoff(next);
+    }
     if (action.action === "check") {
       if (!checkable(run)) throw Error("No active Wait to check");
       return saveRun(
@@ -526,14 +549,7 @@ export function createTasks(
         return await kickoff(next, next.workspace, undefined, true);
       } catch (error) {
         if (runs.get(run.id) !== beforeLaunch) throw error;
-        const message = `Cannot start ${next.step}: ${error}`;
-        const step = next.steps.find((s) => s.name === next.step)!;
-        const attempt = randomUUID();
-        step.folder = `.factory/runs/${next.runId}/steps/${attempt}`;
-        step.log = join(runDir, `${next.runId}.${step.name}-${attempt}.jsonl`);
-        step.status = "failed";
-        step.error = message;
-        return saveRun({ ...next, folder: step.folder, log: step.log, status: "failed", error: message }, "advance");
+        return saveRun(failedMove(next, error), "advance");
       }
     } finally {
       starting.delete(run);

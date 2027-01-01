@@ -224,6 +224,19 @@ function blockerDetails(text = "") {
 }
 
 export function RecoveryDetails({ run }: { run: Run }) {
+  const pending = run.routing?.pending;
+  if (pending)
+    return (
+      <section aria-label="Return limit reached">
+        <strong>Return limit reached: {run.routing!.returns.length} returns, 0 automatic returns left.</strong>
+        <p>
+          {pending.source} requests {pending.destination} at {pending.revision}: {pending.reason}
+        </p>
+        <pre>{pending.evidence}</pre>
+      </section>
+    );
+  if (run.visit?.continuity === "resume" && run.status === "failed")
+    return <p>Retry resumes Session {run.visit.resumeId}. Start fresh uses permitted history instead.</p>;
   const clear = run.status === "blocked";
   const scope = retryScope(run);
   const current = run.steps?.find((step) => step.name === run.step && step.status === "blocked");
@@ -255,11 +268,94 @@ export function RecoveryDetails({ run }: { run: Run }) {
               </div>
             ))
           ) : (
-            <pre>{blockerDetails(current?.handoff)}</pre>
+            <pre>{current?.error ?? blockerDetails(current?.handoff)}</pre>
           )}
         </section>
       )}
       <p>{clear ? clearDescription : retry}</p>
+    </>
+  );
+}
+
+export function VisitHistory({ run }: { run: Run }) {
+  const routing = run.routing;
+  if (!routing) return null;
+  return (
+    <section aria-label="Visit history">
+      <h3>Visits by Step</h3>
+      <p>
+        {routing.remaining} of {routing.limit} automatic returns left
+      </p>
+      {run.steps.map((step) => {
+        const visits =
+          step.status === "pending" || step.status === "skipped" ? step.attempts : [...step.attempts, step];
+        if (!visits.length) return null;
+        return (
+          <details key={step.name}>
+            <summary>{step.name}</summary>
+            {visits.map((attempt) => {
+              const visit = attempt.visit;
+              const feedback = visit && routing.returns[visit.returnNumber - 1];
+              return (
+                <p key={attempt.log}>
+                  {attempt.status} · {visit?.continuity ?? attempt.recovery?.mode ?? "initial"} Session{" "}
+                  {attempt.sessionId || visit?.resumeId}
+                  {feedback && (
+                    <>
+                      {" "}
+                      · Return {visit.returnNumber} from {feedback.source} at {feedback.revision}: {feedback.reason}
+                      {step.name === feedback.destination && (
+                        <>
+                          {" "}
+                          · {feedback.evidence} {feedback.guidance}
+                        </>
+                      )}
+                    </>
+                  )}
+                </p>
+              );
+            })}
+          </details>
+        );
+      })}
+    </section>
+  );
+}
+
+function ReturnControls({ run }: { run: Run }) {
+  const [note, setNote] = useState("");
+  const action = useMutation({
+    mutationFn: (body: RecoveryAction) => request(`/recover/${run.id}`, "POST", body),
+    onSettled: refresh,
+  });
+  const version = { runId: run.runId, updatedAt: run.updatedAt! };
+  return (
+    <>
+      {run.routing?.pending ? (
+        <>
+          <RecoveryDetails run={run} />
+          <label>
+            Optional guidance
+            <textarea value={note} onChange={(event) => setNote(event.target.value)} />
+          </label>
+          <button
+            type="button"
+            disabled={action.isPending}
+            onClick={() => action.mutate({ ...version, action: "extra", note })}
+          >
+            Allow one extra visit
+          </button>
+        </>
+      ) : (
+        <button
+          type="button"
+          disabled={action.isPending}
+          onClick={() => action.mutate({ ...version, action: "fresh-after-failed-resume" })}
+        >
+          Start fresh
+        </button>
+      )}
+      {action.error && <p role="alert">{action.error.message}</p>}
     </>
   );
 }
@@ -284,26 +380,33 @@ export function RecoveryControls({
   const command = run.status === "blocked" ? "clear" : run.status === "failed" ? "retry" : "stop-step";
   return (
     <>
-      {!pendingGate(run.batch) && ["running", "waiting", "blocked", "failed"].includes(run.status) && (
-        <>
-          {!quick && command !== "stop-step" && <RecoveryDetails run={run} />}
-          <button
-            className={quick ? "primary" : undefined}
-            type="button"
-            disabled={action.isPending}
-            onClick={() => action.mutate(command)}
-          >
-            {command === "clear" ? "Clear" : command === "retry" ? "Retry" : "Stop Step"}
-            {quick && retryScope(run) === "both-reviews" && " both reviews"}
-          </button>
-        </>
-      )}
+      {!quick &&
+        recoverable(run) &&
+        (run.routing?.pending || (run.status === "failed" && run.visit?.continuity === "resume")) && (
+          <ReturnControls key={generation} run={run} />
+        )}
+      {!run.routing?.pending &&
+        !pendingGate(run.batch) &&
+        ["running", "waiting", "blocked", "failed"].includes(run.status) && (
+          <>
+            {!quick && command !== "stop-step" && <RecoveryDetails run={run} />}
+            <button
+              className={quick ? "primary" : undefined}
+              type="button"
+              disabled={action.isPending}
+              onClick={() => action.mutate(command)}
+            >
+              {command === "clear" ? "Clear" : command === "retry" ? "Retry" : "Stop Step"}
+              {quick && retryScope(run) === "both-reviews" && " both reviews"}
+            </button>
+          </>
+        )}
       {!quick && (pendingGate(run.batch) || !["done", "failed", "cancelled"].includes(run.status)) && (
         <button type="button" disabled={action.isPending} onClick={() => action.mutate("cancel")}>
           Cancel Run
         </button>
       )}
-      {!quick && recoverable(run) && <MoveControls key={run.runId} run={run} />}
+      {!quick && !run.routing?.pending && recoverable(run) && <MoveControls key={run.runId} run={run} />}
       {error && <p role="alert">{error.message}</p>}
     </>
   );

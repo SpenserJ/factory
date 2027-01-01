@@ -12,7 +12,7 @@ import { Triggers } from "./triggers.tsx";
 import { identity, Sources } from "./sources.tsx";
 import { currentOutput, outputQuery } from "./output.ts";
 import { Markdown } from "./markdown.tsx";
-import { ArchiveControls, AttemptHistory, RecoveryControls, RecoveryDetails } from "./recovery.tsx";
+import { ArchiveControls, AttemptHistory, RecoveryControls, RecoveryDetails, VisitHistory } from "./recovery.tsx";
 
 function Controls({ task }: { task: RequestRecord }) {
   const action = useMutation({
@@ -548,6 +548,7 @@ function TaskDialog({
           overview={
             <>
               <div ref={slots.info} />
+              <VisitHistory run={run} />
               {history}
             </>
           }

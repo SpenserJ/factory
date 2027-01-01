@@ -36,7 +36,7 @@ import { runDir } from "@factory/shared/local";
 import { copilot } from "./copilot.ts";
 import { pendingQuestions } from "./questions.ts";
 import { runInputs } from "./run-inputs.ts";
-import { archiveAttempt, recoveryPrompt } from "./recovery.ts";
+import { archiveAttempt, recoveryPrompt, routeOutcome } from "./recovery.ts";
 import { inspectPr, mergeState } from "./merge.ts";
 import { schedule } from "./scheduler.ts";
 import { mapRef, planningPost, planningRules, validatePlanning } from "./wayfinder.ts";
@@ -203,6 +203,8 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
     plan.splice(++start, 0, {
       ...source,
       name: `${source.name}.post`,
+      routes: undefined,
+      onRevisit: undefined,
       gate: undefined,
       review: undefined,
       draftReview: undefined,
@@ -216,6 +218,8 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
   const steps = resuming && !rebuild ? structuredClone(previous.steps) : (previous?.steps.slice(0, start) ?? []);
   for (const {
     name,
+    routes,
+    onRevisit,
     prompt: original,
     model,
     skipHandoffs,
@@ -313,6 +317,9 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
     else if (retry && !revision) message += `\nPrevious attempt failed: ${retry.error ?? retry.handoff}`;
     steps.push({
       name,
+      routes,
+      onRevisit,
+      visit: prior?.visit && { ...prior.visit },
       recovery: prior?.recovery,
       model,
       review,
@@ -351,6 +358,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
         folder: step.folder,
         attempts: step.attempts,
         recovery: step.recovery,
+        visit: step.visit,
         step: step.name,
         log: step.log,
         sessionId: step.sessionId ?? "",
@@ -378,8 +386,10 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
     if (active) publish(snapshot(active));
   }
   async function launch(step: RunStep) {
-    const resume = moving && step.recovery?.mode === "resume";
+    const resume = step.visit?.continuity === "resume" || (moving && step.recovery?.mode === "resume");
     const earlier = steps.slice(0, steps.indexOf(step));
+    if (step.routes)
+      step.prompt += `\nTo return work instead of advancing, include outcome (one of ${Object.keys(step.routes).join(", ")}), reason, revision and evidence as nonempty YAML strings in done Handoff frontmatter. Address evidence to the mapped Step: ${JSON.stringify(step.routes)}. Omit outcome to advance. Do not combine a return with a Draft or Findings. A return proposes no posts; the Gate applies when advancing.`;
     if (previous?.rewindFloor !== undefined) step.prompt += recoveryPrompt(previous, step, earlier, resume);
     if (step.reviewRole !== "review") {
       for (const prior of earlier) {
@@ -398,7 +408,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
     let clock: ReturnType<typeof activityClock> | undefined;
     const attempt = generation;
     const requestedSession = resume
-      ? priorSession(step)
+      ? (step.visit?.resumeId ?? priorSession(step))
       : revision && !revising && step === steps[start]
         ? previous?.sessionId
         : undefined;
@@ -475,6 +485,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
       resume,
     );
     sessionId = step.sessionId = session.sessionId;
+    if (step.visit) step.visit.continuity = resume ? "resumed" : "fresh";
     step.status = "running";
     return { answer, close: session.close, execute };
 
@@ -485,9 +496,10 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
           else stalled.delete(step);
           refresh();
         });
-        const result = await complete();
+        const { routeHeader, ...result } = await complete();
         if (result.batch) await verifyReviewReceipt(result.batch, sessionSignal);
         Object.assign(step, result);
+        return routeHeader;
       } finally {
         clock?.pause();
         pending.delete(step);
@@ -535,7 +547,22 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
           try {
             if (existsSync(file)) throw Error("Write either a Handoff or Questions, not both. Remove the other file.");
             const result = readHandoff(join(workspace, handoff));
+            const routeHeader =
+              progress.routing && result.status === "done" && result.header.outcome !== undefined
+                ? result.header
+                : undefined;
             if (result.status === "done") validateReview(step, dir, result.decisions, steps);
+            if (routeHeader) {
+              if (
+                step.batch ||
+                step.reviewRole === "review" ||
+                existsSync(join(dir, "DRAFT.json")) ||
+                existsSync(join(dir, "FINDINGS.json")) ||
+                result.header.prUrl !== undefined
+              )
+                throw Error("A return cannot include a Draft, posting, PR receipt or Findings");
+              return { status: result.status, handoff: result.handoff, routeHeader };
+            }
             if (step.review && result.status === "done") {
               if (existsSync(join(dir, "DRAFT.json"))) throw Error("Remove DRAFT.json. Return Findings only.");
               const items = findings.parse(JSON.parse(readFileSync(join(dir, "FINDINGS.json"), "utf8")));
@@ -631,7 +658,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
   const sessions = new Set<Session>();
   // Persist the transition out of a Wait before launching its Session.
   const first =
-    moving || hold?.after === 0 || allConfirmed || resuming || current.reviewRole === "review"
+    moving || current.visit || hold?.after === 0 || allConfirmed || resuming || current.reviewRole === "review"
       ? undefined
       : await launch(current);
   if (first) sessions.add(first);
@@ -640,7 +667,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
     sessions.add(session);
     try {
       if (!ready) refresh();
-      await session.execute();
+      return await session.execute();
     } finally {
       sessions.delete(session);
     }
@@ -703,7 +730,11 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
             writeFileSync(join(dir, "HANDOFF.md"), current.handoff, { flag: "wx" });
             current.batch = { ...posting!, phase: "complete" };
             current.status = "done";
-          } else await runSession(current, i === start ? first : undefined);
+          } else {
+            const header = await runSession(current, i === start ? first : undefined);
+            sessionSignal.throwIfAborted();
+            if (header && current.status === "done") return routeOutcome(snapshot(current), header);
+          }
           if (splitMap && current.batch?.phase === "complete" && current.batch.posted.length) {
             const dir = join(workspace, directory(current));
             // An interrupted read-back must retry verification, not issue creation.

@@ -18,7 +18,7 @@ import { checkPulls } from "./workspace.ts";
 import { home, host, loadConfig, origin, port, tokenPath } from "@factory/shared/local";
 import { cancelled, show } from "./run.ts";
 import { createGates } from "./gates.ts";
-import { createTasks, replace } from "./tasks.ts";
+import { createTasks, failedMove, replace } from "./tasks.ts";
 import { createTriggers } from "./triggers.ts";
 import { readSource, ReviewHeadChanged, reviewHunks, taskContext } from "./sources.ts";
 
@@ -56,11 +56,19 @@ const tasks = createTasks(
   (id, session) => {
     const finished = session
       .execute()
-      .then((run) => {
+      .finally(() => active.delete(id))
+      .then(async (run) => {
+        // An automatic return saves the new cursor and charge together before launch.
+        if (run.status === "running" && run.routing && !shutdown.signal.aborted) {
+          try {
+            return await tasks.kickoff(run, run.workspace, undefined, true);
+          } catch (error) {
+            run = failedMove(run, error);
+          }
+        }
         finish(run);
         return run;
-      })
-      .finally(() => active.delete(id));
+      });
     void finished.catch(console.error);
     active.set(id, {
       runId: session.run.runId,
@@ -208,6 +216,7 @@ const server = createServer(async (req, res) => {
         return send(200, await session.stop(command === "cancel"));
       }
       const clear = command === "clear";
+      if (run.routing?.pending) return send(409, "Cancel the Run or allow one extra visit");
       if (pendingGate(run.batch)) return send(409, "Resolve the posting Gate first");
       if (run.status !== (clear ? "blocked" : "failed"))
         return send(409, clear ? "Clear requires a blocked Step" : "Retry requires a failed Step");

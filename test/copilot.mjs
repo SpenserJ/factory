@@ -13,7 +13,10 @@ let questions,
   repairs = 0;
 function finish(id, mode) {
   const status = ["blocked", "failed"].includes(mode) ? mode : "done";
-  const header = `---\nstatus: ${status}\nproduced: []\n---\n`;
+  const file = `outcome-${handoff.split("/").at(-2)}`;
+  const outcome = existsSync(file) ? readFileSync(file, "utf8") : "";
+  if (outcome) unlinkSync(file);
+  const header = `---\nstatus: ${status}\nproduced: []\n${outcome}---\n`;
   const decisions =
     handoff.endsWith("/address-review/HANDOFF.md") ||
     (/\/respond\.\d+\/HANDOFF.md$/.test(handoff) && existsSync("decisions"))

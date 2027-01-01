@@ -1,0 +1,282 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+import { parseConfig, type Run } from "../shared/index.ts";
+import { browserContext } from "./browser.ts";
+import { dev, fixture } from "./fixture.ts";
+
+const check = { kind: "step", name: "check", prompt: "/check", routes: { changes: "implement" } };
+const monitor = { kind: "step", name: "monitor", prompt: "/monitor", routes: { retest: "check" } };
+const pipeline = { ...dev, returnLimit: 1, items: [...dev.items, check, monitor] };
+const feedback = "outcome: changes\nreason: test failed\nrevision: r1\nevidence: fix rounding\n";
+const retest = "outcome: retest\nreason: missing assertion\nrevision: r2\nevidence: check totals\n";
+const reviewers = ["my-code-review", "code-review"].map((name) => ({ kind: "step", name, prompt: `/${name}` }));
+
+test("only earlier serial destinations and positive shared limits are valid", () => {
+  const parse = (definition: unknown) => parseConfig({ pipelines: { dev: definition } });
+  for (const returnLimit of [undefined, 0, -1, 0.5, "2"])
+    assert.throws(() => parse({ ...pipeline, returnLimit }), /returnLimit/);
+  for (const changes of ["unknown", "check", "monitor"])
+    assert.throws(
+      () => parse({ ...pipeline, items: [...dev.items, { ...check, routes: { changes } }, monitor] }),
+      /earlier serial/,
+    );
+  assert.throws(() => parse({ ...pipeline, items: [...dev.items, ...dev.items, check] }), /duplicate Step/);
+  const parallel = { kind: "parallel", steps: reviewers };
+  const reaction = { kind: "wait", condition: "ci-passing", reactions: [{ event: "ci-failed", step: check }] };
+  for (const item of [reaction, { ...parallel, steps: reviewers.map((step) => ({ ...step, routes: check.routes })) }])
+    assert.throws(() => parse({ ...pipeline, items: [...dev.items, item] }), /only serial Steps/);
+  assert.throws(
+    () => parse({ ...pipeline, items: [...dev.items, parallel, { ...check, routes: { changes: "code-review" } }] }),
+    /earlier serial/,
+  );
+});
+
+function setup(t: TestContext, definition: object = pipeline) {
+  const { cli, read, request, configure, adopt } = fixture(t);
+  const { workspace } = adopt();
+  const put = (file: string, value = "") => writeFileSync(join(workspace, file), value);
+  configure({ dev: definition });
+  put("finish");
+  put("outcome-check", feedback);
+  async function queue() {
+    const { id } = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout);
+    const show = async (): Promise<Run> => read("show", id);
+    const until = async (status: Run["status"]) => {
+      await t.waitFor(async () => assert.equal((await show()).status, status), { timeout: 10000 });
+      return show();
+    };
+    return { id, show, until };
+  }
+  return { put, queue, cli, configure, request, workspace };
+}
+
+test("a later monitor returns through independent reviews and requires another publishing decision", async (t) => {
+  const { queue, put, request } = setup(t, {
+    ...pipeline,
+    items: [
+      ...dev.items,
+      { kind: "parallel", steps: reviewers },
+      { kind: "step", name: "address-review", prompt: "/address-review" },
+      { kind: "step", name: "pr", prompt: "/pr" },
+      { kind: "gate", name: "publish" },
+      check,
+    ],
+  });
+  put("resume");
+  put("dev-reviews");
+  for (const reviewer of reviewers) put(reviewer.name, "[]");
+  put("decisions", "None");
+  put(
+    "pr-draft",
+    JSON.stringify({
+      items: [
+        {
+          id: "pr",
+          target: { kind: "github-pr", locator: "example/app" },
+          content: "Action: open\nHead: factory/TASK_ID\nBase: main\nTitle: Fix\n\nBody",
+          why: "Reviewed",
+        },
+      ],
+    }),
+  );
+  const { until, id } = await queue();
+  const skip = (run: Run) =>
+    request("POST", `/gate/${id}`, {
+      generation: run.generation,
+      action: "approve",
+      items: [{ id: "pr", include: false }],
+    });
+  const first = await until("waiting");
+  await skip(first);
+  const second = await until("waiting");
+  assert.equal(second.batch?.phase, "preview");
+  assert.equal(second.routing?.remaining, 0);
+  for (const step of second.steps.slice(1, 3)) {
+    assert.equal(step.sessionId, step.attempts[0]!.sessionId);
+    assert.doesNotMatch(step.prompt, /fix rounding|implement\/HANDOFF/);
+  }
+  await skip(second);
+  await until("done");
+});
+
+test("return replays each Step in its own Session, with fresh opt-out and normal first use", async (t) => {
+  const { put, queue } = setup(t, {
+    ...pipeline,
+    items: [...dev.items, { kind: "step", name: "lint", prompt: "/lint", onRevisit: "fresh" }, check, monitor],
+  });
+  put("resume");
+  const { until } = await queue();
+  const run = await until("done");
+  const [implement, lint, review, final] = run.steps;
+  assert.equal(implement!.sessionId, implement!.attempts[0]!.sessionId);
+  assert.equal(review!.sessionId, review!.attempts[0]!.sessionId);
+  assert.notEqual(lint!.sessionId, lint!.attempts[0]!.sessionId);
+  assert.match(implement!.prompt, /Brief: Fix/);
+  assert.match(implement!.prompt, /fix rounding/);
+  assert.doesNotMatch(lint!.prompt, /fix rounding/);
+  assert.equal(final!.attempts.length, 0);
+  assert.equal(run.routing!.remaining, 0);
+});
+
+test("a failed return kickoff has its own output and can retry without spending another return", async (t) => {
+  const { queue, workspace, put, cli } = setup(t);
+  unlinkSync(join(workspace, "finish"));
+  const { until, id, show } = await queue();
+  const brief = join(workspace, ".factory/runs", (await show()).runId, "BRIEF.md");
+  unlinkSync(brief);
+  mkdirSync(brief);
+  put("resume");
+  put("finish");
+  const failed = await until("failed");
+  assert.match(failed.error!, /Cannot start implement/);
+  const step = failed.steps[0]!;
+  const previous = step.attempts[0]!;
+  assert.ok(previous.folder);
+  assert.notEqual(step.log, previous.log);
+  assert.equal(existsSync(join(workspace, previous.folder, step.name, "FAILED.md")), false);
+  assert.equal(readFileSync(join(workspace, step.folder, step.name, "FAILED.md"), "utf8"), failed.handoff);
+  assert.equal(failed.visit?.continuity, "resume");
+  rmdirSync(brief);
+  await cli("retry", id);
+  const done = await until("done");
+  assert.equal(done.routing?.returns.length, 1);
+  assert.equal(done.steps[0]!.sessionId, previous.sessionId);
+});
+
+for (const fresh of [false, true]) {
+  test(`failed resume retains evidence through restart and ${fresh ? "explicit fresh" : "Retry"}`, async (t) => {
+    const { queue, cli, put, configure, request } = setup(t);
+    const { until, id } = await queue();
+    const failed = await until("failed");
+    assert.match(failed.error!, /Cannot resume/);
+    await cli("stop");
+    configure({});
+    put("resume");
+    await until("failed");
+    if (fresh)
+      await request("POST", `/recover/${id}`, {
+        action: "fresh-after-failed-resume",
+        runId: failed.runId,
+        updatedAt: failed.updatedAt,
+      });
+    else await cli("retry", id);
+    const done = await until("done");
+    const step = done.steps[0]!;
+    assert.equal(step.sessionId === step.attempts[0]!.sessionId, !fresh);
+    assert.match(step.prompt, /fix rounding/);
+    if (fresh) assert.match(step.prompt, /own historical Handoff/);
+    assert.equal(done.routing!.returns.length, 1);
+  });
+}
+
+test("undeclared outcomes pause and failed execution never routes", async (t) => {
+  const { queue, put, cli } = setup(t);
+  put("outcome-check", "outcome: typo\n");
+  const { until, id } = await queue();
+  const blocked = await until("blocked");
+  assert.match(blocked.error!, /Undeclared outcome/);
+  put("finish", "failed");
+  put("outcome-check", feedback);
+  await cli("clear", id);
+  assert.equal((await until("failed")).routing!.remaining, 1);
+});
+
+test("a manual rewind keeps addressed evidence after a later invalid revision", async (t) => {
+  const { queue, put, request } = setup(t);
+  put("resume");
+  put("outcome-monitor", retest.replace("r2", "42"));
+  const { until, id } = await queue();
+  const paused = await until("blocked");
+  assert.match(paused.error!, /YAML strings for revision\. Quote numeric labels/);
+  await request("POST", `/recover/${id}`, {
+    action: "move",
+    runId: paused.runId,
+    updatedAt: paused.updatedAt,
+    destination: "implement",
+    mode: "fresh",
+    note: "check again",
+    bypass: false,
+  });
+  const done = await until("done");
+  const [destination, source] = done.steps;
+  assert.equal(done.routing?.returns.length, 1);
+  assert.match(destination!.prompt, /test failed.*r1.*fix rounding/);
+  assert.match(destination!.prompt, /check again/);
+  assert.notEqual(destination!.sessionId, destination!.attempts.at(-1)!.sessionId);
+  assert.doesNotMatch(source!.prompt, /fix rounding/);
+  assert.equal(source!.sessionId, source!.attempts.at(-1)!.sessionId);
+});
+
+test("a manual rewind preserves the remaining allowance and configured route", async (t) => {
+  const { queue, put, request } = setup(t);
+  put("resume");
+  put("outcome-check", "outcome: changes\nreason: incomplete\n");
+  const { until, id } = await queue();
+  const paused = await until("blocked");
+  assert.match(paused.error!, /revision and evidence/);
+  put("outcome-check", feedback);
+  await request("POST", `/recover/${id}`, {
+    action: "move",
+    runId: paused.runId,
+    updatedAt: paused.updatedAt,
+    destination: "implement",
+    mode: "fresh",
+    note: "run again",
+    bypass: false,
+  });
+  const done = await until("done");
+  assert.equal(done.routing?.returns.length, 1);
+  assert.equal(done.steps[0]?.attempts.length, 2);
+});
+
+test("alternate routes share one limit; grant exactly one visit with guidance after restart", async (t) => {
+  const { queue, put, cli, configure, request } = setup(t, {
+    ...pipeline,
+    items: [...pipeline.items, { kind: "step", name: "later", prompt: "/later" }],
+  });
+  put("resume");
+  put("outcome-monitor", retest);
+  const { until, id } = await queue();
+  const paused = await until("blocked");
+  assert.equal(paused.routing?.pending?.source, "monitor");
+  await assert.rejects(cli("clear", id), /extra visit/);
+  await cli("stop");
+  configure({});
+  put("outcome-monitor", retest);
+  const page = await (await browserContext(t)).newPage();
+  page.setDefaultTimeout(8000);
+  await page.goto((await cli("open", "--print")).stdout.trim());
+  await page.getByText("Run 1: blocked").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Optional guidance").fill("use cents");
+  const response = page.waitForResponse("**/recover/**");
+  await dialog.getByRole("button", { name: "Allow one extra visit" }).click();
+  const result = await response;
+  assert.ok(result.ok(), await result.text());
+  const again = await until("blocked");
+  assert.equal(again.routing?.returns.length, 2);
+  assert.equal(again.routing?.remaining, 0);
+  assert.match(again.steps[1]!.prompt, /use cents/);
+  await assert.rejects(
+    request("POST", `/recover/${id}`, {
+      action: "extra",
+      runId: paused.runId,
+      updatedAt: paused.updatedAt,
+      note: "",
+    }),
+    /changed/,
+  );
+  if (!(await dialog.count())) await page.getByText("Run 1: blocked").click();
+  await dialog
+    .getByText(/2 returns, 0 automatic/)
+    .first()
+    .waitFor();
+  const history = dialog.getByRole("region", { name: "Visit history" });
+  assert.equal(await history.getByText("later", { exact: true }).count(), 0);
+  await history.getByText("check", { exact: true }).click();
+  await history.getByText(/Return 2 from monitor at r2: missing assertion.*check totals use cents/).waitFor();
+  await dialog.getByRole("button", { name: "Cancel Run" }).click();
+  await until("cancelled");
+});
