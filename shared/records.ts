@@ -64,7 +64,7 @@ export type Activation =
   (z.infer<typeof activation> & { scheduledAt?: never }) | (z.infer<typeof scheduled> & { sourceRun?: never });
 const status = z.enum(["running", "waiting", "done", "blocked", "failed", "cancelled", "gate", "wait"]);
 export const returnDetails = z.object({ reason: text, revision: text, evidence: text });
-const feedback = z.strictObject({
+const returnRequest = z.strictObject({
   ...returnDetails.shape,
   source: z.string(),
   destination: z.string(),
@@ -144,8 +144,8 @@ const position = z.strictObject({
     .strictObject({
       limit: z.int().positive(),
       remaining: z.int().nonnegative(),
-      returns: z.array(feedback),
-      pending: feedback.optional(),
+      returns: z.array(returnRequest),
+      pending: returnRequest.optional(),
     })
     .optional(),
   rewindFloor: z.int().nonnegative().optional(),

@@ -100,11 +100,11 @@ The failing assertion reproduces the reported defect.
 Fix the calculation and rerun the test.
 ```
 
-`done` means the check completed, not that it passed. Omit `outcome` to continue forward. On a routed Pipeline an unknown outcome or incomplete return pauses the source for correction. Use **Clear** to run it again. If the test runner itself crashes, report `failed` instead. Keep routing separate from Drafts, posting and Findings. `revision` is the source's label for what it inspected, not a verified Git SHA or authorization to publish.
+`done` means the check completed, not that it passed. Omit `outcome` to continue forward. On a routed Pipeline an unknown outcome or incomplete return pauses the source for correction. Use **Clear** to run it again. If the test runner itself crashes, report `failed` instead. Keep routing separate from Drafts, posting and Findings. `revision` is the source's label for what it inspected, not a verified Git SHA or authorization to publish. Quote numeric labels (`revision: "0042"`) so YAML preserves the exact text.
 
 This example now runs `implement`, `check`, then `inspect`. The factory records the request separately from the Handoff and delivers the evidence to `implement`. Old Handoffs from `implement` onward become history. Files, commits and external writes stay in place. A return across a review pair runs both reviews again. A return across a publishing Gate requires a new decision, not a replay of an earlier approval.
 
-First visits start normally. On the way forward each revisited Step resumes **its own** Session unless it sets `onRevisit: "fresh"`. A failed resume stops the Run. **Retry** tries that Session again; **Start fresh** explicitly starts another with permitted history and the same addressed feedback. `skipHandoffs` and reviewer isolation still apply.
+First visits start normally. On the way forward each revisited Step resumes **its own** Session unless it sets `onRevisit: "fresh"`. A failed resume stops the Run. **Retry** tries that Session again; **Start fresh** explicitly starts another with permitted history and the same addressed feedback. A manual rewind keeps the routed evidence for its destination and honors the human's Session choice. `skipHandoffs` and reviewer isolation still apply.
 
 Each automatic backward move costs one, even when different routes alternate. First visits, forward progress, retries, manual moves and daemon restarts cost nothing. With the example limit, a third request pauses before moving. Inspect the evidence and attempts in the Task, then **Cancel Run** or **Allow one extra visit** with optional guidance. This authorizes only that return. The next request pauses again.
 

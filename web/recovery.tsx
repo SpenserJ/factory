@@ -286,33 +286,38 @@ export function VisitHistory({ run }: { run: Run }) {
       <p>
         {routing.remaining} of {routing.limit} automatic returns left
       </p>
-      {run.steps.map((step) => (
-        <details key={step.name}>
-          <summary>{step.name}</summary>
-          {[...step.attempts, step].map((attempt) => {
-            const visit = attempt.visit;
-            const feedback = visit && routing.returns[visit.returnNumber - 1];
-            return (
-              <p key={attempt.log}>
-                {attempt.status} · {visit?.continuity ?? attempt.recovery?.mode ?? "initial"} Session{" "}
-                {attempt.sessionId || visit?.resumeId}
-                {feedback && (
-                  <>
-                    {" "}
-                    · Return {visit.returnNumber} from {feedback.source} at {feedback.revision}: {feedback.reason}
-                    {step.name === feedback.destination && (
-                      <>
-                        {" "}
-                        · {feedback.evidence} {feedback.guidance}
-                      </>
-                    )}
-                  </>
-                )}
-              </p>
-            );
-          })}
-        </details>
-      ))}
+      {run.steps.map((step) => {
+        const visits =
+          step.status === "pending" || step.status === "skipped" ? step.attempts : [...step.attempts, step];
+        if (!visits.length) return null;
+        return (
+          <details key={step.name}>
+            <summary>{step.name}</summary>
+            {visits.map((attempt) => {
+              const visit = attempt.visit;
+              const feedback = visit && routing.returns[visit.returnNumber - 1];
+              return (
+                <p key={attempt.log}>
+                  {attempt.status} · {visit?.continuity ?? attempt.recovery?.mode ?? "initial"} Session{" "}
+                  {attempt.sessionId || visit?.resumeId}
+                  {feedback && (
+                    <>
+                      {" "}
+                      · Return {visit.returnNumber} from {feedback.source} at {feedback.revision}: {feedback.reason}
+                      {step.name === feedback.destination && (
+                        <>
+                          {" "}
+                          · {feedback.evidence} {feedback.guidance}
+                        </>
+                      )}
+                    </>
+                  )}
+                </p>
+              );
+            })}
+          </details>
+        );
+      })}
     </section>
   );
 }
@@ -345,7 +350,7 @@ function ReturnControls({ run }: { run: Run }) {
         <button
           type="button"
           disabled={action.isPending}
-          onClick={() => action.mutate({ ...version, action: "fresh" })}
+          onClick={() => action.mutate({ ...version, action: "fresh-after-failed-resume" })}
         >
           Start fresh
         </button>

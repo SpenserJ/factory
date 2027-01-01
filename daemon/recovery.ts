@@ -59,6 +59,11 @@ export function recoveryPrompt(run: Run, step: RunStep, earlier: RunStep[], resu
   return `\n${lines.join("\n")}`;
 }
 
+function revisit(step: RunStep, returnNumber: number, mode = step.onRevisit): RunStep["visit"] {
+  const resumeId = mode === "fresh" ? undefined : priorSession(step);
+  return { returnNumber, resumeId, continuity: resumeId ? "resume" : "fresh" };
+}
+
 export function move(
   run: Run,
   action: Pick<Extract<RecoveryAction, { action: "move" }>, "destination" | "mode" | "note" | "bypass">,
@@ -81,16 +86,7 @@ export function move(
     const revising = plan.restart && i === plan.target && step.feedback && !step.batch && !step.findings;
     steps.push({
       name,
-      visit:
-        plan.restart && step.visit && plan.group.includes(step)
-          ? {
-              returnNumber: step.visit.returnNumber,
-              continuity: action.mode,
-              resumeId: action.mode === "resume" ? priorSession(step) : undefined,
-            }
-          : plan.restart
-            ? step.visit
-            : undefined,
+      visit: step.visit && revisit(step, step.visit.returnNumber, plan.group.includes(step) ? action.mode : undefined),
       routes: step.routes,
       onRevisit: step.onRevisit,
       feedback: revising ? step.feedback : undefined,
@@ -164,7 +160,7 @@ export function move(
   };
 }
 
-type Feedback = NonNullable<Run["routing"]>["returns"][number];
+type ReturnRequest = NonNullable<Run["routing"]>["returns"][number];
 
 export function routeOutcome(run: Run, header: Record<string, unknown>): Run {
   const source = run.steps.find((s) => s.name === run.step)!;
@@ -173,13 +169,15 @@ export function routeOutcome(run: Run, header: Record<string, unknown>): Run {
   const declared = typeof outcome === "string" && source.routes && Object.hasOwn(source.routes, outcome);
   if (declared && data.success)
     return route(run, { source: source.name, destination: source.routes![outcome]!, outcome, ...data.data });
-  const error = !declared ? `Undeclared outcome: ${String(outcome)}` : "Return requires reason, revision and evidence";
+  const error = !declared
+    ? `Undeclared outcome: ${String(outcome)}`
+    : `Return requires nonempty YAML strings for ${data.error!.issues.map((issue) => issue.path[0]).join(" and ")}. Quote numeric labels.`;
   source.status = "blocked";
   source.error = error;
   return { ...run, status: "blocked", error };
 }
 
-export function route(run: Run, request: Feedback, guidance?: string): Run {
+export function route(run: Run, request: ReturnRequest, guidance?: string): Run {
   const routing = run.routing!;
   if (!routing.remaining && guidance === undefined)
     return {
@@ -199,10 +197,8 @@ export function route(run: Run, request: Feedback, guidance?: string): Run {
   for (const step of next.steps) {
     if (step.status !== "pending") continue;
     step.recovery = undefined;
-    const session = priorSession(step);
-    if (!session && step.name !== request.destination) continue;
-    const resumeId = step.onRevisit === "fresh" ? undefined : session;
-    step.visit = { returnNumber: returns.length, resumeId, continuity: resumeId ? "resume" : "fresh" };
+    if (!priorSession(step) && step.name !== request.destination) continue;
+    step.visit = revisit(step, returns.length);
   }
   return next;
 }

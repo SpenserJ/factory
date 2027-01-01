@@ -16,9 +16,9 @@ import {
 } from "@factory/shared";
 import { checkPulls } from "./workspace.ts";
 import { home, host, loadConfig, origin, port, tokenPath } from "@factory/shared/local";
-import { cancelled, failed, show } from "./run.ts";
+import { cancelled, show } from "./run.ts";
 import { createGates } from "./gates.ts";
-import { createTasks, replace } from "./tasks.ts";
+import { createTasks, failedMove, replace } from "./tasks.ts";
 import { createTriggers } from "./triggers.ts";
 import { readSource, ReviewHeadChanged, reviewHunks, taskContext } from "./sources.ts";
 
@@ -63,7 +63,7 @@ const tasks = createTasks(
           try {
             return await tasks.kickoff(run, run.workspace, undefined, true);
           } catch (error) {
-            run = failed(run, `Cannot start ${run.step}: ${error}`);
+            run = failedMove(run, error);
           }
         }
         finish(run);
