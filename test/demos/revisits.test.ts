@@ -42,7 +42,8 @@ test("grant one extra visit and inspect its history", async (t) => {
   await dialog.getByLabel("Optional guidance").fill("use cents");
   await click(dialog.getByRole("button", { name: "Allow one extra visit" }));
   await t.waitFor(async () => assert.equal((await show()).routing.returns.length, 2), { timeout: 10000 });
-  if (!(await dialog.count())) await click(page.getByText("Run 1: blocked"));
+  await dialog.waitFor({ state: "hidden" });
+  await click(page.getByText("Run 1: blocked"));
   await dialog
     .getByText(/2 returns, 0 automatic/)
     .first()
@@ -68,7 +69,8 @@ test("recover a failed resume with a fresh Session", async (t) => {
   put("resume");
   await click(dialog.getByRole("button", { name: "Start fresh" }));
   await t.waitFor(async () => assert.equal((await show()).status, "done"), { timeout: 10000 });
-  if (!(await dialog.count())) await click(page.getByText("Run 1: done"));
+  await dialog.waitFor({ state: "hidden" });
+  await click(page.getByText("Run 1: done"));
   await dialog.getByText("Run 1: done").waitFor();
   const done = await show();
   assert.equal(done.status, "done");
