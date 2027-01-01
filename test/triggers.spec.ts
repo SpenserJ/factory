@@ -1,6 +1,22 @@
 import { expect, test } from "vitest";
+import { cronMatch } from "../shared/cron.ts";
 import { parseConfig } from "../shared/pipelines.ts";
 import { implementation, pipelines, rule } from "./trigger-fixture.ts";
+
+test("cron resolves gaps to the jump and repeated times to the first occurrence only", () => {
+  const zone = "America/New_York";
+  const spring = "15,45 2 * * SUN";
+  const fall = "15,45 1 * NOV *";
+  const next = (cron: string, time: string) => cronMatch(cron, zone, Date.parse(time), "next");
+  const jump = Date.parse("2027-03-14T07:00Z");
+  expect(next(spring, "2027-03-14T06:59Z")).toBe(jump);
+  expect(cronMatch(spring, zone, jump, "latest")).toBe(jump);
+  expect(next(spring, "2027-03-14T07:00Z")).toBe(Date.parse("2027-03-21T06:15Z"));
+  expect(next(fall, "2027-11-07T05:00Z")).toBe(Date.parse("2027-11-07T05:15Z"));
+  expect(next(fall, "2027-11-07T05:15Z")).toBe(Date.parse("2027-11-07T05:45Z"));
+  expect(next(fall, "2027-11-07T05:45Z")).toBe(Date.parse("2027-11-08T06:15Z"));
+  expect(cronMatch(fall, zone, Date.parse("2027-11-07T06:45Z"), "latest")).toBe(Date.parse("2027-11-07T05:45Z"));
+});
 
 test("one invalid rule rejects the whole configuration before queueing", () => {
   const everyMinute = { cron: "* * * * *", timeZone: "UTC" };

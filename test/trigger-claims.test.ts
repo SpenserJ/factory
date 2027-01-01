@@ -194,6 +194,8 @@ test("take all retains verified failures for retry and targeted release after re
   await get("triggers", "retry", a!.id);
   const [retried] = await activations(1);
   assert.equal(retried?.items?.[0]?.task, first.id);
+  await assert.rejects(cli("triggers", "release", first.id), /Claim unavailable/);
+  assert.doesNotMatch(readFileSync(join(home, "reads"), "utf8"), /-X DELETE/);
   enable({});
   assert.equal((await get("triggers")).activations[0].result, "cancelled");
   await get("triggers", "confirm", second!.id);
@@ -204,6 +206,7 @@ test("take all retains verified failures for retry and targeted release after re
   const released = await get("triggers", "release", second!.id);
   assert.equal(released.items[1].claim.state, "released");
   assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), [{ login: "other" }]);
+  assert.deepEqual(JSON.parse(readFileSync(join(home, "assigned-2"), "utf8")), [{ login: "Me" }]);
   assert.equal((await get("list")).length, 2);
 });
 

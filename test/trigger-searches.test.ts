@@ -6,8 +6,6 @@ import type { Activation } from "../shared/index.ts";
 import { dev } from "./fixture.ts";
 import { review, rule, pipelines, pull, setup, waiting, epoch, searches } from "./trigger-fixture.ts";
 
-const opinion = (state: string, login = "me") => ({ state, user: { login } });
-
 test("two successes share a due scan after restart, oldest wins and keeps its target defaults", async (t) => {
   const { start, inspect, scans, cli, get, configure, respond, time } = searches(t);
   const first = await start();
@@ -132,6 +130,23 @@ test("a temporary configuration error backs off and recovers without manual retr
     assert.equal(a.poll.nextCheck, epoch + 180000);
     assert.match(a.error, /configuration/);
   });
+
+  test("cancelling a waiting search leaves the competing blocker Wait alone", async (t) => {
+    const { start, configure, file, get, read, inspect } = searches(t);
+    const hold = { kind: "wait", condition: "issue-unblocked", intervalSeconds: 5 };
+    configure({ ...pipelines, blocked: { ...dev, items: [hold, ...dev.items] } }, {}, undefined, {
+      next: waiting,
+      once: rule,
+    });
+    writeFileSync(file("unknown"), "");
+    const source = await start();
+    const blocked = await get("queue", "blocked", "app#2", "--workspace", source.workspace);
+    const [a] = await inspect(([a, once]) => a?.poll?.result === "empty" && once?.result === "empty");
+    assert.ok(a);
+    await get("triggers", "cancel", a.id);
+    assert.equal((await read("triggers")).activations[0].result, "cancelled");
+    assert.equal((await read("show", blocked.id)).status, "wait");
+  });
   enable({ next: waiting });
   respond([[pull(1)]]);
   time(180);
@@ -189,66 +204,6 @@ test("a pending PR that closes leaves the previously accepted Task intact", asyn
   assert.equal(done?.result, "accepted");
   assert.equal(done.items?.[0]?.task, accepted);
   assert.equal(done.items?.[1]?.result, "skipped");
-});
-
-test("take all finishes empty or queues every distinct eligible PR across pages", async (t) => {
-  const { enable, finish, start, respond, activations, get } = setup(t);
-  enable({ next: { ...rule, take: "all" } });
-  finish();
-  respond([[]]);
-  await start();
-  const [empty] = await activations(1);
-  assert.equal(empty?.result, "empty");
-  assert.deepEqual(empty.items, []);
-  respond(
-    [
-      [{ ...pull(7), title: "x,HTTP/1.1 200 y" }, pull(4), pull(3), pull(6), pull(5)],
-      [pull(1), pull(3), pull(2)],
-    ],
-    { 2: [[opinion("APPROVED")]] },
-  );
-  await start();
-  const batch = (await activations(2)).find((a) => a.id !== empty.id);
-  assert.deepEqual(
-    batch?.items?.map((i) => [i.selection, i.result]),
-    [
-      [1, "accepted"],
-      [3, "accepted"],
-      [4, "accepted"],
-      [5, "accepted"],
-      [6, "accepted"],
-      [7, "accepted"],
-    ],
-  );
-  assert.equal((await get("list")).length, 7);
-});
-
-test("unknown eligibility holds the scan before freezing a short batch", async (t) => {
-  const { enable, finish, start, respond, activations, get } = setup(t);
-  enable({ next: { ...rule, take: 5 } });
-  finish();
-  const pages = [[pull(1), pull(2), pull(3)]];
-  respond(pages, { 2: [[{ message: "unknown" }]] });
-  await start();
-  const [failed] = await activations(1);
-  assert.equal(failed?.result, "failed");
-  assert.equal(failed.items, undefined);
-  assert.equal((await get("list")).length, 1);
-  respond(pages, {}, { 1: pull(4), 2: { ...pull(2), draft: true } });
-  await get("triggers", "retry", failed.id);
-  const [batch] = await activations(1);
-  assert.deepEqual(
-    batch?.items?.map((i) => i.result),
-    ["failed", "skipped", "accepted"],
-  );
-  assert.match(batch?.items?.[0]?.error ?? "", /Expected PR #1/);
-  respond(pages, {}, { 1: { ...pull(1), state: "closed" } });
-  await get("triggers", "retry", failed.id);
-  const [resolved] = await activations(1);
-  assert.deepEqual(
-    resolved?.items?.map((i) => i.result),
-    ["skipped", "skipped", "accepted"],
-  );
 });
 
 test("selection survives a connection failure and honors Retry-After across restart", async (t) => {

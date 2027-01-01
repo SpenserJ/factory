@@ -130,40 +130,30 @@ test("every other hour fires without CLI traffic and a slow scan gets one fresh 
   assert.equal(scans(), 2);
 });
 
-test("a scheduled take-two queues only the two oldest eligible PRs", async (t) => {
-  const { enable, time, get, respond, activations } = searches(t);
+test("a scheduled take-two retries only the failed PR after restart", async (t) => {
+  const { enable, time, get, respond, activations, cli } = searches(t);
   enable({ next: { ...rule, take: 2, source: everyMinute } });
   await get("triggers");
-  respond([[pull(9), pull(8), pull(7)]]);
+  const pages = [[pull(9), pull(8), pull(7)]];
+  respond(pages, {}, { 8: { status: 422 } });
   time(60);
+  const [partial] = await activations(1);
+  assert.equal(partial?.result, "failed");
+  assert.equal(partial.items?.[0]?.result, "accepted");
+  assert.equal(partial.items?.[1]?.result, "failed");
+  await cli("stop");
+  respond(pages);
+  await get("triggers", "retry", partial.id);
   const [batch] = await activations(1);
+  assert.equal(batch?.result, "accepted");
+  assert.deepEqual(batch.items?.[0], partial.items[0]);
+  assert.equal((await get("list")).length, 2);
   assert.deepEqual(
     batch?.items?.map((item) => item.selection),
     [7, 8],
   );
   for (const item of batch!.items!)
     assert.equal((await get("show", item.task!)).params.change, `other/lib#${item.selection}`);
-});
-
-test("cron resolves gaps to the jump and repeated times to the first occurrence only", async (t) => {
-  const { enable, time, get, activations, scans } = searches(t);
-  const at = (iso: string) => time((Date.parse(iso) - epoch) / 1000);
-  const zone = "America/New_York";
-  at("2027-03-14T06:59Z");
-  enable({ next: { ...rule, source: { cron: "15,45 2 * * SUN", timeZone: zone } } });
-  const jump = Date.parse("2027-03-14T07:00Z");
-  assert.equal((await get("triggers")).schedules.next.nextCheck, jump);
-  at("2027-03-14T07:00Z");
-  assert.equal((await activations(1))[0]?.scheduledAt, jump);
-  enable({ next: { ...rule, source: { cron: "15,45 1 * NOV *", timeZone: zone } } });
-  await get("triggers");
-  at("2027-11-07T05:15Z");
-  assert.equal((await activations(2))[1]?.scheduledAt, Date.parse("2027-11-07T05:15Z"));
-  at("2027-11-07T05:45Z");
-  assert.equal((await activations(3))[2]?.scheduledAt, Date.parse("2027-11-07T05:45Z"));
-  at("2027-11-07T06:45Z");
-  assert.equal((await get("triggers")).schedules.next.nextCheck, Date.parse("2027-11-08T06:15Z"));
-  assert.equal(scans(), 3);
 });
 
 test("scheduled waits absorb ticks across edits and restarts without moving their poll", async (t) => {

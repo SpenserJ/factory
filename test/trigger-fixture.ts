@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
@@ -32,7 +32,7 @@ export const pull = (number: number) => ({
 });
 
 export function setup(t: TestContext) {
-  const { read, cli, home, configure, suite, adopt, env } = fixture(t);
+  const { read, request, cli, home, configure, suite, adopt, env } = fixture(t);
   suite();
   const { workspace } = adopt();
   const enable = (rules: object) => configure(pipelines, {}, undefined, rules);
@@ -134,6 +134,8 @@ else console.log(JSON.stringify(current[number] ?? pages.flat().find(p => p.numb
   async function get(...args: string[]) {
     if (args.length === 1 && (args[0] === "list" || args[0] === "triggers")) return read(args[0]);
     if (args.length === 2 && args[0] === "show") return read("show", args[1]!);
+    if (args.length === 3 && args[0] === "triggers" && existsSync(join(home, "token")))
+      return request("POST", `/triggers/${encodeURIComponent(args[2]!)}/${args[1]}`);
     return JSON.parse((await cli(...args)).stdout);
   }
   async function until<T>(read: () => Promise<T>, ready: (value: T) => boolean) {

@@ -242,6 +242,37 @@ test("Cancel Run leaves one Task with read-only history after re-queue", async (
   expect(screen.getAllByRole("button", { name: "Cancel Run" })).toHaveLength(1);
 });
 
+test("Stop Step sends the displayed generation and surfaces a stale attempt", async () => {
+  const { user, posts } = await queue([running], undefined, () =>
+    Response.json("Step attempt changed", { status: 409 }),
+  );
+  await user.click(screen.getByText("Run 1: running"));
+  await user.click(screen.getByRole("button", { name: "Stop Step" }));
+  expect(await screen.findByRole("alert")).toHaveProperty("textContent", "Step attempt changed");
+  expect(posts).toEqual(["/stop-step/dev/1"]);
+});
+
+test("fresh Session output is separate from failed and blocked attempts", async () => {
+  const attempts = [
+    { log: "one", status: "failed", error: "Step stopped" },
+    { log: "two", status: "blocked", handoff: "Needs approval" },
+  ];
+  const step = { ...implement, status: "done", attempts, output: "Read blocked Handoff" };
+  const task = { ...running, status: "done", steps: [step] };
+  const { user } = await queue([task], undefined, undefined, task);
+  await user.click(screen.getByText("Run 1: done"));
+  await user.click(await screen.findByRole("button", { name: "Session output" }));
+  expect(screen.getByText("Read blocked Handoff")).toBeDefined();
+  for (const [label, text] of [
+    ["Attempt 1: failed", "Step stopped"],
+    ["Attempt 2: blocked", "Needs approval"],
+  ] as const) {
+    const summary = screen.getByText(label);
+    await user.click(summary);
+    expect(summary.closest("details")?.textContent).toContain(text);
+  }
+});
+
 test("pending and skipped PRs do not turn an accepted Task into a partial failure", async () => {
   const second = { id: "second", selection: 2, result: "pending" };
   const activation = {
@@ -266,6 +297,118 @@ test("pending and skipped PRs do not turn an accepted Task into a partial failur
   await waitFor(() => expect(summary.textContent).toContain("next · accepted · 1/2 accepted"));
 });
 
+test("a scheduled partial batch shows local schedule time and retries by Activation ID", async () => {
+  const timeZone = "Asia/Kathmandu";
+  const rule = {
+    source: { cron: "* * * * *", timeZone },
+    repo: "other/lib",
+    target: { pipeline: "review" },
+    take: 2,
+  };
+  const activation = {
+    id: "batch",
+    trigger: "morning",
+    rule,
+    scheduledAt: at(0),
+    result: "failed",
+    items: [
+      { id: "one", selection: 1, task: review.id, result: "accepted" },
+      { id: "two", selection: 2, result: "failed", error: "Rejected PR" },
+    ],
+  };
+  const { user, posts } = await queue([review], undefined, undefined, {
+    triggers: { morning: rule },
+    schedules: { morning: { timeZone, nextCheck: at(1) } },
+    errors: [],
+    activations: [activation],
+  });
+  await user.click(screen.getByText("Triggers and Activations"));
+  await user.click(await screen.findByText(/failed · partial success/));
+  expect(screen.getByText(new Date(at(1)).toLocaleString(undefined, { timeZone }))).toHaveProperty(
+    "dateTime",
+    new Date(at(1)).toISOString(),
+  );
+  expect(screen.getByText(new Date(at(0)).toLocaleString())).toHaveProperty("dateTime", new Date(at(0)).toISOString());
+  expect(screen.getByText("Rejected PR")).toBeDefined();
+  await user.click(screen.getByRole("button", { name: "Retry failed work" }));
+  expect(posts).toEqual(["/triggers/batch/retry"]);
+  await user.click(screen.getByRole("link", { name: /Task .*review/ }));
+  await waitFor(() => expect(document.activeElement?.id).toBe("task-review"));
+});
+
+test("a waiting search exposes its poll deadline and cancels only that Activation", async () => {
+  const rule = {
+    source: { pipeline: "dev" },
+    repo: "other/lib",
+    target: { pipeline: "review" },
+    selection: "wait-for-one",
+  };
+  const { user, posts } = await queue([review], undefined, undefined, {
+    triggers: { next: rule },
+    schedules: {},
+    errors: [],
+    activations: [
+      {
+        id: "search",
+        trigger: "next",
+        rule,
+        sourceRun: "run1",
+        result: "pending",
+        poll: { result: "empty", failures: 0, nextCheck: at(5) },
+      },
+    ],
+  });
+  await user.click(screen.getByText("Triggers and Activations"));
+  await user.click(await screen.findByText(/pending search/));
+  expect(screen.getByText(/Waiting · last result: empty/)).toBeDefined();
+  expect(screen.getByText(new Date(at(5)).toLocaleString())).toHaveProperty("dateTime", new Date(at(5)).toISOString());
+  await user.click(screen.getByRole("button", { name: "Cancel Activation" }));
+  expect(posts).toEqual(["/triggers/search/cancel"]);
+});
+
+test("disabled Triggers resolve uncertain Claims by item and report a stale release", async () => {
+  const rule = {
+    source: { pipeline: "dev" },
+    enabled: false,
+    repo: "example/app",
+    target: { pipeline: "dev", issue: "issue" },
+  };
+  const items = ["one", "two"].map((id, i) => ({
+    id,
+    selection: i + 1,
+    result: "failed",
+    claim: { state: "uncertain", login: "me" },
+    task: "",
+  }));
+  const { user, posts } = await queue(
+    [review],
+    undefined,
+    () => {
+      if (posts.length === 1) items[0]!.claim.state = "rejected";
+      if (posts.length === 2) items[1]!.claim.state = "verified";
+      if (posts.length === 3) {
+        items[1]!.task = "accepted";
+        return Response.json("Claim unavailable", { status: 409 });
+      }
+      return Response.json({});
+    },
+    {
+      triggers: { next: rule },
+      schedules: {},
+      errors: [],
+      activations: [{ id: "batch", trigger: "next", rule, result: "cancelled", items }],
+    },
+  );
+  await user.click(screen.getByText("Triggers and Activations"));
+  await user.click(await screen.findByText(/cancelled .*uncertain ownership/));
+  await user.click(screen.getAllByRole("button", { name: "Reject ownership" })[0]!);
+  await screen.findByText("Claim: rejected (me)");
+  await user.click(screen.getByRole("button", { name: "Confirm ownership" }));
+  await user.click(await screen.findByRole("button", { name: "Release Claim" }));
+  await screen.findByText("Claim unavailable");
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Release Claim" })).toBeNull());
+  expect(posts).toEqual(["/triggers/one/reject", "/triggers/two/confirm", "/triggers/two/release"]);
+});
 const failure = {
   ...dev,
   questions: [],
@@ -527,6 +670,12 @@ test("keeps concurrent statuses and branch errors separate without guessing topo
   expect(active.textContent).toMatch(/failed: one.*Missing report/);
   expect(active.textContent).toMatch(/failed: two.*Could not compile/);
   expect(active?.textContent).toContain("Run: Invalid Findings");
+});
+
+test("a failed review shows its Findings validation error", async () => {
+  const error = "Finding IDs must be unique";
+  await queue([{ ...failure, error, steps: [{ name: failure.step, status: "failed", error }] }]);
+  expect(screen.getByText(error)).toBeDefined();
 });
 
 test("a failed Session shows its cause without announcing the collapsed row as an alert", async () => {
