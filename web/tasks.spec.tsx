@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { client, refresh } from "./client.ts";
@@ -100,6 +100,171 @@ async function queue(
     emit: (data: object) => events.onmessage?.(new MessageEvent("message", { data: JSON.stringify(data) })),
   };
 }
+
+const implement = { name: "implement", status: "running", sessionId: "copilot-1", prompt: "/implement", attempts: [] };
+const running = { ...dev, step: "implement", status: "running", generation: 1, steps: [implement], questions: [] };
+
+test("a background Task asking a Question keeps the inspector and selected tab mounted", async () => {
+  const tasks: unknown[] = [running];
+  const { user } = await queue(tasks);
+  await user.click(screen.getByText("Run 1: running"));
+  const dialog = screen.getByRole("dialog");
+  const input = within(dialog).getByRole("button", { name: "Input" });
+  await user.click(input);
+  tasks[0] = {
+    ...running,
+    status: "waiting",
+    questions: [{ id: "middle", message: "Plan release", items: [{ id: "target", prompt: "Environment" }] }],
+  };
+  await refresh();
+  const question = await within(dialog).findByRole("button", { name: "Question" });
+  expect(document.activeElement).toBe(input);
+  expect(input.getAttribute("aria-pressed")).toBe("true");
+  await user.click(question);
+  await user.type(within(dialog).getByLabelText("Environment"), "Friday");
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.getByLabelText("Environment")).toHaveProperty("value", "Friday");
+});
+
+test("Task flow shows each Step's inputs, status and separate output", async () => {
+  const reviewStep = { name: "review", status: "pending", prompt: "/review example/app#6", model: "sonnet" };
+  const run = { ...running, steps: [implement, reviewStep], inputs: { brief: "Fix example/app#6" } };
+  const tasks: unknown[] = [run];
+  const { user } = await queue(tasks, undefined, undefined, {
+    ...run,
+    steps: [{ ...implement, output: "Working now" }],
+  });
+  await user.click(screen.getByText("Run 1: running"));
+  const dialog = within(screen.getByRole("dialog"));
+  await user.click(dialog.getByRole("button", { name: "implement: running" }));
+  await user.click(await dialog.findByRole("button", { name: "Session output" }));
+  expect(dialog.getByText("Working now")).toBeDefined();
+  const input = dialog.getByRole("button", { name: "Input" });
+  await user.click(input);
+  tasks[0] = {
+    ...run,
+    status: "done",
+    step: "review",
+    steps: [
+      { ...implement, status: "done" },
+      { ...reviewStep, status: "done", contract: "Read implement/HANDOFF.md and implement/TRANSCRIPT.md" },
+    ],
+  };
+  await refresh();
+  await dialog.findByText("Run 1: done");
+  expect(document.activeElement).toBe(input);
+  expect(dialog.getByRole("button", { name: "implement: done", pressed: true })).toBeDefined();
+  await user.click(dialog.getByRole("button", { name: "review: done" }));
+  await user.click(dialog.getByRole("button", { name: "Input" }));
+  const pane = within(dialog.getByRole("navigation", { name: "Step details" }).closest("section")!);
+  for (const value of [
+    "Fix example/app#6",
+    "sonnet",
+    /implement\/HANDOFF.md/,
+    /implement\/TRANSCRIPT.md/,
+    reviewStep.prompt,
+  ])
+    expect(pane.getByText(value)).toBeDefined();
+  expect(dialog.queryByText("Working now")).toBeNull();
+  expect(dialog.queryByRole("button", { name: "Session output" })).toBeNull();
+});
+
+test("Task detail previews a move during a Question and hides recovery after success", async () => {
+  const next = { name: "review", status: "pending", attempts: [] };
+  const run = {
+    ...running,
+    status: "waiting",
+    questions: dev.questions,
+    pulls: [],
+    updatedAt: at(4),
+    remainingHolds: [],
+    steps: [{ ...implement, status: "waiting" }, next],
+  };
+  const tasks: unknown[] = [run];
+  const submit = vi.fn((_body?: string) => {
+    tasks[0] = {
+      ...run,
+      status: "done",
+      step: "review",
+      questions: [],
+      steps: [
+        { ...implement, status: "skipped" },
+        { ...next, status: "done" },
+      ],
+    };
+    return Response.json({});
+  });
+  const { user, posts } = await queue(tasks, undefined, submit);
+  const button = (name: string) => screen.getByRole("button", { name });
+  await user.click(button("Open Task"));
+  await user.click(button("Restart Step"));
+  expect(screen.getByText(/Previous Sessions: copilot-1/)).toBeDefined();
+  await user.selectOptions(screen.getByRole("combobox", { name: "Session" }), "resume");
+  expect(screen.getByText(/context may be outdated/)).toBeDefined();
+  await user.click(button("Move to Step"));
+  expect(screen.getByText(/Skip: implement/)).toBeDefined();
+  await user.type(screen.getByLabelText("Optional instructions"), "Check local edits");
+  await user.click(button("Confirm move"));
+  await screen.findByText("Run 1: done");
+  expect(posts).toEqual(["/recover/dev"]);
+  expect(JSON.parse(submit.mock.calls[0]![0]!)).toEqual({
+    runId: run.runId,
+    updatedAt: run.updatedAt,
+    action: "move",
+    destination: "review",
+    mode: "fresh",
+    note: "Check local edits",
+    bypass: false,
+  });
+  await user.click(screen.getByText("Run 1: done"));
+  expect(button("implement: skipped")).toBeDefined();
+  expect(button("review: done")).toBeDefined();
+  expect(screen.queryByRole("button", { name: "Restart Step" })).toBeNull();
+});
+
+test("Cancel Run leaves one Task with read-only history after re-queue", async () => {
+  const cancelled = { ...running, status: "cancelled" };
+  const tasks: unknown[] = [running];
+  const { user, posts } = await queue(tasks, undefined, () => {
+    tasks[0] = cancelled;
+    return Response.json({});
+  });
+  await user.click(screen.getByText("Run 1: running"));
+  await user.click(screen.getByRole("button", { name: "Cancel Run" }));
+  await within(screen.getByRole("dialog")).findByText("Run 1: cancelled");
+  expect(posts).toEqual(["/cancel/dev/1"]);
+  tasks[0] = { ...running, number: 2, runId: "replacement", history: [cancelled] };
+  await refresh();
+  await user.click(await screen.findByText("Run 2: running"));
+  await user.click(screen.getByText("Run 1: cancelled"));
+  expect(screen.getAllByRole("article", { hidden: true })).toHaveLength(1);
+  expect(screen.getAllByRole("button", { name: "Cancel Run" })).toHaveLength(1);
+});
+
+test("pending and skipped PRs do not turn an accepted Task into a partial failure", async () => {
+  const second = { id: "second", selection: 2, result: "pending" };
+  const activation = {
+    id: "batch",
+    trigger: "next",
+    rule: { source: { pipeline: "dev" }, repo: "other/lib", target: { pipeline: "review" }, take: 2 },
+    result: "pending",
+    items: [{ id: "first", selection: 1, task: review.id, result: "accepted" }, second],
+  };
+  const { user } = await queue([review], undefined, undefined, {
+    triggers: { next: activation.rule },
+    schedules: {},
+    errors: [],
+    activations: [activation],
+  });
+  await user.click(screen.getByText("Triggers and Activations"));
+  const summary = await screen.findByText(/pending · 1\/2 accepted/);
+  expect(summary.textContent).toContain("next · pending · 1/2 accepted");
+  second.result = "skipped";
+  activation.result = "accepted";
+  await refresh();
+  await waitFor(() => expect(summary.textContent).toContain("next · accepted · 1/2 accepted"));
+});
 
 const failure = {
   ...dev,
