@@ -179,11 +179,12 @@ export function routeOutcome(run: Run, header: Record<string, unknown>): Run {
 
 export function route(run: Run, request: ReturnRequest, guidance?: string): Run {
   const routing = run.routing!;
-  if (!routing.remaining && guidance === undefined)
+  const allowance = routing.bySource[request.source]!;
+  if (!allowance.remaining && guidance === undefined)
     return {
       ...run,
       status: "blocked",
-      error: "Automatic return limit reached. Cancel the Run or allow one extra visit.",
+      error: `Automatic return limit reached for ${request.source}. Cancel the Run or allow one extra visit.`,
       routing: { ...routing, pending: request },
     };
   const next = move(run, {
@@ -193,7 +194,9 @@ export function route(run: Run, request: ReturnRequest, guidance?: string): Run 
     bypass: false,
   });
   const returns = [...routing.returns, { ...request, guidance }];
-  next.routing = { limit: routing.limit, remaining: Math.max(0, routing.remaining - 1), returns };
+  const bySource = { ...routing.bySource };
+  if (guidance === undefined) bySource[request.source] = { ...allowance, remaining: allowance.remaining - 1 };
+  next.routing = { bySource, returns };
   for (const step of next.steps) {
     if (step.status !== "pending") continue;
     step.recovery = undefined;

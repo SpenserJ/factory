@@ -228,7 +228,7 @@ export function RecoveryDetails({ run }: { run: Run }) {
   if (pending)
     return (
       <section aria-label="Return limit reached">
-        <strong>Return limit reached: {run.routing!.returns.length} returns, 0 automatic returns left.</strong>
+        <strong>Return limit reached for {pending.source}: 0 automatic returns left.</strong>
         <p>
           {pending.source} requests {pending.destination} at {pending.revision}: {pending.reason}
         </p>
@@ -283,9 +283,11 @@ export function VisitHistory({ run }: { run: Run }) {
   return (
     <section aria-label="Visit history">
       <h3>Visits by Step</h3>
-      <p>
-        {routing.remaining} of {routing.limit} automatic returns left
-      </p>
+      {Object.entries(routing.bySource).map(([source, allowance]) => (
+        <p key={source}>
+          {source}: {allowance.remaining} of {allowance.limit} automatic returns left
+        </p>
+      ))}
       {run.steps.map((step) => {
         const visits =
           step.status === "pending" || step.status === "skipped" ? step.attempts : [...step.attempts, step];

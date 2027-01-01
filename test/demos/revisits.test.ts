@@ -12,19 +12,20 @@ async function setup(t: TestContext, resume: boolean, monitor = false) {
   configure({
     dev: {
       ...dev,
-      returnLimit: 1,
       items: [
         ...dev.items,
-        { kind: "step", name: "check", prompt: "/check", routes: { changes: "implement" } },
-        { kind: "step", name: "monitor", prompt: "/monitor", routes: { retest: "check" } },
+        { kind: "step", name: "check", prompt: "/check", routes: { changes: "implement" }, returnLimit: 3 },
+        { kind: "step", name: "monitor", prompt: "/monitor", routes: { retest: "check" }, returnLimit: 1 },
       ],
     },
   });
   put("finish");
   if (resume) put("resume");
   put("outcome-check", "outcome: changes\nreason: test failed\nrevision: r1\nevidence: fix rounding\n");
-  if (monitor)
+  if (monitor) {
     put("outcome-monitor", "outcome: retest\nreason: missing assertion\nrevision: r2\nevidence: check totals\n");
+    put("outcome-monitor.next", "outcome: retest\nreason: missing assertion\nrevision: r2\nevidence: check totals\n");
+  }
   const { id } = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout);
   return { cli, put, show: () => read("show", id) };
 }
@@ -36,21 +37,22 @@ test("grant one extra visit and inspect its history", async (t) => {
   await click(page.getByText("Run 1: blocked"));
   const dialog = page.getByRole("dialog");
   await dialog.getByText(/Return limit reached/).waitFor();
-  assert.equal((await show()).routing.remaining, 0);
+  assert.equal((await show()).routing.bySource.monitor.remaining, 0);
+  await dialog.getByText("check: 2 of 3 automatic returns left").first().waitFor();
   await shot("limit");
   put("outcome-monitor", "outcome: retest\nreason: missing assertion\nrevision: r2\nevidence: check totals\n");
   await dialog.getByLabel("Optional guidance").fill("use cents");
   await click(dialog.getByRole("button", { name: "Allow one extra visit" }));
-  await t.waitFor(async () => assert.equal((await show()).routing.returns.length, 2), { timeout: 10000 });
+  await t.waitFor(async () => assert.equal((await show()).routing.returns.length, 3), { timeout: 10000 });
   await dialog.waitFor({ state: "hidden" });
   await click(page.getByText("Run 1: blocked"));
   await dialog
-    .getByText(/2 returns, 0 automatic/)
+    .getByText(/Return limit reached for monitor: 0 automatic/)
     .first()
     .waitFor();
   const history = dialog.getByRole("region", { name: "Visit history" });
   await click(history.getByText("check", { exact: true }));
-  await history.getByText(/Return 2 from monitor at r2: missing assertion.*check totals use cents/).waitFor();
+  await history.getByText(/Return 3 from monitor at r2: missing assertion.*check totals use cents/).waitFor();
   await shot("history");
   await click(dialog.getByRole("button", { name: "Cancel Run" }));
   await t.waitFor(async () => assert.equal((await show()).status, "cancelled"), { timeout: 10000 });

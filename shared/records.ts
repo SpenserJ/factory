@@ -142,8 +142,7 @@ const kickoff = request.omit({ error: true }).extend({
 const position = z.strictObject({
   routing: z
     .strictObject({
-      limit: z.int().positive(),
-      remaining: z.int().nonnegative(),
+      bySource: z.record(z.string(), z.strictObject({ limit: z.int().positive(), remaining: z.int().nonnegative() })),
       returns: z.array(returnRequest),
       pending: returnRequest.optional(),
     })
