@@ -38,7 +38,7 @@ import { backoff, schedule } from "./scheduler.ts";
 import { collectFailures, dispatch, enqueue, inspectPr, mergeState, squash, watchedPr } from "./merge.ts";
 import { MissingPullInputsError } from "./run-inputs.ts";
 import { collectFeedback, discussion } from "./feedback.ts";
-import { move } from "./recovery.ts";
+import { move, route } from "./recovery.ts";
 
 const file = join(home, "paused.json");
 
@@ -495,6 +495,18 @@ export function createTasks(
       runs.get(run.id) !== run
     )
       throw Error("Run changed. Refresh and try again.");
+    if (run.routing?.pending) {
+      if (action.action !== "extra" || run.status !== "blocked") throw Error("Cancel the Run or allow one extra visit");
+      return kickoff(route(run, run.routing.pending, action.note), run.workspace, undefined, true);
+    }
+    if (action.action === "extra") throw Error("No pending return");
+    if (action.action === "fresh") {
+      const next = structuredClone(run);
+      const step = next.steps.find((s) => s.name === run.step);
+      if (run.status !== "failed" || step?.visit?.continuity !== "resume") throw Error("No failed resume");
+      step.visit = { returnNumber: step.visit.returnNumber, continuity: "fresh" };
+      return kickoff(next);
+    }
     if (action.action === "check") {
       if (!checkable(run)) throw Error("No active Wait to check");
       return saveRun(

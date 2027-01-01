@@ -48,6 +48,68 @@ pnpm factory show <id>
 pnpm factory stop
 ```
 
+## How a Pipeline moves work
+
+The **Brief** is the goal for the whole Run. Each **Step** gets that Brief, its own prompt, an output directory and the earlier Handoffs it may read. Put the procedure in `prompt`, not `brief`. Items run in order unless a Step explicitly requests a configured return. A **Session** is the conversation doing the work, not the Step itself: two visits to the same Step can use the same conversation but always produce separate output.
+
+| Item | What lets work continue |
+| --- | --- |
+| Step | A valid `done` Handoff. `blocked` needs help; `failed` needs recovery. Neither asks for a code change. |
+| Parallel reviews | Both reviewers finish independently before `address-review` reads their results. This is the supported dev review group, not arbitrary parallel execution. |
+| Gate | A human decision. For example, a `publish` Gate immediately following a drafting Step requires `DRAFT.json`. Approval runs a separate posting Step for the selection. Skipping posts nothing. Sending a Draft back revises that proposal, not the implementation. |
+| Wait | The daemon checks a condition without holding a Session open. A Reaction handles its event and goes back to the Wait. It does not replay the Pipeline. |
+
+### Return work with evidence
+
+Add this definition under `pipelines` in `config.json`. It runs locally without a PR. `check` can ask for an implementation change. `inspect` can ask for either a code change or a better check. The agent reports an outcome, never a destination.
+
+```json
+{
+  "local": {
+    "params": { "goal": { "type": "string" } },
+    "repos": ["example/app"],
+    "brief": "{{.goal}}",
+    "returnLimit": 2,
+    "items": [
+      { "kind": "step", "name": "implement", "prompt": "Implement the requested change locally." },
+      { "kind": "step", "name": "check", "prompt": "Run the tests. Request changes for a reproducible defect.", "routes": { "changes": "implement" } },
+      { "kind": "step", "name": "inspect", "prompt": "Inspect the result and test coverage.", "routes": { "changes": "implement", "retest": "check" }, "onRevisit": "fresh" }
+    ]
+  }
+}
+```
+
+Replace `example/app` with your repository. Queue with `pnpm factory queue local 'Round line items before summing' --workspace /absolute/path/to/checkout`. Step names must be unique, including case variants. Route keys and targets use Step-name syntax. A route connects a serial Step to an earlier serial Step, never a Gate, Wait, Reaction or individual parallel reviewer. A routed Pipeline needs one positive integer `returnLimit` shared by all sources and outcomes.
+
+For example, `check` writes `HANDOFF.md` in the directory named by `Output:`. Keep the usual three sections and add four string fields to the YAML header:
+
+```markdown
+---
+status: done
+produced: []
+outcome: changes
+reason: "Line items are rounded too late"
+revision: "local-r1"
+evidence: "totals.test.ts:42 expects 102 cents for two 50.5 cent items, got 101. Round each item before summing."
+---
+## Produced
+None
+## Decisions and why
+The failing assertion reproduces the reported defect.
+## Open items
+Fix the calculation and rerun the test.
+```
+
+`done` means the check completed, not that it passed. Omit `outcome` to continue forward. On a routed Pipeline an unknown outcome or incomplete return pauses the source for correction. Use **Clear** to run it again. If the test runner itself crashes, report `failed` instead. Keep routing separate from Drafts, posting and Findings. `revision` is the source's label for what it inspected, not a verified Git SHA or authorization to publish.
+
+This example now runs `implement`, `check`, then `inspect`. The factory records the request separately from the Handoff and delivers the evidence to `implement`. Old Handoffs from `implement` onward become history. Files, commits and external writes stay in place. A return across a review pair runs both reviews again. A return across a publishing Gate requires a new decision, not a replay of an earlier approval.
+
+First visits start normally. On the way forward each revisited Step resumes **its own** Session unless it sets `onRevisit: "fresh"`. A failed resume stops the Run. **Retry** tries that Session again; **Start fresh** explicitly starts another with permitted history and the same addressed feedback. `skipHandoffs` and reviewer isolation still apply.
+
+Each automatic backward move costs one, even when different routes alternate. First visits, forward progress, retries, manual moves and daemon restarts cost nothing. With the example limit, a third request pauses before moving. Inspect the evidence and attempts in the Task, then **Cancel Run** or **Allow one extra visit** with optional guidance. This authorizes only that return. The next request pauses again.
+
+Open **Visits by Step** in the Task or run `pnpm factory show <id>`. `routing.remaining` is the automatic allowance, `routing.pending` is the request awaiting a decision, and `routing.returns` records the moves in order. Each Step has its current Session and earlier `attempts`. A routed `visit.returnNumber` refers to the corresponding return, starting at 1. `visit.continuity` distinguishes a requested resume, a successful resume and a fresh Session.
+
 ## Plan with Wayfinder
 
 `chart` and `ticket` are built-in Pipelines. Defining either name in `config.json` fails validation. For planning alone, use `{ "pipelines": {} }`. Install `/wayfinder` for Copilot, authenticate `gh`, and use a repository with native GitHub sub-issues.
@@ -353,7 +415,7 @@ Development and test builds use `.factory-dev/dist` and `dist/test`. Keep **`pnp
 
 The browser and `show <id>` flag a running Session after 15 minutes without agent output or tool activity. This does not stop it. Questions pause the timer until you reply. Copilot gets up to two chances to repair invalid output in the same Session. A malformed Handoff that remains invalid, a lost process or a daemon restart leaves a failed Step with a reason.
 
-Use **Stop Step** (`factory stop-step <id>`) to stop just that Session. **Retry** (`factory retry <id>`) starts a fresh Session for a failed Step with its original inputs and failure reason. **Clear** (`factory clear <id>`) starts a fresh Session after you resolve a blocker and includes the blocked Handoff. Both keep the same Run and Workspace edits. Each attempt has its own output folder and log. There is no manual retry limit.
+Use **Stop Step** (`factory stop-step <id>`) to stop just that Session. **Retry** (`factory retry <id>`) starts a fresh Session for a failed Step with its original inputs and failure reason, except when retrying a [failed routed resume](#return-work-with-evidence). **Clear** (`factory clear <id>`) starts a fresh Session after you resolve a blocker and includes the blocked Handoff. It cannot override a return limit. Both keep the same Run and Workspace edits. Each attempt has its own output folder and log. There is no manual retry limit.
 
 In the browser, **Restart Step** or **Move to Step** previews what will stop, which Steps will be skipped and which Handoffs will become historical. Only the latest active, blocked or failed Run is eligible, even during a Question. Choose **Resume Session** for a follow-up or **Start fresh** for a stuck Session. Resume can have stale context and never silently starts fresh. A failed launch keeps the destination and instructions. Restarting an unfinished revision keeps the human's Gate notes. Rewinds rerun later Steps without undoing Workspace changes or external writes. Older Runs cannot rewind across unrecorded Gates and Waits.
 

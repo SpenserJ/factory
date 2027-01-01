@@ -7,12 +7,15 @@ const name = z
   .string()
   .regex(/^[a-zA-Z][\w-]*$/)
   .refine((s) => !(s in Object.prototype));
+export const routes = z.record(name, name).refine((map) => Object.keys(map).length > 0, "Expected routes");
 const step = z.strictObject({
   kind: z.literal("step"),
   name,
   prompt: text,
   model: text.optional(),
   skipHandoffs: z.array(name).optional(),
+  routes: routes.optional(),
+  onRevisit: z.enum(["resume", "fresh"]).optional(),
 });
 const condition = z.enum(["map-clear", "issue-unblocked", "ci-passing", "ready-to-merge", "merged"]);
 function mergeWait(condition: string) {
@@ -65,6 +68,7 @@ export const trigger = z.strictObject({
 });
 type Trigger = z.infer<typeof trigger>;
 const pipeline = z.strictObject({
+  returnLimit: z.int().positive().optional(),
   params: z.record(name, param),
   key: z.array(name).nonempty().optional(),
   vars: z.record(name, text).default({}),
@@ -148,6 +152,7 @@ export function parseConfig(raw: unknown) {
     if (targets.length && !p.params[targets[0]!]!.required)
       throw Error(`${id}: review target ${targets[0]} must be required`);
     const earlier = new Set<string>();
+    const serial = new Set<string>();
     const storageNames = new Set<string>();
     p.repos.forEach((repo, index) => {
       if (!repo.includes("{{")) workspaceRepo(repo, index, config.defaultOwner);
@@ -204,11 +209,18 @@ export function parseConfig(raw: unknown) {
               ? (item.reactions?.map((r) => r.step) ?? [])
               : [];
       for (const s of steps) {
+        if (s.routes) {
+          if (item.kind !== "step") throw Error(`${id}: only serial Steps can declare routes`);
+          if (!p.returnLimit) throw Error(`${id}: routes require a positive returnLimit`);
+          for (const destination of Object.values(s.routes))
+            if (!serial.has(destination)) throw Error(`${id}: not an earlier serial Step: ${destination}`);
+        }
         s.model ??= config.defaultModel;
         templates.push(s.prompt);
         for (const skip of s.skipHandoffs ?? [])
           if (!earlier.has(skip)) throw Error(`${id}: not an earlier Step: ${skip}`);
       }
+      if (item.kind === "step") serial.add(item.name);
       for (const s of steps) {
         if (storageNames.has(s.name.toLowerCase())) throw Error(`${id}: duplicate Step ${s.name}`);
         storageNames.add(s.name.toLowerCase());
@@ -436,7 +448,14 @@ export function resolveRequest(config: Config, pipeline: string, args: string[],
           gate: next?.kind === "gate" ? next.name : undefined,
         }));
       });
-  const progress = { hold, remainingHolds };
+  const progress = {
+    hold,
+    remainingHolds,
+    routing:
+      p.returnLimit && steps?.some((s) => s.routes)
+        ? { limit: p.returnLimit, remaining: p.returnLimit, returns: [] }
+        : undefined,
+  };
   return {
     pipeline,
     params,

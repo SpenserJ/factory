@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { question } from "./questions.ts";
+import { question, text } from "./questions.ts";
 import { batch, pendingGate } from "./posts.ts";
-import { reaction, reactionEvent, trigger } from "./pipelines.ts";
+import { reaction, reactionEvent, routes, trigger } from "./pipelines.ts";
 import { findings, selections } from "./findings.ts";
 
 const workspace = z.string().trim().min(1).optional();
@@ -63,7 +63,22 @@ export const scheduled = activationFields.extend({ scheduledAt: z.int() });
 export type Activation =
   (z.infer<typeof activation> & { scheduledAt?: never }) | (z.infer<typeof scheduled> & { sourceRun?: never });
 const status = z.enum(["running", "waiting", "done", "blocked", "failed", "cancelled", "gate", "wait"]);
+export const returnDetails = z.object({ reason: text, revision: text, evidence: text });
+const feedback = z.strictObject({
+  ...returnDetails.shape,
+  source: z.string(),
+  destination: z.string(),
+  outcome: z.string(),
+  guidance: z.string().optional(),
+});
 const attempt = z.strictObject({
+  visit: z
+    .strictObject({
+      returnNumber: z.int().positive(),
+      resumeId: z.string().optional(),
+      continuity: z.enum(["fresh", "resume", "resumed"]),
+    })
+    .optional(),
   recovery: z
     .strictObject({ note: z.string(), bypassed: z.array(z.string()), mode: z.enum(["resume", "fresh"]) })
     .optional(),
@@ -78,6 +93,8 @@ const attempt = z.strictObject({
   selections: selections.optional(),
 });
 const runStep = attempt.extend({
+  routes: routes.optional(),
+  onRevisit: z.enum(["resume", "fresh"]).optional(),
   review: z.boolean().optional(),
   draftReview: z.boolean().optional(),
   reviewRole: z.enum(["review", "address"]).optional(),
@@ -123,6 +140,14 @@ const kickoff = request.omit({ error: true }).extend({
   priorInputs: z.array(z.string()),
 });
 const position = z.strictObject({
+  routing: z
+    .strictObject({
+      limit: z.int().positive(),
+      remaining: z.int().nonnegative(),
+      returns: z.array(feedback),
+      pending: feedback.optional(),
+    })
+    .optional(),
   rewindFloor: z.int().nonnegative().optional(),
   pastHolds: z.array(hold).optional(),
   retired: z.array(runStep).optional(),

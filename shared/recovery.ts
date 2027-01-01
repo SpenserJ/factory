@@ -4,6 +4,8 @@ import type { Run, RunStep } from "./records.ts";
 
 const version = { runId: z.uuid(), updatedAt: z.int() };
 export const recoveryAction = z.discriminatedUnion("action", [
+  z.strictObject({ ...version, action: z.literal("extra"), note: z.string().trim() }),
+  z.strictObject({ ...version, action: z.literal("fresh") }),
   z.strictObject({ ...version, action: z.literal("check") }),
   z.strictObject({
     ...version,

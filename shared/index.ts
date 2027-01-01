@@ -49,6 +49,7 @@ export {
   paused,
   recoverInputs,
   restoreRun,
+  returnDetails,
   runView,
   serializeRun,
   scheduled,
