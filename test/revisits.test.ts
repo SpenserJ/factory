@@ -44,7 +44,7 @@ test("each routed Step requires its own positive limit and earlier serial destin
 });
 
 function setup(t: TestContext, definition: object = pipeline) {
-  const { cli, read, request, configure, adopt } = fixture(t);
+  const { cli, read, request, configure, adopt, home } = fixture(t);
   const { workspace } = adopt();
   const put = (file: string, value = "") => writeFileSync(join(workspace, file), value);
   configure({ dev: definition });
@@ -59,7 +59,7 @@ function setup(t: TestContext, definition: object = pipeline) {
     };
     return { id, show, until };
   }
-  return { put, queue, cli, configure, request, workspace };
+  return { put, queue, cli, configure, request, workspace, home };
 }
 
 test("a later monitor returns through independent reviews and requires another publishing decision", async (t) => {
@@ -240,6 +240,36 @@ test("a manual rewind preserves the remaining allowance and configured route", a
   const done = await until("done");
   assert.equal(done.routing?.returns.length, 1);
   assert.equal(done.steps[0]?.attempts.length, 2);
+});
+
+test("restart restores a shared-limit Run without resetting its pending decision or history", async (t) => {
+  const { queue, put, cli, configure, request, home } = setup(t);
+  put("resume");
+  put("outcome-check.next", feedback);
+  const { until, id, show } = await queue();
+  const paused = await until("blocked");
+  assert.equal(paused.routing?.pending?.source, "check");
+  await cli("stop");
+  configure({});
+  const path = join(home, "runs", `${paused.runId}.json`);
+  const saved = JSON.parse(readFileSync(path, "utf8"));
+  saved.progress.routing = { limit: 1, remaining: 0, returns: paused.routing.returns, pending: paused.routing.pending };
+  writeFileSync(path, JSON.stringify(saved));
+
+  const restored = await show();
+  assert.deepEqual(restored.routing, {
+    ...paused.routing,
+    bySource: { check: { limit: 1, remaining: 0 }, monitor: { limit: 1, remaining: 0 } },
+  });
+  await request("POST", `/recover/${id}`, {
+    action: "extra",
+    runId: restored.runId,
+    updatedAt: restored.updatedAt,
+    note: "finish the fix",
+  });
+  const done = await until("done");
+  assert.equal(done.routing?.returns[1]?.guidance, "finish the fix");
+  assert.deepEqual(done.routing?.bySource, restored.routing.bySource);
 });
 
 test("sources returning to implement spend independent limits; monitor outcomes share its limit across restart", async (t) => {

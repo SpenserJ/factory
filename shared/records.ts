@@ -139,14 +139,14 @@ const kickoff = request.omit({ error: true }).extend({
   primaryRepo: z.string().optional(),
   priorInputs: z.array(z.string()),
 });
+const allowance = z.strictObject({ limit: z.int().positive(), remaining: z.int().nonnegative() });
+const routing = z.strictObject({
+  bySource: z.record(z.string(), allowance),
+  returns: z.array(returnRequest),
+  pending: returnRequest.optional(),
+});
 const position = z.strictObject({
-  routing: z
-    .strictObject({
-      bySource: z.record(z.string(), z.strictObject({ limit: z.int().positive(), remaining: z.int().nonnegative() })),
-      returns: z.array(returnRequest),
-      pending: returnRequest.optional(),
-    })
-    .optional(),
+  routing: routing.optional(),
   rewindFloor: z.int().nonnegative().optional(),
   pastHolds: z.array(hold).optional(),
   retired: z.array(runStep).optional(),
@@ -199,6 +199,9 @@ export const paused = z.array(request);
 export type RequestRecord = z.infer<typeof request>;
 export type Kickoff = z.infer<typeof kickoff>;
 const savedRun = z.strictObject({ kickoff, progress });
+const sharedLimitRun = savedRun.extend({
+  progress: progress.extend({ routing: routing.omit({ bySource: true }).extend(allowance.shape) }),
+});
 type SavedRun = z.infer<typeof savedRun>;
 
 export function runView({ kickoff: { brief, ...facts }, progress: { prompt, ...state } }: SavedRun) {
@@ -232,6 +235,15 @@ export function restoreRun(text: string) {
   }
   const result = savedRun.safeParse(value);
   if (result.success) return runView(result.data);
+
+  const legacy = sharedLimitRun.safeParse(value);
+  if (!legacy.success) return;
+  const { kickoff, progress } = legacy.data;
+  const { limit, remaining, ...history } = progress.routing;
+  const bySource = Object.fromEntries(
+    progress.steps.filter((s) => s.routes).map((s) => [s.name, { limit, remaining }]),
+  );
+  return runView({ kickoff, progress: { ...progress, routing: { ...history, bySource } } });
 }
 
 export function needs(run: Run) {
