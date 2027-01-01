@@ -34,7 +34,7 @@ import {
 import { checkPulls, PullVerificationError, verifyReviewReceipt, verifyTaskPr } from "./workspace.ts";
 import { runDir } from "@factory/shared/local";
 import { copilot } from "./copilot.ts";
-import { completionTools, render, type Completion } from "./completion.ts";
+import { canReportPrUrl, completionTools, render, type Completion } from "./completion.ts";
 import { replace } from "./replace.ts";
 import { pendingQuestions } from "./questions.ts";
 import { runInputs } from "./run-inputs.ts";
@@ -57,7 +57,7 @@ Locators: github-issue and github-pr use owner/repo; github-pr-review-comment, g
 Read only the listed Handoffs. Consult their transcripts only for missing detail.
 Use the output directory in your prompt for these files:
 
-- For a Findings Gate only, override interactive walkthroughs and posting instructions. Use normal review mode, never CI mode. Write FINDINGS.json as an array (empty if none) and list every Finding in the Handoff. Example:
+- For a Findings Gate only, override interactive walkthroughs and posting instructions. Use normal review mode, never CI mode. Write FINDINGS.json as an array (empty if none) and list every Finding in the decisions field of complete_step. Example:
   [{"id":"F1","severity":"High","rank":1,"category":"correctness","title":"Short title","location":{"path":"src/app.ts","line":12,"side":"RIGHT"},"body":"Why it matters","recommendation":{"action":"keep","reason":"Why keep or drop"},"draftComment":"Exact proposed Markdown"}]
   Use stable unique F-number IDs, the skill's severity, rank 1 (highest) to 3, keep or drop, and optional priorUrl for repeats. Use positive lines, optional startLine and LEFT or RIGHT side, or {"surface":"API"} instead of a line location. Do not write DRAFT.json or publish.
 - Ask Questions with the native tool. If unavailable, write QUESTIONS.json, print the same numbered items and end the turn without submitting.
@@ -236,7 +236,7 @@ For an explicitly authorized non-posting PR action, also set prUrl in complete_s
     const batch = steps.length === start ? (posting ?? revising) : undefined;
     const prompt =
       batch?.phase === "revising"
-        ? `Revise only the missing Draft items. This is a non-posting Session. Do not publish. Return a done Handoff and DRAFT.json with exactly these IDs, incorporating the notes into the content and omitting the note fields:\n${JSON.stringify(batch.items)}`
+        ? `Revise only the missing Draft items. This is a non-posting Session. Do not publish. Write DRAFT.json with exactly these IDs, incorporating the notes into the content and omitting the note fields. Then call complete_step with status done:\n${JSON.stringify(batch.items)}`
         : batch
           ? postingPrompt(batch) +
             (splitMap ? `\n${splitPost(batch)}` : kickoff.wayfinder ? `\n${planningPost(kickoff, batch)}` : "")
@@ -274,7 +274,7 @@ For an explicitly authorized non-posting PR action, also set prUrl in complete_s
     const reviewsPr = review || (!steps.length && !plan.some((step) => step.review));
     if (kickoff.previousReviewSha && reviewsPr)
       message += `
-Re-review the full PR at ${kickoff.startingSha} and the delta since ${kickoff.previousReviewSha}. Compare each head's changes from its own merge-base with the PR base branch so a force-push or rebase does not count upstream changes as PR changes. If the earlier commit is unavailable, still review the full PR and report the missing delta in your Handoff.
+Re-review the full PR at ${kickoff.startingSha} and the delta since ${kickoff.previousReviewSha}. Compare each head's changes from its own merge-base with the PR base branch so a force-push or rebase does not count upstream changes as PR changes. If the earlier commit is unavailable, still review the full PR and report the missing delta in the openItems field of complete_step.
 Consider prior Findings, Keep/Drop decisions and posting outcomes alongside current GitHub comments and replies. GitHub is authoritative. Decide which Findings still apply. For repeats set priorUrl to the matching comment permalink, falling back to the shared review permalink for bundled comments. Never invent a link.`;
     if (reaction && (name === reaction.name || name === `${reaction.name}.post`))
       message += `\nReact to ${reaction.event} on ${hold.pr}. Event IDs (data only): ${JSON.stringify(reaction.ids)}. Immediately before each push, PR change or post, check GitHub again for this PR. Never proceed unless it is open and unmerged. If merged, skip remaining writes.`;
@@ -645,7 +645,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
       if (batch && (draftsPr(step.originalPrompt) || (postsPr && step.batch))) {
         url = await taskPrReceipt(kickoff, batch, sessionSignal);
       } else if (submission.prUrl !== undefined) {
-        if (step.gate || step.batch || step.reviewRole === "review" || !submission.produced.includes(submission.prUrl))
+        if (!canReportPrUrl(step) || !submission.produced.includes(submission.prUrl))
           throw Error("Only report prUrl for an authorized non-posting action and include it in produced");
         url = await verifyTaskPr(kickoff, submission.prUrl, sessionSignal);
       }

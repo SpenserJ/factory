@@ -273,6 +273,8 @@ In the browser, select items and enter per-item changes. Notes, even on excluded
 
 Inline review comments show matching GitHub patch hunks when the PR head matches the reviewed commit before and after fetching the files. A changed head, missing patch or unavailable lookup is flagged instead of substituting a different revision. The Task's **Diff** tab shows recorded tool edits and fenced `diff` or `patch` blocks, not a Git snapshot.
 
+For GitHub comment receipts, use the new comment's permalink on the approved issue or PR. Use `#issuecomment-...` for conversation comments and `#discussion_r...` for inline replies. A page URL or the original comment's link won't count. Correct the receipt without reposting.
+
 For a partial failure, **Retry** sends only confirmed missing items. If the Session was interrupted or its results are uncertain, check the destinations and mark each unresolved item missing or supply its posted URL. If all were posted, record completion without another posting Session. Material changes require a revised Draft and renewed approval, not **Clear**. At renewed approval, **Send back** starts a fresh, non-posting Session to revise only the missing items. Confirmed receipts are preserved.
 
 ## Cancel or re-queue a Task

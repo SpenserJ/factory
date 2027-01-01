@@ -528,6 +528,7 @@ test("Send back after partial posting revises only missing IDs and preserves rec
   assert.equal(revised.batch?.phase, "revise");
   assert.deepEqual(revised.batch.posted, [first]);
   assert.match(revised.steps[1]!.prompt, /Shorter/);
+  assert.match(revised.steps[1]!.prompt, /DRAFT\.json[^\n]*complete_step/);
   assert.doesNotMatch(revised.steps[1]!.prompt, /\/factory-post/);
   put("report", { status: "done", produced: [second.url], posted: [second], missing: [] });
   const done = await gate(revised, "approve", [choices[1]!]);

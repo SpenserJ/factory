@@ -40,6 +40,10 @@ function schema(value: z.ZodType) {
   return z.toJSONSchema(value, { io: "input", target: "draft-7" });
 }
 
+export function canReportPrUrl(step: RunStep) {
+  return !step.gate && !step.batch && step.reviewRole !== "review";
+}
+
 export function completionTools(
   step: RunStep,
   accept: (submission: Completion, checkActive: () => void) => Promise<void>,
@@ -47,7 +51,7 @@ export function completionTools(
   const posting = step.batch?.phase === "posting";
   const complete = posting
     ? completion.extend(results.shape)
-    : step.gate || step.batch || step.reviewRole === "review"
+    : !canReportPrUrl(step)
       ? completion
       : completion.extend({
           prUrl: z
