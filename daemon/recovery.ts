@@ -1,4 +1,4 @@
-import { preview, priorSession, returnDetails, type RecoveryAction, type Run, type RunStep } from "@factory/shared";
+import { preview, priorSession, type RecoveryAction, type Run, type RunStep } from "@factory/shared";
 
 export function archiveAttempt(step: RunStep | Run) {
   const { sessionId, error, folder, status, log, handoff, batch, findings, selections, recovery } = step;
@@ -162,19 +162,14 @@ export function move(
 
 type ReturnRequest = NonNullable<Run["routing"]>["returns"][number];
 
-export function routeOutcome(run: Run, header: Record<string, unknown>): Run {
+export function routeOutcome(
+  run: Run,
+  request: Pick<ReturnRequest, "outcome" | "reason" | "revision" | "evidence">,
+): Run {
   const source = run.steps.find((s) => s.name === run.step)!;
-  const outcome = header.outcome;
-  const data = returnDetails.safeParse(header);
-  const declared = typeof outcome === "string" && source.routes && Object.hasOwn(source.routes, outcome);
-  if (declared && data.success)
-    return route(run, { source: source.name, destination: source.routes![outcome]!, outcome, ...data.data });
-  const error = !declared
-    ? `Undeclared outcome: ${String(outcome)}`
-    : `Return requires nonempty YAML strings for ${data.error!.issues.map((issue) => issue.path[0]).join(" and ")}. Quote numeric labels.`;
-  source.status = "blocked";
-  source.error = error;
-  return { ...run, status: "blocked", error };
+  const destination = source.routes?.[request.outcome]?.target;
+  if (!destination) throw Error(`Undeclared outcome: ${request.outcome}`);
+  return route(run, { source: source.name, destination, ...request });
 }
 
 export function route(run: Run, request: ReturnRequest, guidance?: string): Run {

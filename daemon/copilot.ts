@@ -6,12 +6,14 @@ import {
   type StringPropertySchema,
   type MultiSelectPropertySchema,
   type SessionNotification,
+  type McpServer,
 } from "@agentclientprotocol/sdk";
 import type { Answers, Question } from "@factory/shared";
 import { spawn } from "node:child_process";
 import { Readable, Writable } from "node:stream";
 import { postingDir } from "./posts.ts";
 import { reviewDir } from "./reviews.ts";
+import { bindCompletion, type completionTools } from "./completion.ts";
 
 function items(schema: ElicitationSchema): Question["items"] {
   return Object.entries(schema.properties ?? {}).map(([id, field]) => {
@@ -45,6 +47,7 @@ export async function copilot(
   cwd: string,
   update: (event: SessionNotification) => void,
   signal: AbortSignal,
+  tools: ReturnType<typeof completionTools>,
   ask: (message: string, items: Question["items"], sessionId: string | undefined) => Promise<Answers>,
   model?: string,
   resume?: string,
@@ -79,7 +82,9 @@ export async function copilot(
     .connect(ndJsonStream(Writable.toWeb(child.stdin), Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>));
   child.on("error", (error) => connection.close(error));
   child.stdin.on("error", (error) => connection.close(error));
+  let binding: Awaited<ReturnType<typeof bindCompletion>> | undefined;
   function close() {
+    binding?.close();
     connection.close();
     child.kill();
     const force = setTimeout(() => child.kill("SIGKILL"), 3000);
@@ -96,27 +101,34 @@ export async function copilot(
       options,
     );
     let sessionId: string | undefined;
+    binding = await bindCompletion(tools, signal);
     if (resume && (agentCapabilities?.sessionCapabilities?.resume || agentCapabilities?.loadSession)) {
       try {
         replaying = true;
         const method = agentCapabilities.sessionCapabilities?.resume ? "session/resume" : "session/load";
-        await connection.agent.request(method, { sessionId: resume, cwd, mcpServers: [] }, options);
+        await connection.agent.request(method, { sessionId: resume, cwd, mcpServers: [binding.config] }, options);
         sessionId = resume;
       } catch (error) {
         signal.throwIfAborted();
         if (requireResume) throw Error(`Cannot resume Session ${resume}: ${error}`);
         console.warn("Cannot resume drafting Session, starting fresh", error);
+        binding.close();
+        binding = await bindCompletion(tools, signal);
       } finally {
         replaying = false;
       }
     }
     if (requireResume && !sessionId) throw Error(`Cannot resume Session ${resume}: unsupported by Copilot`);
-    sessionId ??= (await connection.agent.request("session/new", { cwd, mcpServers: [] }, options)).sessionId;
+    const mcpServers: McpServer[] = [binding.config];
+    sessionId ??= (await connection.agent.request("session/new", { cwd, mcpServers }, options)).sessionId;
+    binding.attach(sessionId);
+    const { verify } = binding;
     return {
       sessionId,
       close,
       exited,
       async prompt(text: string) {
+        await verify();
         const result = await connection.agent.request("session/prompt", {
           sessionId,
           prompt: [{ type: "text", text }],

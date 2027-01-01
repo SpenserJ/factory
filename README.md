@@ -59,6 +59,12 @@ The **Brief** is the goal for the whole Run. Each **Step** gets that Brief, its 
 | Gate | A human decision. For example, a `publish` Gate immediately following a drafting Step requires `DRAFT.json`. Approval runs a separate posting Step for the selection. Skipping posts nothing. Sending a Draft back revises that proposal, not the implementation. |
 | Wait | The daemon checks a condition without holding a Session open. A Reaction handles its event and goes back to the Wait. It does not replay the Pipeline. |
 
+### Submit a Step
+
+Copilot must support ACP stdio MCP servers. Each new or resumed Session gets a fresh factory binding and must discover its tools within 10 seconds of Session setup or the Step fails before the assignment is sent. Use `complete_step` with `status`, `produced` (a list of paths, branches and URLs), `decisions` (Markdown describing choices and reasons) and `openItems` (Markdown describing unresolved concerns). Use `[]` or `None` for empty results. Resolve Questions first and put any required `DRAFT.json` or `FINDINGS.json` in the supplied output directory.
+
+The factory validates submissions before accepting them and generates `HANDOFF.md`. A handwritten file cannot finish a Step. Correct rejected calls in the same Session without repeating external writes. An identical repeat returns the same receipt; a conflicting submission is rejected. Once accepted, end the turn. A missing factory server is a setup error, not a reason to switch to files.
+
 ### Return work with evidence
 
 Add this definition under `pipelines` in `config.json`. It runs locally without a PR. `check` can ask for an implementation change. `inspect` can ask for either a code change or a better check. The agent reports an outcome, never a destination.
@@ -72,8 +78,11 @@ Add this definition under `pipelines` in `config.json`. It runs locally without 
     "returnLimit": 2,
     "items": [
       { "kind": "step", "name": "implement", "prompt": "Implement the requested change locally." },
-      { "kind": "step", "name": "check", "prompt": "Run the tests. Request changes for a reproducible defect.", "routes": { "changes": "implement" } },
-      { "kind": "step", "name": "inspect", "prompt": "Inspect the result and test coverage.", "routes": { "changes": "implement", "retest": "check" }, "onRevisit": "fresh" }
+      { "kind": "step", "name": "check", "prompt": "Run the tests.", "routes": { "changes": { "target": "implement", "description": "Request a fix for a reproducible defect." } } },
+      { "kind": "step", "name": "inspect", "prompt": "Inspect the result and test coverage.", "routes": {
+        "changes": { "target": "implement", "description": "Request a code change." },
+        "retest": { "target": "check", "description": "Repeat verification when evidence is insufficient." }
+      }, "onRevisit": "fresh" }
     ]
   }
 }
@@ -81,26 +90,20 @@ Add this definition under `pipelines` in `config.json`. It runs locally without 
 
 Replace `example/app` with your repository. Queue with `pnpm factory queue local 'Round line items before summing' --workspace /absolute/path/to/checkout`. Step names must be unique, including case variants. Route keys and targets use Step-name syntax. A route connects a serial Step to an earlier serial Step, never a Gate, Wait, Reaction or individual parallel reviewer. A routed Pipeline needs one positive integer `returnLimit` shared by all sources and outcomes.
 
-For example, `check` writes `HANDOFF.md` in the directory named by `Output:`. Keep the usual three sections and add four string fields to the YAML header:
+Replace string route values in configuration with objects containing `target` and a nonblank `description` before kickoff. Saved Runs with string routes retain their targets and get descriptions based on the outcome names.
 
-```markdown
----
-status: done
-produced: []
-outcome: changes
-reason: "Line items are rounded too late"
-revision: "local-r1"
-evidence: "totals.test.ts:42 expects 102 cents for two 50.5 cent items, got 101. Round each item before summing."
----
-## Produced
-None
-## Decisions and why
-The failing assertion reproduces the reported defect.
-## Open items
-Fix the calculation and rerun the test.
+Only Steps with routes discover `request_return`, and not while revising or posting a Draft batch. Its schema lists each outcome and its description. For example, `check` calls it instead of `complete_step` with:
+
+```json
+{
+  "outcome": "changes",
+  "reason": "Line items are rounded too late",
+  "revision": "local-r1",
+  "evidence": "totals.test.ts:42 expects 102 cents for two 50.5 cent items, got 101. Round each item before summing."
+}
 ```
 
-`done` means the check completed, not that it passed. Omit `outcome` to continue forward. On a routed Pipeline an unknown outcome or incomplete return pauses the source for correction. Use **Clear** to run it again. If the test runner itself crashes, report `failed` instead. Keep routing separate from Drafts, posting and Findings. `revision` is the source's label for what it inspected, not a verified Git SHA or authorization to publish. Quote numeric labels (`revision: "0042"`) so YAML preserves the exact text.
+Use `complete_step` with `done` to continue forward or `failed` if the test runner itself crashes. Unknown outcomes and incomplete requests are correctable errors, not returns. Keep routing separate from Drafts, posting and Findings. `revision` is a string identifying what the agent inspected, not a verified Git SHA or authorization to publish.
 
 This example now runs `implement`, `check`, then `inspect`. The factory records the request separately from the Handoff and delivers the evidence to `implement`. Old Handoffs from `implement` onward become history. Files, commits and external writes stay in place. A return across a review pair runs both reviews again. A return across a publishing Gate requires a new decision, not a replay of an earlier approval.
 
@@ -145,7 +148,7 @@ After `address-review`, the example runs `/pr` and previews one `github-pr` Draf
 
 On approval a fresh posting Session uses `gh` to open the PR or reuse an exact open match. An approved update cannot create a PR. The daemon checks the supplied PR number, approved base, Task branch and repositories against GitHub. The PR must be open except when manually reconciling an approved `open` action. In that case, GitHub confirmation that the exact PR merged also suffices. A closed, unmerged PR never qualifies, and a merge cannot prove an update occurred.
 
-The URL appears in the posting Handoff's `produced` list and as `prUrl` in `factory show`. For an explicitly authorized unattended action, report the URL in both `prUrl` and `produced` in the Handoff frontmatter. Links in `produced` alone never select the Task's PR.
+The URL appears in the posting Handoff's `produced` list and as `prUrl` in `factory show`. For an explicitly authorized unattended action, report the URL in both `prUrl` and `produced` in `complete_step`. Links in `produced` alone never select the Task's PR.
 
 ## Triage Tasks
 
@@ -413,7 +416,7 @@ Development and test builds use `.factory-dev/dist` and `dist/test`. Keep **`pnp
 
 ## Recover a Step
 
-The browser and `show <id>` flag a running Session after 15 minutes without agent output or tool activity. This does not stop it. Questions pause the timer until you reply. Copilot gets up to two chances to repair invalid output in the same Session. A malformed Handoff that remains invalid, a lost process or a daemon restart leaves a failed Step with a reason.
+The browser and `show <id>` flag a running Session after 15 minutes without agent output or tool activity. This does not stop it. Questions pause the timer until you reply. Copilot gets up to two repair turns for invalid submissions before the Step fails with Retry. A posting Session missing receipts gets receipt-only repairs, then human reconciliation for unresolved writes. The daemon saves accepted results before acknowledging them and resumes processing them after a restart without relaunching the submitting Session. Interrupted work without an accepted result needs recovery.
 
 Use **Stop Step** (`factory stop-step <id>`) to stop just that Session. **Retry** (`factory retry <id>`) starts a fresh Session for a failed Step with its original inputs and failure reason, except when retrying a [failed routed resume](#return-work-with-evidence). **Clear** (`factory clear <id>`) starts a fresh Session after you resolve a blocker and includes the blocked Handoff. It cannot override a return limit. Both keep the same Run and Workspace edits. Each attempt has its own output folder and log. There is no manual retry limit.
 

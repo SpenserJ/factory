@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { setTimeout as wait } from "node:timers/promises";
@@ -11,50 +11,121 @@ const send = (body) => console.log(JSON.stringify({ jsonrpc: "2.0", ...body }));
 let promptId, handoff, forms;
 let questions,
   repairs = 0;
-function finish(id, mode) {
+let mcp, lastCall, report, misplaced;
+async function connect(servers) {
+  assert.equal(servers.length, 1);
+  const [{ name, command, args, env }] = servers;
+  assert.equal(name, "factory");
+  const child = spawn(command, args, {
+    env: { ...process.env, ...Object.fromEntries(env.map(({ name, value }) => [name, value])) },
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  const reader = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  let id = 0;
+  async function request(method, params) {
+    child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params })}\n`);
+    const response = JSON.parse((await reader.next()).value);
+    assert.equal(response.id, id);
+    assert.ok(!response.error, JSON.stringify(response.error));
+    return response.result;
+  }
+  await request("initialize", {
+    protocolVersion: "2025-06-18",
+    clientInfo: { name: "test", version: "1" },
+    capabilities: {},
+  });
+  child.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
+  const { tools } = await request("tools/list", {});
+  assert.equal(tools[0].name, "complete_step");
+  assert.ok(tools.every((tool) => tool.description && tool.inputSchema.type === "object"));
+  assert.deepEqual(tools[0].inputSchema.required.slice(0, 4), ["status", "produced", "decisions", "openItems"]);
+  if (tools[1]) {
+    assert.equal(tools[1].name, "request_return");
+    assert.deepEqual(tools[1].inputSchema.required.toSorted(), ["evidence", "outcome", "reason", "revision"]);
+    assert.ok(tools[1].inputSchema.properties.outcome.oneOf.every((option) => option.const && option.description));
+  }
+  return { tools, call: (params) => request("tools/call", params) };
+}
+async function finish(id, mode) {
   const status = ["blocked", "failed"].includes(mode) ? mode : "done";
   const file = `outcome-${handoff.split("/").at(-2)}`;
-  const outcome = existsSync(file) ? readFileSync(file, "utf8") : "";
+  const outcome = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : undefined;
   if (outcome) unlinkSync(file);
-  const header = `---\nstatus: ${status}\nproduced: []\n${outcome}---\n`;
   const decisions =
     handoff.endsWith("/address-review/HANDOFF.md") ||
     (/\/respond\.\d+\/HANDOFF.md$/.test(handoff) && existsSync("decisions"))
       ? readFileSync("decisions", "utf8")
       : "No changes needed";
-  const sections = `## Produced\nNothing\n## Decisions and why\n${decisions}\n## Open items\nNone\n`;
-  if (mode !== "idle")
+  if (mode === "handwritten")
     writeFileSync(
       handoff,
-      header +
-        (mode === "truncated"
-          ? ""
-          : mode === "fenced"
-            ? `~~~md\n${sections}~~~\n`
-            : mode === "empty"
-              ? sections.replace("Nothing", "")
-              : sections),
+      "---\nstatus: done\nproduced: []\n---\n## Produced\nNone\n## Decisions and why\nFake\n## Open items\nNone\n",
     );
+  else if (mode !== "idle") {
+    lastCall ??=
+      outcome && status === "done"
+        ? { name: "request_return", arguments: outcome }
+        : { name: "complete_step", arguments: { status, produced: [], decisions, openItems: "None", ...report } };
+    if (mode === "truncated") delete lastCall.arguments.decisions;
+    if (mode === "empty") lastCall.arguments.produced = [""];
+    if (mode === "fenced") lastCall.arguments.decisions = "~~~md\nhidden\n~~~";
+    const receipt = await mcp.call(lastCall);
+    if (mode === "duplicates") {
+      assert.ok(!receipt.isError);
+      assert.deepEqual(await mcp.call(lastCall), receipt);
+      assert.ok((await mcp.call({ ...lastCall, arguments: { ...lastCall.arguments, status: "failed" } })).isError);
+    }
+    if (mode === "duplicates" && outcome) {
+      assert.ok(
+        (
+          await mcp.call({
+            name: "complete_step",
+            arguments: { status: "done", produced: [], decisions, openItems: "None" },
+          })
+        ).isError,
+      );
+    }
+    if (mode === "duplicates") writeFileSync(`${handoff}.repeated`, lastCall.name);
+    if ((existsSync("hold-accepted") || (existsSync("hold-return") && outcome)) && !receipt.isError) {
+      writeFileSync("accepted", JSON.stringify(receipt));
+      while (existsSync("hold-accepted") || existsSync("hold-return")) await wait(25);
+    }
+  }
   send({ id, result: { stopReason: "end_turn" } });
 }
 for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params, result } = JSON.parse(line);
   if (method === "initialize") {
     forms = params.clientCapabilities.elicitation?.form;
-    send({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: existsSync("resume") } } });
-  } else if (method === "session/load") {
+    send({
+      id,
+      result: {
+        protocolVersion: 1,
+        agentCapabilities: {
+          loadSession: existsSync("resume"),
+          sessionCapabilities: existsSync("native-resume") ? { resume: {} } : undefined,
+        },
+      },
+    });
+  } else if (method === "session/load" || method === "session/resume") {
+    mcp = await connect(params.mcpServers);
     sessionId = params.sessionId;
     send({ id, result: {} });
   } else if (method === "session/new") {
     assert.equal(params.cwd, process.cwd());
     if (existsSync("other/lib/pin")) execFileSync("workspaces", ["add", "other/extra"]);
-    assert.deepEqual(params.mcpServers, []);
+    if (!existsSync("skip-mcp")) mcp = await connect(params.mcpServers);
     if (existsSync("hold-next")) {
       writeFileSync("starting-next", "");
       while (existsSync("hold-next")) await wait(25);
     }
     if (existsSync("reject")) send({ id, error: { code: -32603, message: "Session refused" } });
     else send({ id, result: { sessionId } });
+  } else if (id === "permission") {
+    assert.equal(result.content.reply, "Yes");
+    writeFileSync("published", "once", { flag: "wx" });
+    writeFileSync(misplaced, JSON.stringify(report));
+    send({ id: promptId, result: { stopReason: "end_turn" } });
   } else if (id === "exchange") {
     assert.equal(result.content.reply, "Yes\nin full");
     for (const text of ["Again", "Again"])
@@ -64,7 +135,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       });
     if (readFileSync("finish", "utf8") === "exchange")
       writeFileSync(questions, JSON.stringify({ message: "Next", items: [{ id: "why", prompt: "Reason" }] }));
-    finish(promptId, "idle");
+    await finish(promptId, "idle");
   } else if (id === "ask") {
     assert.deepEqual(result, {
       action: "accept",
@@ -74,19 +145,16 @@ for await (const line of createInterface({ input: process.stdin })) {
         note: "Go ahead",
       },
     });
-    finish(promptId);
+    await finish(promptId);
   } else if (method === "session/prompt") {
     assert.equal(params.sessionId, sessionId);
     const message = params.prompt[0].text;
-    if (message.startsWith("Repair ") && message.includes("HANDOFF.md")) {
+    if (message.startsWith("Repair only the factory MCP") || (message.startsWith("Repair ") && lastCall)) {
+      assert.match(message, /Do not repeat any external writes/);
       if (questions) {
-        assert.match(message, /not both/);
+        assert.match(message, /QUESTIONS.json/);
         unlinkSync(questions);
-      } else
-        assert.match(
-          message,
-          /Incomplete Handoff|FINDINGS.json|Missing decisions|duplicate decision|Draft exactly one github-pr|Revise exactly the missing IDs/,
-        );
+      }
       send({
         method: "session/update",
         params: {
@@ -97,7 +165,10 @@ for await (const line of createInterface({ input: process.stdin })) {
           },
         },
       });
-      finish(id, readFileSync("finish", "utf8"));
+      if (misplaced && existsSync("repeat-misplacement")) {
+        writeFileSync(misplaced, JSON.stringify(report));
+        await finish(id, "idle");
+      } else await finish(id, readFileSync("finish", "utf8"));
       continue;
     }
     if (questions) {
@@ -124,10 +195,10 @@ for await (const line of createInterface({ input: process.stdin })) {
               ],
             }),
           );
-        finish(id, "idle");
+        await finish(id, "idle");
       } else {
         assert.equal(message, "db: Database\nSQLite\n\nwhy: Reason\nNo server");
-        finish(id);
+        await finish(id);
       }
       continue;
     }
@@ -136,7 +207,14 @@ for await (const line of createInterface({ input: process.stdin })) {
     const instructions = readFileSync(contract, "utf8");
     const dir = message.match(/^Output: (\.factory\/[\w/.-]+)$/m)[1];
     handoff = `${dir}/HANDOFF.md`;
-    writeFileSync(`${handoff}.received`, JSON.stringify({ message, instructions, args: process.argv.slice(4) }));
+    writeFileSync(
+      `${handoff}.received`,
+      JSON.stringify({ message, instructions, args: process.argv.slice(4), tools: mcp?.tools }),
+    );
+    if (!mcp) {
+      send({ id, result: { stopReason: "end_turn" } });
+      continue;
+    }
     const chunk = (text) =>
       send({
         method: "session/update",
@@ -149,6 +227,11 @@ for await (const line of createInterface({ input: process.stdin })) {
         },
       });
     const assignment = message.match(/^Step prompt:\n(.+)$/m)?.[1] ?? message.match(/^\/.+$/m)[0];
+    if (assignment === "/check" && existsSync("return-file")) {
+      const file = readFileSync("return-file", "utf8");
+      assert.ok(["DRAFT.json", "FINDINGS.json"].includes(file));
+      writeFileSync(`${dir}/${file}`, "[]");
+    }
     if (assignment === "/factory-post") writeFileSync(`${process.env.FACTORY_HOME}/posting-session`, "");
     if (existsSync("diff")) {
       send({
@@ -198,13 +281,24 @@ for await (const line of createInterface({ input: process.stdin })) {
     } else if (assignment === "/oas-review" || assignment === "/my-code-review")
       writeFileSync(`${dir}/FINDINGS.json`, readFileSync("findings"));
     if (assignment === "/factory-post" || (assignment.startsWith("/pr ") && existsSync("report"))) {
-      const report = JSON.parse(readFileSync("report", "utf8"));
+      report = JSON.parse(readFileSync("report", "utf8"));
+      if (existsSync("misplace")) {
+        misplaced = message.match(/^Read (.+\/implement\/HANDOFF.md)/m)[1];
+        promptId = id;
+        send({
+          id: "permission",
+          method: "elicitation/create",
+          params: {
+            sessionId,
+            mode: "form",
+            message: "Permission",
+            requestedSchema: { type: "object", properties: {} },
+          },
+        });
+        continue;
+      }
       if (report.status === "blocked") writeFileSync(`${dir}/DRAFT.json`, readFileSync("draft"));
-      writeFileSync(
-        handoff,
-        `---\n${JSON.stringify(report)}\n---\n## Produced\nPosts\n## Decisions and why\nApproved\n## Open items\nNone\n`,
-      );
-      send({ id, result: { stopReason: "end_turn" } });
+      await finish(id);
       continue;
     }
     if (mode === "exchange" || mode === "plain-followup" || mode === "foreign-ask") {
@@ -248,7 +342,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       if (mode === "broken") chunk(": Which database?");
       questions = `${dir}/QUESTIONS.json`;
       writeFileSync(questions, "{}");
-      finish(id, "idle");
+      await finish(id, "idle");
     } else if (
       mode === "native" ||
       (mode === "ask-reviewers" && ["/my-code-review", "/code-review"].includes(assignment)) ||
@@ -282,6 +376,6 @@ for await (const line of createInterface({ input: process.stdin })) {
           },
         },
       });
-    } else finish(id, mode);
+    } else await finish(id, mode);
   }
 }

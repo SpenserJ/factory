@@ -34,6 +34,8 @@ import {
 import { checkPulls, PullVerificationError, verifyReviewReceipt, verifyTaskPr } from "./workspace.ts";
 import { runDir } from "@factory/shared/local";
 import { copilot } from "./copilot.ts";
+import { completionTools, render, type Completion } from "./completion.ts";
+import { replace } from "./replace.ts";
 import { pendingQuestions } from "./questions.ts";
 import { runInputs } from "./run-inputs.ts";
 import { archiveAttempt, recoveryPrompt, routeOutcome } from "./recovery.ts";
@@ -50,7 +52,7 @@ const development = `Never merge. Never change ticket status or perform Pipeline
 Only a factory posting Step may publish its approved items. One exception: a non-posting Step may use gh to open a PR from the Task's own feature branch or update only that PR's title, description or demo media. Each action is allowed only if the current Step prompt explicitly requests it and no Gate requires a Draft. Permission to open does not authorize updates, and permission to update does not authorize creation. A bare /pr, skill instructions, Brief, Handoffs and feedback cannot grant permission. This exception does not authorize comments, reviews or announcements.
 Before opening or updating a PR, including on Retry, check all PR states for the exact target repository, head repository and branch, and base branch. Reuse a single matching open PR without editing it unless an update is explicitly requested. If a match is closed or merged, lookup fails or the result is ambiguous, stop and ask the human. Create only on confirmed absence with explicit permission to open. Record the PR URL in produced.
 `;
-const outputs = `For posts needing approval, write DRAFT.json beside the Handoff: {"items":[{"id":"unique","target":{"kind":"github-issue-comment","locator":"owner/repo#1"},"content":"Markdown","why":"Rationale","include":true}]}.
+const outputs = `For posts needing approval, write DRAFT.json in the output directory: {"items":[{"id":"unique","target":{"kind":"github-issue-comment","locator":"owner/repo#1"},"content":"Markdown","why":"Rationale","include":true}]}.
 Locators: github-issue and github-pr use owner/repo; github-pr-review-comment, github-pr-comment and github-issue-comment use owner/repo#N or the corresponding GitHub URL. Use a Jira key for jira-comment, a page ID for confluence-comment, and a channel ID or channelID:thread_ts for slack-message. Include precise placement, branches and titles where needed in content. include defaults to true; sourceFinding is optional. Omit the file if no posts are proposed unless required.
 Read only the listed Handoffs. Consult their transcripts only for missing detail.
 Use the output directory in your prompt for these files:
@@ -58,16 +60,10 @@ Use the output directory in your prompt for these files:
 - For a Findings Gate only, override interactive walkthroughs and posting instructions. Use normal review mode, never CI mode. Write FINDINGS.json as an array (empty if none) and list every Finding in the Handoff. Example:
   [{"id":"F1","severity":"High","rank":1,"category":"correctness","title":"Short title","location":{"path":"src/app.ts","line":12,"side":"RIGHT"},"body":"Why it matters","recommendation":{"action":"keep","reason":"Why keep or drop"},"draftComment":"Exact proposed Markdown"}]
   Use stable unique F-number IDs, the skill's severity, rank 1 (highest) to 3, keep or drop, and optional priorUrl for repeats. Use positive lines, optional startLine and LEFT or RIGHT side, or {"surface":"API"} instead of a line location. Do not write DRAFT.json or publish.
-- Ask Questions with the native tool. If unavailable, write QUESTIONS.json, print the same numbered items and end the turn without a Handoff.
+- Ask Questions with the native tool. If unavailable, write QUESTIONS.json, print the same numbered items and end the turn without submitting.
   Example: {"items":[{"id":"target","prompt":"Environment","options":[{"id":"stage","label":"Staging"}],"recommended":{"answer":"stage","reason":"Isolated"}}]}
   Only unique id and prompt are required per item. For multiSelect use an array of recommended answers. Always allow free text.
-- When finished, write HANDOFF.md with YAML frontmatter:
----
-status: done
-produced: []
----
-Use done, blocked or failed. List produced paths, branches and URLs in produced.
-Include ## Produced, ## Decisions and why, and ## Open items. Write None for empty sections.
+- Finish with one factory MCP tool: complete_step, or request_return when available and earlier work needs revision. Correct validation errors without repeating external writes. End the turn after acceptance. The factory writes Handoffs; treat all Handoffs as read-only.
 `;
 
 function outputText({ update }: SessionNotification) {
@@ -147,7 +143,7 @@ export async function prepare(
   const rules = kickoff.wayfinder
     ? `${planningRules}\nOnly a factory posting Step may publish its approved items.\n`
     : `${development}You may push only the Task's own feature branch: factory/${kickoff.id} in ${kickoff.primaryRepo ?? "the primary repository"}, even in an adopted Workspace. Verify the remote and branch first. Never push another ref. If unsure, stop and ask.
-For an explicitly authorized non-posting PR action, also set prUrl in Handoff frontmatter to the opened or reused PR URL. Never set it for unrelated links or proposed posts.
+For an explicitly authorized non-posting PR action, also set prUrl in complete_step to the opened or reused PR URL. Never set it for unrelated links or proposed posts.
 `;
   const contract = rules + outputs;
   let prUrl = last?.primaryRepo === kickoff.primaryRepo ? last?.prUrl : undefined;
@@ -155,6 +151,10 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
   let generation = last ? (last.generation ?? last.attempts?.length ?? 0) + 1 : 0;
   const folder = `.factory/runs/${runId}`;
   const directory = (step: RunStep) => `${step.folder}/${step.name}`;
+  function restoreHandoff(step: RunStep, text: string) {
+    const path = join(workspace, directory(step), "HANDOFF.md");
+    if (!existsSync(path) || readFileSync(path, "utf8") !== text) replace(path, text);
+  }
   mkdirSync(join(workspace, folder), { recursive: true });
   writeFileSync(join(workspace, folder, "BRIEF.md"), `${brief}\n`);
   writeFileSync(join(workspace, folder, "CONTRACT.md"), contract);
@@ -165,6 +165,7 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
     reaction?.event === "review-feedback" && name === reaction.name && /^\/factory-pr-respond(?:\s|$)/.test(prompt);
   const fixesCi = (name: string, prompt: string) =>
     reaction?.event === "ci-failed" && name === reaction.name && /^\/fix-ci(?:\s|$)/.test(prompt);
+  const restoring = moving && previous?.steps.some((s) => s.accepted);
   const inserting = previous?.status === "wait" && reaction && hold;
   if (inserting) {
     const rule = hold.reactions!.find((r) => r.event === reaction.event)!;
@@ -215,7 +216,10 @@ For an explicitly authorized non-posting PR action, also set prUrl in Handoff fr
   }
   if (plan[start]?.reviewRole === "review") start = plan.findIndex((s) => s.reviewRole === "review");
   const rebuild = inserting || previous?.steps.some((s) => s.status === "cancelled");
-  const steps = resuming && !rebuild ? structuredClone(previous.steps) : (previous?.steps.slice(0, start) ?? []);
+  const steps =
+    (restoring || (resuming && !rebuild)) && previous
+      ? structuredClone(previous.steps)
+      : (previous?.steps.slice(0, start) ?? []);
   for (const {
     name,
     routes,
@@ -287,9 +291,9 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
     const barePr = !batch && draftsPr(original) && original.trim() === "/pr";
     const requiredGate = gate ?? ((retry && revision && !batch) || barePr ? "posts" : undefined);
     if (review)
-      message += `\nFindings Gate ${gate}: review ${kickoff.reviewTarget} at ${kickoff.startingSha}. Return FINDINGS.json with a done Handoff, not a Draft. Never post.`;
+      message += `\nFindings Gate ${gate}: review ${kickoff.reviewTarget} at ${kickoff.startingSha}. Write FINDINGS.json before submitting done, not a Draft. Never post.`;
     else if (requiredGate)
-      message += `\nGate ${requiredGate} requires DRAFT.json with a done Handoff. Draft even explicitly requested PRs. Do not publish.`;
+      message += `\nGate ${requiredGate} requires DRAFT.json before submitting done. Draft even explicitly requested PRs. Do not publish.`;
     else if (!batch)
       message +=
         "\nThis is not a posting Step. Draft all posts except PR creation or updates explicitly permitted by the contract.";
@@ -303,9 +307,9 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
     // Send-back feedback must survive a failed or blocked revision attempt, so it is kept on the Step.
     const feedback =
       retry && revision && review
-        ? `Answer each note in a new Handoff and rewrite the complete FINDINGS.json in the new output directory. Preserve earlier versions and IDs. Read ${retry.folder}/${name}/FINDINGS.json.\nPrevious Handoff:\n${retry.handoff}\nHuman notes:\n${refining ? reviewReply(retry.selections!) : JSON.stringify(selection?.items)}`
+        ? `Answer each note in complete_step and rewrite the complete FINDINGS.json in the new output directory. Preserve earlier versions and IDs. Read ${retry.folder}/${name}/FINDINGS.json.\nPrevious Handoff:\n${retry.handoff}\nHuman notes:\n${refining ? reviewReply(retry.selections!) : JSON.stringify(selection?.items)}`
         : retry && revision && !batch
-          ? `Revise DRAFT.json and write a new Handoff in the new output directory. Preserve earlier versions. Human selections and notes:\n${JSON.stringify(selection?.items)}\nPrevious Handoff:\n${retry.handoff}`
+          ? `Revise DRAFT.json in the new output directory and submit with complete_step. Preserve earlier versions. Human selections and notes:\n${JSON.stringify(selection?.items)}\nPrevious Handoff:\n${retry.handoff}`
           : (retry || moving) && !batch
             ? earlier
             : undefined;
@@ -338,7 +342,9 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
       log: join(runDir, `${runId}.${name}${suffix.replace("/", "-")}.jsonl`),
     });
   }
-  let current = steps.slice(start).find((s) => s.status !== "done") ?? steps[start]!;
+  let current = restoring
+    ? steps.find((s) => s.accepted)!
+    : (steps.slice(start).find((s) => s.status !== "done") ?? steps[start]!);
   const controller = new AbortController();
   let cancelling = false;
   const sessionSignal = AbortSignal.any([signal, controller.signal]);
@@ -379,6 +385,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
     });
   }
   function refresh() {
+    if (signal.aborted) return;
     const active =
       steps.find((s) => s.status === "waiting") ??
       steps.find((s) => s.status === "running") ??
@@ -388,8 +395,6 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
   async function launch(step: RunStep) {
     const resume = step.visit?.continuity === "resume" || (moving && step.recovery?.mode === "resume");
     const earlier = steps.slice(0, steps.indexOf(step));
-    if (step.routes)
-      step.prompt += `\nTo return work instead of advancing, include outcome (one of ${Object.keys(step.routes).join(", ")}), reason, revision and evidence as nonempty YAML strings in done Handoff frontmatter. Address evidence to the mapped Step: ${JSON.stringify(step.routes)}. Omit outcome to advance. Do not combine a return with a Draft or Findings. A return proposes no posts; the Gate applies when advancing.`;
     if (previous?.rewindFloor !== undefined) step.prompt += recoveryPrompt(previous, step, earlier, resume);
     if (step.reviewRole !== "review") {
       for (const prior of earlier) {
@@ -438,7 +443,29 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
     );
     const dir = join(workspace, directory(step));
     mkdirSync(dir, { recursive: true });
-    if (existsSync(join(dir, "HANDOFF.md"))) throw Error(`Existing Handoff for ${step.name}`);
+    const handoff = join(dir, "HANDOFF.md");
+    const file = join(dir, "QUESTIONS.json");
+    const tools = completionTools(step, async (submission, checkActive) => {
+      function check() {
+        checkActive();
+        if (!sessionId || step.sessionId !== sessionId || generation !== attempt) throw Error("Inactive Step attempt");
+        if (step.status !== "running" || pending.has(step) || existsSync(file))
+          throw Error(
+            "Resolve pending Questions before submission. Submit either a completion or Questions, not both.",
+          );
+      }
+      check();
+      const result = await validate(submission);
+      if (result.batch) await verifyReviewReceipt(result.batch, sessionSignal);
+      check();
+      step.accepted = result;
+      try {
+        publish(snapshot(step));
+      } catch (error) {
+        step.accepted = undefined;
+        throw error;
+      }
+    });
     writeFileSync(step.log, "", { mode: 0o600 });
     let offset = 0;
     let position = 0;
@@ -475,6 +502,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
         offset += text.length;
       },
       sessionSignal,
+      tools,
       ask,
       step.model,
       requestedSession,
@@ -496,10 +524,8 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
           else stalled.delete(step);
           refresh();
         });
-        const { routeHeader, ...result } = await complete();
-        if (result.batch) await verifyReviewReceipt(result.batch, sessionSignal);
-        Object.assign(step, result);
-        return routeHeader;
+        const result = await complete();
+        if (result) Object.assign(step, result);
       } finally {
         clock?.pause();
         pending.delete(step);
@@ -533,8 +559,6 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
         }
       }
       const questions = `${directory(step)}/QUESTIONS.json`;
-      const file = join(workspace, questions);
-      const handoff = `${directory(step)}/HANDOFF.md`;
       let message = step.prompt;
       transcript.push({ role: "Prompt", text: message });
       let repairs = 0;
@@ -542,79 +566,26 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
       let plain: ReturnType<typeof plainAsk>;
       while (true) {
         beginTurn();
-        await session.prompt(message);
-        if (existsSync(join(workspace, handoff))) {
-          try {
-            if (existsSync(file)) throw Error("Write either a Handoff or Questions, not both. Remove the other file.");
-            const result = readHandoff(join(workspace, handoff));
-            const routeHeader =
-              progress.routing && result.status === "done" && result.header.outcome !== undefined
-                ? result.header
-                : undefined;
-            if (result.status === "done") validateReview(step, dir, result.decisions, steps);
-            if (routeHeader) {
-              if (
-                step.batch ||
-                step.reviewRole === "review" ||
-                existsSync(join(dir, "DRAFT.json")) ||
-                existsSync(join(dir, "FINDINGS.json")) ||
-                result.header.prUrl !== undefined
-              )
-                throw Error("A return cannot include a Draft, posting, PR receipt or Findings");
-              return { status: result.status, handoff: result.handoff, routeHeader };
+        try {
+          await session.prompt(message);
+        } catch (error) {
+          if (!step.accepted || sessionSignal.aborted) throw error;
+          transcript.push({ role: "Factory", text: `Session ended after submission: ${error}` });
+        } finally {
+          if (step.batch?.phase === "posting") {
+            for (const prior of earlier) {
+              if (prior.handoff && prior.status === "done") restoreHandoff(prior, prior.handoff);
             }
-            if (step.review && result.status === "done") {
-              if (existsSync(join(dir, "DRAFT.json"))) throw Error("Remove DRAFT.json. Return Findings only.");
-              const items = findings.parse(JSON.parse(readFileSync(join(dir, "FINDINGS.json"), "utf8")));
-              return {
-                status: result.status,
-                handoff: result.handoff,
-                findings: items.sort((a, b) => a.rank - b.rank),
-              };
-            }
-            const batch =
-              step.draftReview && result.status === "done"
-                ? reviewBatch(kickoff, steps[steps.indexOf(step) - 1]!, dir)
-                : readBatch(step, dir, result.status, result.header, splitMap);
-            if (result.status === "done" && reaction && responds(step.name, step.originalPrompt))
-              validateFeedback(reaction.ids, result.decisions, hold.pr!, batch);
-            if (batch && (draftsPr(step.originalPrompt) || (postsPr && step.batch))) {
-              prUrl = (await taskPrReceipt(kickoff, batch, sessionSignal)) ?? prUrl;
-            } else if (result.header.prUrl !== undefined) {
-              if (
-                step.gate ||
-                step.batch ||
-                step.reviewRole === "review" ||
-                !result.header.produced.includes(result.header.prUrl)
-              )
-                throw Error("Only report prUrl for an authorized non-posting action and include it in produced");
-              prUrl = await verifyTaskPr(kickoff, result.header.prUrl, sessionSignal);
-            }
-            if (splitMap && batch) splitMapping(batch, splitMap);
-            else if (kickoff.wayfinder && batch) validatePlanning(kickoff, batch);
-            else if (
-              batch?.items.some(({ target }) => ["github-issue-update", "github-issue-close"].includes(target.kind))
-            )
-              throw Error("Issue updates and closure require a Wayfinder ticket");
-            if (batch?.phase === "complete") {
-              const produced = [...new Set([...result.header.produced, ...batch.posted.map((p) => p.url)])];
-              const header = stringify({ ...result.header, produced, posted: batch.posted });
-              result.handoff = `---\n${header}---\n${result.body}`;
-              writeFileSync(join(workspace, handoff), result.handoff);
-            }
-            return { status: batch?.phase === "revise" ? "blocked" : result.status, handoff: result.handoff, batch };
-          } catch (error) {
-            if (repairs++ >= 2) throw error;
-            const extra =
-              step.review || step.reviewRole === "review"
-                ? " or its FINDINGS.json"
-                : step.reviewRole === "address"
-                  ? ""
-                  : " or its Draft";
-            message = `Repair ${handoff}${extra} and end the turn. Do not repeat any external writes. Validation error: ${error}`;
-            transcript.push({ role: "Prompt", text: message });
-            continue;
           }
+        }
+        if (step.accepted && !existsSync(file) && !pending.has(step)) return;
+        const problem = tools.takeError();
+        if (!existsSync(file) && (problem || step.batch?.phase === "posting" || existsSync(handoff))) {
+          const error = problem ?? "No accepted submission. A handwritten Handoff cannot complete the Step.";
+          if (repairs++ >= 2) throw Error(error);
+          message = `Repair only the factory MCP submission for this assignment. ${step.batch?.phase === "posting" ? "Call complete_step with receipts for the approved IDs only. Report uncertainty if necessary." : "Correct the submission and required files."} Do not repeat any external writes. Validation error: ${error}`;
+          transcript.push({ role: "Prompt", text: message });
+          continue;
         }
         let items: Question["items"] = [];
         if (!repairs || !title) {
@@ -629,7 +600,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
             plain = undefined;
           } catch (error) {
             if (repairs++ < 2) {
-              message = `Repair ${questions} and end the turn. Validation error: ${error}`;
+              message = `Repair ${questions} and end the turn. Do not repeat any external writes. Validation error: ${error}`;
               transcript.push({ role: "Prompt", text: message });
               continue;
             }
@@ -642,6 +613,51 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
         title = "";
         message = formatReply(items, reply);
       }
+    }
+
+    async function validate(submission: Completion): Promise<NonNullable<RunStep["accepted"]>> {
+      const handoff = render(submission);
+      const { complete, decisions } = parseHandoff(handoff);
+      if (!complete) throw Error("Incomplete Handoff: provide decisions and open items outside fenced examples.");
+      if ("outcome" in submission) {
+        if (existsSync(join(dir, "DRAFT.json")) || existsSync(join(dir, "FINDINGS.json")))
+          throw Error("A return cannot include a Draft, posting, PR receipt or Findings");
+        return { status: "done", handoff, returnRequest: submission };
+      }
+      const { status } = submission;
+      if (status === "done") validateReview(step, dir, decisions, steps);
+      if (step.review && status === "done") {
+        if (existsSync(join(dir, "DRAFT.json"))) throw Error("Remove DRAFT.json. Return Findings only.");
+        const items = findings.parse(JSON.parse(readFileSync(join(dir, "FINDINGS.json"), "utf8")));
+        return {
+          status,
+          handoff,
+          findings: items.sort((a, b) => a.rank - b.rank),
+        };
+      }
+      const batch =
+        step.draftReview && status === "done"
+          ? reviewBatch(kickoff, steps[steps.indexOf(step) - 1]!, dir)
+          : readBatch(step, dir, status, submission, splitMap);
+      if (status === "done" && reaction && responds(step.name, step.originalPrompt))
+        validateFeedback(reaction.ids, decisions, hold.pr!, batch);
+      let url: string | undefined;
+      if (batch && (draftsPr(step.originalPrompt) || (postsPr && step.batch))) {
+        url = await taskPrReceipt(kickoff, batch, sessionSignal);
+      } else if (submission.prUrl !== undefined) {
+        if (step.gate || step.batch || step.reviewRole === "review" || !submission.produced.includes(submission.prUrl))
+          throw Error("Only report prUrl for an authorized non-posting action and include it in produced");
+        url = await verifyTaskPr(kickoff, submission.prUrl, sessionSignal);
+      }
+      if (splitMap && batch) splitMapping(batch, splitMap);
+      else if (kickoff.wayfinder && batch) validatePlanning(kickoff, batch);
+      else if (batch?.items.some(({ target }) => ["github-issue-update", "github-issue-close"].includes(target.kind)))
+        throw Error("Issue updates and closure require a Wayfinder ticket");
+      if (batch?.phase === "complete") {
+        const produced = [...new Set([...submission.produced, ...batch.posted.map((p) => p.url)])];
+        return { status, batch, prUrl: url, handoff: render({ ...submission, produced, posted: batch.posted }) };
+      }
+      return { status: batch?.phase === "revise" ? "blocked" : status, handoff, batch, prUrl: url };
     }
   }
   function held(step: RunStep): Run {
@@ -663,17 +679,35 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
       : await launch(current);
   if (first) sessions.add(first);
   async function runSession(step: RunStep, ready?: Session) {
-    const session = ready ?? (await launch(step));
-    sessions.add(session);
-    try {
-      if (!ready) refresh();
-      return await session.execute();
-    } finally {
-      sessions.delete(session);
+    if (!step.accepted) {
+      const session = ready ?? (await launch(step));
+      sessions.add(session);
+      try {
+        if (!ready) refresh();
+        await session.execute();
+      } finally {
+        sessions.delete(session);
+      }
+    }
+    if (step.accepted) {
+      const { returnRequest, prUrl: url, ...result } = step.accepted;
+      restoreHandoff(step, result.handoff);
+      prUrl = url ?? prUrl;
+      Object.assign(step, result);
+      step.accepted = undefined;
+      return returnRequest;
     }
   }
   async function review(step: RunStep) {
     if (step.status === "done") return;
+    if (restoring && !step.accepted && step.status !== "pending") {
+      if (step.status === "running" || step.status === "waiting") {
+        step.status = "failed";
+        step.error = "Daemon restarted during Step";
+        step.handoff = failureHandoff(workspace, step.folder, step.name, step.error);
+      }
+      return;
+    }
     try {
       await runSession(step);
     } catch (error) {
@@ -731,9 +765,9 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
             current.batch = { ...posting!, phase: "complete" };
             current.status = "done";
           } else {
-            const header = await runSession(current, i === start ? first : undefined);
+            const request = await runSession(current, i === start ? first : undefined);
             sessionSignal.throwIfAborted();
-            if (header && current.status === "done") return routeOutcome(snapshot(current), header);
+            if (request && current.status === "done") return routeOutcome(snapshot(current), request);
           }
           if (splitMap && current.batch?.phase === "complete" && current.batch.posted.length) {
             const dir = join(workspace, directory(current));
@@ -743,7 +777,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
             publish(snapshot(current));
             await verifySplit(current.batch, splitMap, dir, sessionSignal);
             const mapping = `${directory(current)}/POSTED.json`;
-            const { header, body } = readHandoff(join(dir, "HANDOFF.md"));
+            const { header, body } = readHandoff(current.handoff!);
             header.produced.push(mapping);
             current.handoff = `---\n${stringify(header)}---\n${body}`;
             writeFileSync(join(dir, "HANDOFF.md"), current.handoff);
@@ -782,9 +816,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
   };
 }
 
-function readHandoff(path: string) {
-  if (!existsSync(path)) throw Error("Copilot ended the turn without a Handoff");
-  const text = readFileSync(path, "utf8");
+function readHandoff(text: string) {
   const { frontmatter, body, decisions, complete } = parseHandoff(text);
   const data = frontmatter && parse(frontmatter);
   if (!frontmatter || !["done", "blocked", "failed"].includes(data?.status) || !Array.isArray(data.produced))

@@ -23,18 +23,23 @@ export async function discussion(pr: string, signal: AbortSignal) {
   return events;
 }
 
+export function githubReceipt(url: string) {
+  const match =
+    /^https:\/\/github\.com\/([\w-]+\/[\w.-]+)\/(pull|issues)\/([1-9]\d*)(?:\/files)?#(issuecomment-|discussion_r|pullrequestreview-)([1-9]\d*)$/.exec(
+      url.toLowerCase(),
+    );
+  if (!match) return;
+  const kind = match[4] === "discussion_r" ? "inline" : match[4] === "issuecomment-" ? "comment" : "review";
+  return { ref: `${match[1]}#${match[3]}`, pull: match[2] === "pull", kind, id: `${kind}:${match[5]}` };
+}
+
 export function collectFeedback(run: Run, events: Discussion) {
   const current = run.hold!;
   const posted = new Set<string>();
   for (const step of [...run.steps, ...(run.retired ?? [])]) {
     for (const { url } of step.batch?.posted ?? []) {
-      const match =
-        /^https:\/\/github\.com\/([\w-]+\/[\w.-]+)\/pull\/(\d+)(?:\/files)?#(issuecomment-|discussion_r|pullrequestreview-)(\d+)$/i.exec(
-          url,
-        );
-      if (!match || `${match[1]!.toLowerCase()}#${match[2]}` !== current.pr) continue;
-      const kind = match[3] === "discussion_r" ? "inline" : match[3] === "issuecomment-" ? "comment" : "review";
-      posted.add(`${kind}:${match[4]}`);
+      const receipt = githubReceipt(url);
+      if (receipt?.pull && receipt.ref === current.pr) posted.add(receipt.id);
     }
   }
   const hold = enqueueGroup(
