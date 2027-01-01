@@ -141,6 +141,8 @@ test("return replays each Step in its own Session, with fresh opt-out and normal
     items: [...dev.items, { kind: "step", name: "lint", prompt: "/lint", onRevisit: "fresh" }, check, monitor],
   });
   put("native-resume");
+  const evidence = "1. totals.test.ts:42 failed.\n2. totals.ts:18 rounds after summing.";
+  put("outcome-check", JSON.stringify({ ...JSON.parse(feedback), reason: "Fix rounding", evidence }));
   const { until } = await queue();
   const run = await until("done");
   const [implement, lint, review, final] = run.steps;
@@ -148,8 +150,10 @@ test("return replays each Step in its own Session, with fresh opt-out and normal
   assert.equal(review!.sessionId, review!.attempts[0]!.sessionId);
   assert.notEqual(lint!.sessionId, lint!.attempts[0]!.sessionId);
   assert.match(implement!.prompt, /Brief: Fix/);
-  assert.match(implement!.prompt, /fix rounding/);
-  assert.doesNotMatch(lint!.prompt, /fix rounding/);
+  assert.equal(run.routing?.returns[0]?.evidence, evidence);
+  assert.ok(review!.attempts[0]!.handoff?.includes(evidence));
+  assert.match(implement!.prompt, /Fix rounding.*totals.test.ts:42.*totals.ts:18/s);
+  assert.doesNotMatch(lint!.prompt, /Fix rounding|totals\.ts:18/);
   assert.equal(final!.attempts.length, 0);
   assert.equal(run.routing!.remaining, 0);
   const tools = (folder: string, name: string) =>
@@ -157,6 +161,7 @@ test("return replays each Step in its own Session, with fresh opt-out and normal
   assert.equal(tools(implement!.folder, "implement").length, 1);
   for (const folder of [review!.folder, review!.attempts[0]!.folder!]) {
     const tool = tools(folder, "check")[1];
+    assert.match(tool.description, /one reason.*several observations.*Markdown list/i);
     assert.deepEqual(tool.inputSchema.properties.outcome.oneOf, [
       { const: "changes", description: "Fix a reproducible failure." },
     ]);

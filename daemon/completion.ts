@@ -68,7 +68,7 @@ export function completionTools(
     tools.push({
       name: "request_return",
       description:
-        "Finish by requesting changes instead of complete_step. Explain what must change and why, the revision evaluated and specific evidence. Do not combine with publication, Drafts or Findings. Gate files are required only when advancing.",
+        "Finish by requesting changes instead of complete_step. Make one call for the outcome and revision evaluated. Explain what must change and why in reason. One reason can cover several observations in evidence. For multiple reasons or observations, use a Markdown list within the relevant string. Do not combine with publication, Drafts or Findings. Gate files are required only when advancing.",
       inputSchema: {
         ...returnSchema,
         properties: {

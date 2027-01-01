@@ -92,14 +92,14 @@ Replace `example/app` with your repository. Queue with `pnpm factory queue local
 
 Replace string route values in configuration with objects containing `target` and a nonblank `description` before kickoff. Saved Runs with string routes retain their targets and get descriptions based on the outcome names.
 
-Only Steps with routes discover `request_return`, and not while revising or posting a Draft batch. Its schema lists each outcome and its description. For example, `check` calls it instead of `complete_step` with:
+Only Steps with routes discover `request_return`, and not while revising or posting a Draft batch. Its schema lists each outcome and its description. Group feedback for the same outcome and revision in one call. Both `reason` and `evidence` are strings. Use a Markdown list in either field for multiple items. Number both lists only when matching a reason to its evidence helps the reader. For example, `check` can give one reason supported by two observations:
 
 ```json
 {
   "outcome": "changes",
-  "reason": "Line items are rounded too late",
+  "reason": "Round each line item before summing so the total matches the displayed prices.",
   "revision": "local-r1",
-  "evidence": "totals.test.ts:42 expects 102 cents for two 50.5 cent items, got 101. Round each item before summing."
+  "evidence": "1. totals.test.ts:42 expects 102 cents for two 50.5 cent items, but got 101.\n2. totals.ts:18 rounds only after summing the unrounded prices."
 }
 ```
 
