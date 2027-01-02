@@ -933,7 +933,11 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
             for (const feedback of routing?.feedback ?? []) {
               if (feedback.pr !== producedPr(receipt.url)) continue;
               for (const item of feedback.items) {
-                if (item.state !== "awaiting-publication" || !item.requests.every((request) => request.delivered))
+                if (
+                  (item.state !== "awaiting-publication" && item.state !== "ready-for-response") ||
+                  !item.requests.length ||
+                  !item.requests.every((request) => request.delivered)
+                )
                   continue;
                 item.state = "ready-for-response";
                 item.confirmedRevision = receipt.revision;

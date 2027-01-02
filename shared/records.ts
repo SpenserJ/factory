@@ -83,6 +83,7 @@ const feedbackBatch = z.strictObject({
       requests: z.array(change.extend({ destination: text, delivered: z.boolean() })),
       state: z.enum(["awaiting-publication", "ready-for-response", "no-reply", "posted", "skipped"]),
       confirmedRevision: text.optional(),
+      replyHalt: text.optional(),
       receipt: z.url().optional(),
     }),
   ),

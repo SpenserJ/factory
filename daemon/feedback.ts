@@ -3,7 +3,8 @@ import { promisify } from "node:util";
 import { z } from "zod";
 import { defined, type Batch, type Run, type RunStep } from "@factory/shared";
 import { github, reviewComments } from "./workspace.ts";
-import { enqueueGroup, mergeState } from "./merge.ts";
+import { enqueueGroup, replyState } from "./merge.ts";
+import { CheckError } from "./scheduler.ts";
 
 const execute = promisify(execFile);
 
@@ -80,8 +81,8 @@ export async function replyGate(run: Run, events: Discussion, signal: AbortSigna
   const ready = feedbackItems(run).filter((item) => item.state === "ready-for-response");
   if (!ready.length) return;
   const pr = defined(run.hold?.pr);
-  const state = ready.some((item) => item.requests.length) ? await mergeState(pr, signal, run) : undefined;
-  if (state && state !== "open" && state !== "unknown") return;
+  const state = ready.some((item) => item.requests.length) ? await replyState(pr, signal, run) : undefined;
+  if (typeof state === "string" && state !== "open") return;
   const items: Batch["items"] = [];
   for (const item of ready) {
     if (item.requests.length && (state !== "open" || item.confirmedRevision !== run.publicationReceipt?.revision))
@@ -159,6 +160,7 @@ export async function postReplies(
   for (const item of batch.items) {
     const response = plan(item);
     response.responsePlan = item.content;
+    response.replyHalt = undefined;
     if (!item.include) response.state = "skipped";
   }
   if (run.batch?.phase === "reconcile") {
@@ -174,8 +176,29 @@ export async function postReplies(
     const selected = batch.items.filter((i) => i.include);
     for (const [index, item] of selected.entries()) {
       const response = plan(item);
-      const state = await mergeState(pr, signal, response.requests.length ? run : undefined);
-      if (state !== "open") break;
+      const state = await replyState(pr, signal, response.requests.length ? run : undefined).catch((error: unknown) => {
+        signal.throwIfAborted();
+        if (error instanceof CheckError || error instanceof SyntaxError) return "unknown";
+        throw error;
+      });
+      if (state !== "open") {
+        for (const unsent of selected.slice(index)) {
+          const held = plan(unsent);
+          if (state === "clear") held.replyHalt = "PR merged. No further replies will be sent.";
+          else if (state === "closed") held.replyHalt = "PR closed. Reopen it and retry for fresh approval.";
+          else {
+            const reason =
+              typeof state === "object"
+                ? `The PR ${state.mismatch} no longer matches the confirmed publication.`
+                : "Could not verify that the expected PR is open.";
+            const action = held.requests.length
+              ? "Restore the confirmed publication or republish"
+              : "Verify the PR is open";
+            held.replyHalt = `${reason} ${action} for fresh approval.`;
+          }
+        }
+        break;
+      }
       signal.throwIfAborted();
       // Persist only the write at risk. After interruption, untouched replies get fresh approval.
       next = {

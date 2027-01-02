@@ -68,7 +68,14 @@ if (args.includes("--include")) {
   process.exit(0);
 }
 if (args.includes("--paginate") && args[3].includes("/12/")) {
-  console.log(args[3].endsWith("issues/12/comments") ? '[[{"id":1},{"id":2}]]' : '[[]]');
+  console.log(args[3].endsWith("issues/12/comments") ? '[[{"id":1},{"id":2},{"id":3}]]' : '[[]]');
+  process.exit(0);
+}
+if (args.includes("POST") && args.includes("repos/example/app/issues/12/comments")) {
+  fs.appendFileSync(process.env.HOME+"/writes",args.at(-1)+"\\n");
+  fs.writeFileSync(file,JSON.stringify({...pr,title:"Changed externally"}));
+  const id = args.at(-1) === "body=Corrected the example." ? 31 : 32;
+  console.log(JSON.stringify({id,html_url:"https://github.com/example/app/pull/12#issuecomment-"+id}));
   process.exit(0);
 }
 if (!args.includes("--paginate") && !args.includes("--method")) process.exit(1);
@@ -161,6 +168,12 @@ if (args.includes("--paginate")) {
     put("report", {
       plans: [
         {
+          id: "comment:3",
+          decision: "Accept",
+          responsePlan: "Corrected the example.",
+          requests: [{ outcome: "description", instructions: "Correct the example" }],
+        },
+        {
           id: "comment:1",
           decision: "Accept",
           responsePlan: "Updated the description.",
@@ -228,7 +241,7 @@ if (args.includes("--paginate")) {
 
 for (const skip of [false, true])
   test(`fresh reply approval after ${skip ? "skipped" : "first-time authorized"} PR edit`, async (t) => {
-    const { cli, home, id, request, draft, settled, approve, pr, writes } = await setup(
+    const { cli, home, git, revisit, draft, settled, approve, pr, writes } = await setup(
       t,
       skip ? "every-time" : "first-time",
       true,
@@ -250,7 +263,7 @@ for (const skip of [false, true])
     assert.equal(pr().body, skip ? "Original" : "Corrected");
     assert.deepEqual(
       gate.batch?.items.map((i) => i.id),
-      skip ? ["comment:2"] : ["comment:1", "comment:2"],
+      skip ? ["comment:2"] : ["comment:3", "comment:1", "comment:2"],
     );
     const page = await (await browserContext(t)).newPage();
     page.setDefaultTimeout(6000);
@@ -263,19 +276,48 @@ for (const skip of [false, true])
       await page.getByLabel("Include").first().uncheck();
       await page.getByRole("button", { name: "Skip posting" }).click();
     } else {
-      writeFileSync(join(home, "pr"), JSON.stringify({ ...pr(), title: "Changed externally" }));
-      await request("POST", `/gate/${id}`, {
-        generation: gate.generation,
-        action: "approve",
-        items: [
-          { id: "comment:1", include: true },
-          { id: "comment:2", include: false },
-        ],
-      });
+      await page.getByLabel("Reply Markdown for comment:1").first().fill("Clarified in the description.");
+      await page.getByLabel("Include").nth(2).uncheck();
+      await page.getByRole("button", { name: "Approve (2)" }).click();
+      await page
+        .getByRole("alert")
+        .filter({ hasText: /Reply not sent for comment:1.*PR title no longer matches.*fresh approval/ })
+        .first()
+        .waitFor();
     }
     await waitFor(async () => assert.ok((await settled()).poll), { timeout: 10000 });
-    assert.equal((await settled()).routing?.feedback?.[0]?.items[1]?.state, "skipped");
-    assert.deepEqual(writes(), ["push", "POST head base title body", ...(skip ? [] : ["PATCH body"])]);
+    const held = await settled();
+    assert.equal(held.routing?.feedback?.[0]?.items[2]?.state, "skipped");
+    const expected = [
+      "push",
+      "POST head base title body",
+      ...(skip ? [] : ["PATCH body", "body=Corrected the example."]),
+    ];
+    assert.deepEqual(writes(), expected);
+    if (skip) return;
+    assert.equal(held.batch, undefined);
+    assert.equal(
+      held.routing?.feedback?.[0]?.items[0]?.receipt,
+      "https://github.com/example/app/pull/12#issuecomment-31",
+    );
+    git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-m", "follow-up");
+    const revision = git("rev-parse", "HEAD");
+    assert.notEqual(revision, gate.publicationReceipt?.revision);
+    const preview = await revisit("my-code-review");
+    assert.equal(preview.batch?.publication?.revision, revision, preview.error);
+    readinessFixture((name) => join(home, name), "https://github.com/example/app/pull/12")(revision, true, false);
+    await approve();
+    await waitFor(async () => assert.ok((await settled()).batch?.replies), { timeout: 10000 });
+    const fresh = await settled();
+    assert.equal(fresh.publicationReceipt?.revision, revision);
+    assert.deepEqual(
+      fresh.batch?.items.map(({ id, content }) => [id, content]),
+      [["comment:1", "Clarified in the description."]],
+    );
+    assert.deepEqual(writes(), [...expected, "push", "PATCH title"]);
+    await page.getByRole("button", { name: "Approve (1)" }).click();
+    await waitFor(async () => assert.ok((await settled()).poll), { timeout: 10000 });
+    assert.deepEqual(writes(), [...expected, "push", "PATCH title", "body=Clarified in the description."]);
   });
 
 test("revisit a reviewed PR to skip, then approve, a missing demo without pushing again", async (t) => {

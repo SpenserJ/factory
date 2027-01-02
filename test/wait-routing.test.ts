@@ -190,29 +190,56 @@ test("edit a disagreement and skip another reply during pending CI; ignore the r
   );
 });
 
-test("reconcile a lost inline reply receipt after restart without retrying the write", async (t) => {
-  const { queue, until, put, path, request, cli } = feedbackSetup(t);
-  const source = { id: 4, in_reply_to_id: 2 };
-  writeFileSync(path("inline"), JSON.stringify([[source]]));
-  put("report", { plans: [{ ...reply, id: "inline:4" }] });
-  const { id } = await queue("app#1");
-  const gate = await until(id, (r) => !!r.batch?.replies);
-  const choose = (generation: number, action: string, include: boolean, url?: string) =>
-    request("POST", `/gate/${id}`, { generation, action, items: [{ id: "inline:4", include, url }] });
-  await assert.rejects(choose(gate.generation, "approve", true));
-  await cli("stop");
-  const uncertain = await until(id, (r) => r.batch?.phase === "reconcile");
-  writeFileSync(
-    path("inline"),
-    JSON.stringify([[source, { id: 5, in_reply_to_id: 2, user: { id: 7 }, body: reply.responsePlan }]]),
-  );
-  await assert.rejects(choose(uncertain.generation, "reconcile", true), /matching reply/);
-  await choose(uncertain.generation, "reconcile", false, "https://github.com/example/app/pull/12#discussion_r5");
-  const done = await until(id, (r) => !!r.poll);
-  assert.equal(done.routing?.feedback?.[0]?.items[0]?.state, "posted");
-  assert.deepEqual(done.hold?.pending ?? [], []);
-  assert.match(readFileSync(path("writes"), "utf8"), /^.*pulls\/12\/comments\/2\/replies .*\n$/);
-});
+for (const missing of [false, true])
+  test(`reconcile a ${missing ? "missing" : "posted"} inline reply in the restarted browser Gate`, async (t) => {
+    const { queue, until, put, path, request, cli } = feedbackSetup(t);
+    const source = { id: 4, in_reply_to_id: 2 };
+    writeFileSync(path("inline"), JSON.stringify([[source]]));
+    put("report", { plans: [{ ...reply, id: "inline:4" }] });
+    const { id } = await queue("app#1");
+    const gate = await until(id, (r) => !!r.batch?.replies);
+    await assert.rejects(
+      request("POST", `/gate/${id}`, {
+        generation: gate.generation,
+        action: "approve",
+        items: [{ id: "inline:4", include: true }],
+      }),
+    );
+    await cli("stop");
+    const page = await (await browserContext(t)).newPage();
+    page.setDefaultTimeout(6000);
+    await page.goto((await cli("open", "--print")).stdout.trim());
+    const result = page.getByRole("combobox", { name: "Result" }).first();
+    const url = "https://github.com/example/app/pull/12#discussion_r5";
+    if (!missing)
+      writeFileSync(
+        path("inline"),
+        JSON.stringify([[source, { id: 5, in_reply_to_id: 2, user: { id: 7 }, body: reply.responsePlan }]]),
+      );
+    await result.selectOption("missing");
+    await page.getByRole("button", { name: "Return missing reply to approval" }).click();
+    if (missing) {
+      const approve = page.getByRole("button", { name: "Approve (1)" });
+      await approve.waitFor();
+      assert.equal(readFileSync(path("writes"), "utf8").trim().split("\n").length, 1);
+      writeFileSync(path("reply-result"), JSON.stringify({ id: 5, html_url: url }));
+      await approve.click();
+    } else {
+      await page
+        .getByText(/matching reply exists/)
+        .first()
+        .waitFor();
+      await result.selectOption("posted");
+      await page.getByLabel("Posted URL").first().fill(url);
+      await page.getByRole("button", { name: "Record completion" }).click();
+    }
+    const done = await until(id, (r) => !!r.poll);
+    assert.equal(done.routing?.feedback?.[0]?.items[0]?.state, "posted");
+    assert.deepEqual(done.hold?.pending ?? [], []);
+    const writes = readFileSync(path("writes"), "utf8").trim().split("\n");
+    assert.equal(writes.length, missing ? 2 : 1);
+    for (const write of writes) assert.match(write, /pulls\/12\/comments\/2\/replies /);
+  });
 
 test("a merge during a batch preserves the first receipt and stops the second write", async (t) => {
   const { queue, until, put, comments, state, request, path } = feedbackSetup(t);
@@ -237,24 +264,31 @@ test("a merge during a batch preserves the first receipt and stops the second wr
   await posting;
   const done = await until(id, (r) => r.status === "done");
   assert.equal(done.routing?.feedback?.[0]?.items[0]?.receipt, url);
+  assert.equal(done.routing?.feedback?.[0]?.items[0]?.replyHalt, undefined);
   assert.equal(done.routing?.feedback?.[0]?.items[1]?.state, "ready-for-response");
+  assert.match(done.routing?.feedback?.[0]?.items[1]?.replyHalt ?? "", /PR merged/);
   assert.equal(readFileSync(path("writes"), "utf8").trim().split("\n").length, 1);
 });
 
 for (const status of ["closed", "merged"])
   test(`halt replies when PR is ${status} after approval preview`, async (t) => {
-    const { queue, until, put, comments, state, request, path } = feedbackSetup(t);
+    const { queue, until, put, comments, state, cli, path } = feedbackSetup(t);
     comments(1);
     put("report", { plans: [reply] });
     const { id } = await queue("app#1");
-    const gate = await until(id, (r) => !!r.batch?.replies);
+    const page = await (await browserContext(t)).newPage();
+    page.setDefaultTimeout(6000);
+    await page.goto((await cli("open", "--print")).stdout.trim());
+    const approve = page.getByRole("button", { name: "Approve (1)" });
+    await approve.waitFor();
     state(status);
-    await request("POST", `/gate/${id}`, {
-      generation: gate.generation,
-      action: "approve",
-      items: [{ id: reply.id, include: true }],
-    });
+    await approve.click();
     await until(id, (r) => r.status === (status === "merged" ? "done" : "failed"));
+    await page
+      .getByRole("alert")
+      .filter({ hasText: `Reply not sent for comment:1 on example/app#12: PR ${status}` })
+      .first()
+      .waitFor();
     assert.ok(!existsSync(path("writes")));
   });
 
