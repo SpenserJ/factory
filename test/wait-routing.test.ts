@@ -5,6 +5,7 @@ import { test, type TestContext } from "vitest";
 import { parseConfig } from "../shared/index.ts";
 import { dev } from "./fixture.ts";
 import { head, mergeWait } from "./wait-fixture.ts";
+import { browserContext } from "./browser.ts";
 
 const direct = { event: "review-feedback", target: "implement", returnLimit: 1 };
 const ci = {
@@ -45,7 +46,7 @@ function feedbackSetup(t: TestContext) {
 }
 
 test("mixed feedback survives restart and another return, with private notes delivered in forward order", async (t) => {
-  const { queue, until, path, workspace, comments, time, put, cli } = feedbackSetup(t);
+  const { queue, until, path, workspace, comments, time, put, cli, request } = feedbackSetup(t);
   const { id } = await queue("app#1");
   await until(id, (r) => !!r.poll);
   put("report", {
@@ -76,6 +77,16 @@ test("mixed feedback survives restart and another return, with private notes del
     plans: [{ ...reply, id: "comment:3", noReply: true, decision: "Duplicate", responsePlan: "No reply needed" }],
   });
   renameSync(join(workspace, "pause"), join(workspace, "finish"));
+  const gate = await until(id, (r) => !!r.batch?.replies);
+  assert.deepEqual(
+    gate.batch?.items.map((i) => i.id),
+    ["comment:1"],
+  );
+  await request("POST", `/gate/${id}`, {
+    generation: gate.generation,
+    action: "approve",
+    items: [{ id: reply.id, include: false }],
+  });
   const done = await until(id, (r) => r.routing?.feedback?.length === 2 && !!r.poll);
   assert.deepEqual(
     done.routing?.returns.map((r) => r.source),
@@ -84,7 +95,7 @@ test("mixed feedback survives restart and another return, with private notes del
   assert.deepEqual(
     done.routing?.feedback?.flatMap((b) => b.items.map((i) => [i.id, i.state])),
     [
-      ["comment:1", "ready-for-response"],
+      ["comment:1", "skipped"],
       ["comment:2", "awaiting-publication"],
       ["comment:3", "no-reply"],
     ],
@@ -126,7 +137,7 @@ for (const edit of [true, false]) {
     comments(1);
     put("report", { plans: [edit ? { ...reply, decision: "Accept", requests: [description] } : reply] });
     const { id } = await queue("app#1");
-    const done = await until(id, (r) => !!r.routing?.feedback?.length && !!r.poll);
+    const done = await until(id, (r) => !!r.routing?.feedback?.length && (edit ? !!r.poll : !!r.batch?.replies));
     assert.deepEqual(
       done.routing?.returns.map((r) => r.destination),
       edit ? ["pr"] : [],
@@ -137,6 +148,149 @@ for (const edit of [true, false]) {
     assert.ok(!existsSync(path("writes")));
   });
 }
+
+test("edit a disagreement and skip another reply during pending CI; ignore the receipt after restart", async (t) => {
+  const { queue, until, comments, put, path, cli, readiness, time } = feedbackSetup(t);
+  readiness(head, true, false);
+  comments(1, 2);
+  put("report", { plans: [reply, { ...reply, id: "comment:2" }] });
+  const url = "https://github.com/example/app/pull/12#issuecomment-31";
+  writeFileSync(path("reply-result"), JSON.stringify({ id: 31, html_url: url }));
+  const { id } = await queue("app#1");
+  await until(id, (r) => !!r.batch?.replies);
+  const page = await (await browserContext(t)).newPage();
+  page.setDefaultTimeout(6000);
+  await page.goto((await cli("open", "--print")).stdout.trim());
+  await page
+    .getByText(/comment:1: github-pr-comment at example\/app#12/)
+    .first()
+    .waitFor();
+  await page.getByLabel("Reply Markdown for comment:1").first().fill("The invariant already holds.");
+  await page.getByLabel("Include").nth(1).uncheck();
+  await page.getByRole("button", { name: "Approve (1)" }).click();
+  const done = await until(id, (r) => r.status === "wait" && !!r.poll);
+  assert.deepEqual(
+    done.routing?.feedback?.[0]?.items.map((i) => [i.id, i.state, i.receipt]),
+    [
+      ["comment:1", "posted", url],
+      ["comment:2", "skipped", undefined],
+    ],
+  );
+  await page.close();
+  await cli("stop");
+  comments(1, 2, 31);
+  readiness(head, true, true);
+  time(60);
+  const restarted = await until(id, (r) => !!r.poll && r.poll.nextCheck > (done.poll?.nextCheck ?? 0));
+  assert.equal(restarted.routing?.feedback?.length, 1);
+  assert.deepEqual(restarted.hold?.pending ?? [], []);
+  assert.match(
+    readFileSync(path("writes"), "utf8"),
+    /^api --hostname github.com --method POST repos\/example\/app\/issues\/12\/comments -f body=The invariant already holds\.\n$/,
+  );
+});
+
+for (const missing of [false, true])
+  test(`reconcile a ${missing ? "missing" : "posted"} inline reply in the restarted browser Gate`, async (t) => {
+    const { queue, until, put, path, request, cli } = feedbackSetup(t);
+    const source = { id: 4, in_reply_to_id: 2 };
+    writeFileSync(path("inline"), JSON.stringify([[source]]));
+    put("report", { plans: [{ ...reply, id: "inline:4" }] });
+    const { id } = await queue("app#1");
+    const gate = await until(id, (r) => !!r.batch?.replies);
+    await assert.rejects(
+      request("POST", `/gate/${id}`, {
+        generation: gate.generation,
+        action: "approve",
+        items: [{ id: "inline:4", include: true }],
+      }),
+    );
+    await cli("stop");
+    const page = await (await browserContext(t)).newPage();
+    page.setDefaultTimeout(6000);
+    await page.goto((await cli("open", "--print")).stdout.trim());
+    const result = page.getByRole("combobox", { name: "Result" }).first();
+    const url = "https://github.com/example/app/pull/12#discussion_r5";
+    if (!missing)
+      writeFileSync(
+        path("inline"),
+        JSON.stringify([[source, { id: 5, in_reply_to_id: 2, user: { id: 7 }, body: reply.responsePlan }]]),
+      );
+    await result.selectOption("missing");
+    await page.getByRole("button", { name: "Return missing reply to approval" }).click();
+    if (missing) {
+      const approve = page.getByRole("button", { name: "Approve (1)" });
+      await approve.waitFor();
+      assert.equal(readFileSync(path("writes"), "utf8").trim().split("\n").length, 1);
+      writeFileSync(path("reply-result"), JSON.stringify({ id: 5, html_url: url }));
+      await approve.click();
+    } else {
+      await page
+        .getByText(/matching reply exists/)
+        .first()
+        .waitFor();
+      await result.selectOption("posted");
+      await page.getByLabel("Posted URL").first().fill(url);
+      await page.getByRole("button", { name: "Record completion" }).click();
+    }
+    const done = await until(id, (r) => !!r.poll);
+    assert.equal(done.routing?.feedback?.[0]?.items[0]?.state, "posted");
+    assert.deepEqual(done.hold?.pending ?? [], []);
+    const writes = readFileSync(path("writes"), "utf8").trim().split("\n");
+    assert.equal(writes.length, missing ? 2 : 1);
+    for (const write of writes) assert.match(write, /pulls\/12\/comments\/2\/replies /);
+  });
+
+test("a merge during a batch preserves the first receipt and stops the second write", async (t) => {
+  const { queue, until, put, comments, state, request, path } = feedbackSetup(t);
+  comments(1, 2);
+  put("report", { plans: [reply, { ...reply, id: "comment:2" }] });
+  const { id } = await queue("app#1");
+  const gate = await until(id, (r) => !!r.batch?.replies);
+  writeFileSync(path("pending-write"), "");
+  const posting = request("POST", `/gate/${id}`, {
+    generation: gate.generation,
+    action: "approve",
+    items: [
+      { id: reply.id, include: true },
+      { id: "comment:2", include: true },
+    ],
+  });
+  await until(id, () => existsSync(path("writes")));
+  state("merged");
+  const url = "https://github.com/example/app/pull/12#issuecomment-31";
+  writeFileSync(path("reply-result"), JSON.stringify({ id: 31, html_url: url }));
+  renameSync(path("pending-write"), path("released"));
+  await posting;
+  const done = await until(id, (r) => r.status === "done");
+  assert.equal(done.routing?.feedback?.[0]?.items[0]?.receipt, url);
+  assert.equal(done.routing?.feedback?.[0]?.items[0]?.replyHalt, undefined);
+  assert.equal(done.routing?.feedback?.[0]?.items[1]?.state, "ready-for-response");
+  assert.match(done.routing?.feedback?.[0]?.items[1]?.replyHalt ?? "", /PR merged/);
+  assert.equal(readFileSync(path("writes"), "utf8").trim().split("\n").length, 1);
+});
+
+for (const status of ["closed", "merged"])
+  test(`halt replies when PR is ${status} after approval preview`, async (t) => {
+    const { queue, until, put, comments, state, cli, path } = feedbackSetup(t);
+    comments(1);
+    put("report", { plans: [reply] });
+    const { id } = await queue("app#1");
+    const page = await (await browserContext(t)).newPage();
+    page.setDefaultTimeout(6000);
+    await page.goto((await cli("open", "--print")).stdout.trim());
+    const approve = page.getByRole("button", { name: "Approve (1)" });
+    await approve.waitFor();
+    state(status);
+    await approve.click();
+    await until(id, (r) => r.status === (status === "merged" ? "done" : "failed"));
+    await page
+      .getByRole("alert")
+      .filter({ hasText: `Reply not sent for comment:1 on example/app#12: PR ${status}` })
+      .first()
+      .waitFor();
+    assert.ok(!existsSync(path("writes")));
+  });
 
 test("Wait rules require one behavior, positive event limits and earlier serial targets", () => {
   const parse = (...reactions: unknown[]) =>

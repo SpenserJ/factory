@@ -128,6 +128,7 @@ export function decide(batch: Batch, decision: Decision): Batch {
   const items = pending.map((item, index) => {
     const edit = defined(decision.items[index]);
     if (edit.id !== item.id) throw Error("Draft changed");
+    if (edit.content !== undefined && (!batch.replies || reconcile)) throw Error("Unexpected content edit");
     if (edit.event && (!item.review || reconcile)) throw Error("Unexpected review event");
     if (reconcile) {
       if (edit.note || edit.include === Boolean(edit.url)) throw Error("Confirm missing or provide a posted URL");
@@ -136,7 +137,13 @@ export function decide(batch: Batch, decision: Decision): Batch {
     }
     if (edit.url) throw Error("Unexpected posted URL");
     const review = item.review && { ...item.review, event: edit.event ?? item.review.event };
-    return { ...item, review, include: edit.include, note: edit.note?.trim() || undefined };
+    return {
+      ...item,
+      content: edit.content ?? item.content,
+      review,
+      include: edit.include,
+      note: edit.note?.trim() || undefined,
+    };
   });
   if (decision.action === "approve" && splitApproval(batch, items) === "send-back")
     throw Error("Send back split changes for a revised Draft");

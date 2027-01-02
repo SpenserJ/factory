@@ -251,6 +251,16 @@ function Card({
   const quick = item.group === "Quick";
   const step = requestStep(item);
   const cause = current?.error || run?.error || handoffSummary(current?.handoff, "openItems");
+  const offered = gate?.replies && gate.phase === "preview" ? new Set(gate.items.map(({ id }) => id)) : undefined;
+  const haltedReplies = run?.routing?.feedback?.flatMap(({ pr, items }) =>
+    items
+      .filter((item) => item.replyHalt && !(pr === run.hold?.pr && offered?.has(item.id)))
+      .map(({ id, replyHalt }) => (
+        <p role="alert" key={`${pr}:${id}`}>
+          Reply not sent for {id} on {pr}: {replyHalt}
+        </p>
+      )),
+  );
   const overview = (
     <>
       <div className="identity">
@@ -267,6 +277,7 @@ function Card({
       </div>
       <Sources task={task} visible={visible} />
       {task.workspace && <Workspace path={task.workspace} />}
+      {active && haltedReplies}
       {run?.stalled && <p role="alert">No Session activity for 15 minutes. The Step is still running.</p>}
       {run && (quick || active || shared) && <StepProgress run={run} />}
       {quick && !active && current?.handoff && <pre>{current.handoff}</pre>}
@@ -398,6 +409,7 @@ function Card({
   );
   return (
     <article id={item.key} aria-hidden={active} aria-label={item.question?.message} onClick={openRow}>
+      {!active && haltedReplies}
       {!kind ? (
         <button className="background" type="button" onClick={() => open(item)}>
           <Sources task={task} visible={visible} compact />

@@ -31,6 +31,7 @@ test ! -f fail
     path("gh"),
     `#!/bin/sh
 if test "$1" = config; then echo https; exit; fi
+if test "$4" = user; then echo '{"id":7}'; exit; fi
 if test "$4" = repos/example/app/pulls/42; then echo '{"number":42,"base":{"repo":{"full_name":"example/app"}},"head":{"repo":{"full_name":"example/app"}}}'; exit; fi
 if test "$4" = repos/example/app/pulls/12; then tail -1 "$FACTORY_HOME/response"; exit; fi
 cd "$FACTORY_HOME"
@@ -43,6 +44,7 @@ fi
 if test "$5" = POST; then
   echo "$*" >> writes
   while test -f pending-write; do sleep 0.02; done
+  if test -f reply-result; then cat reply-result; fi
   exit 0
 fi
 if test "$5" = graphql && test -f first; then
@@ -186,7 +188,7 @@ fi
   return { ...context, approve };
 }
 
-function readinessFixture(path: (name: string) => string, pr: string) {
+export function readinessFixture(path: (name: string) => string, pr: string) {
   return function readiness(
     sha = head,
     blocked = false,

@@ -36,7 +36,7 @@ async function github(args: string[], signal: AbortSignal) {
   return response;
 }
 
-export async function mergeState(pr: string | undefined, signal: AbortSignal) {
+async function openPull(pr: string | undefined, signal: AbortSignal) {
   if (!pr) return "missing";
   const [repo, number] = pr.split("#");
   const pull = await github([`repos/${repo}/pulls/${number}`], signal);
@@ -47,6 +47,27 @@ export async function mergeState(pr: string | undefined, signal: AbortSignal) {
   if (pull.state === "closed") return "closed";
   if (pull.state !== "open") return "unknown";
   if (pull.head?.repo?.full_name?.toLowerCase() !== repo) return "unverifiable";
+  return { pull };
+}
+
+export async function mergeState(pr: string | undefined, signal: AbortSignal) {
+  const result = await openPull(pr, signal);
+  return typeof result === "string" ? result : "open";
+}
+
+export async function replyState(pr: string, signal: AbortSignal, expected?: Pick<Run, "id" | "publicationReceipt">) {
+  const result = await openPull(pr, signal);
+  if (typeof result === "string") return result;
+  if (!expected) return "open";
+  const { pull } = result;
+  const receipt = expected.publicationReceipt;
+  if (!receipt || producedPr(receipt.url) !== pr || pull.head.ref !== `factory/${expected.id}`)
+    return { mismatch: "identity" };
+  if (pull.head.sha !== receipt.revision) return { mismatch: "revision" };
+  if (pull.base.ref !== receipt.base) return { mismatch: "base branch" };
+  if (pull.title !== receipt.title) return { mismatch: "title" };
+  if (pull.body === undefined || (pull.body ?? "").replaceAll("\r\n", "\n") !== receipt.body)
+    return { mismatch: "description" };
   return "open";
 }
 

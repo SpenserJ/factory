@@ -97,7 +97,8 @@ export function preview(run: Run, destination: string) {
   const sessions = group.map(priorSession);
   let error: string | undefined;
   const posting = steps.find((s) => s.name === run.step && s.name.endsWith(".post"));
-  if (posting && (!posting.batch || ["posting", "reconcile"].includes(posting.batch.phase)))
+  if (run.batch?.replies && run.batch.phase === "reconcile") error = "Reconcile the uncertain reply before moving.";
+  else if (posting && (!posting.batch || ["posting", "reconcile"].includes(posting.batch.phase)))
     error = "Stop posting and reconcile uncertain writes before moving.";
   else if (
     posting?.batch?.phase === "retry" &&

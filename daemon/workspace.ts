@@ -11,7 +11,7 @@ import { defined } from "@factory/shared";
 
 const execute = promisify(execFile);
 
-async function github(path: string, signal: AbortSignal) {
+export async function github(path: string, signal: AbortSignal) {
   const { stdout } = await execute("gh", ["api", "--hostname", "github.com", path], {
     signal,
     timeout: 60000,

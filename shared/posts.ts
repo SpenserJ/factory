@@ -89,6 +89,7 @@ export const attachments = z.array(
 );
 export type Attachment = z.infer<typeof attachments>[number];
 export const batch = z.strictObject({
+  replies: z.literal(true).optional(),
   publication: z
     .strictObject({
       mode: z.enum(["every-time", "first-time"]),
@@ -126,6 +127,7 @@ export const decision = z.strictObject({
     z.strictObject({
       id: text,
       include: z.boolean(),
+      content: item.shape.content.optional(),
       event: reviewEvent.optional(),
       note: z.string().optional(),
       url: receipt.shape.url.optional(),

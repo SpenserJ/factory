@@ -144,9 +144,10 @@ export function Gate({
     (item) => !reconcile || (item.include && !batch.posted.some((p) => p.id === item.id)),
   );
   const [choices, setChoices] = useState(() =>
-    items.map(({ id, include, note, review }) => ({
+    items.map(({ id, include, note, review, content }) => ({
       id,
       include,
+      content: batch.replies ? content : undefined,
       event: review?.event,
       note: note ?? "",
       result: "",
@@ -158,10 +159,10 @@ export function Gate({
       request(`/gate/${id}`, "POST", {
         generation,
         action,
-        items: choices.map(({ id, include, note, result, url, event }) =>
+        items: choices.map(({ id, include, note, result, url, event, content }) =>
           reconcile
             ? { id, include: result === "missing", url: result === "posted" ? url : undefined }
-            : { id, include, note, event },
+            : { id, include, note, event, content: include ? content : undefined },
         ),
       }),
     onError,
@@ -188,7 +189,9 @@ export function Gate({
             ? "Material changes require renewed approval"
             : review && verdict
               ? `${verdicts[verdict]} review on ${review.target.locator}`
-              : "Review Draft"}
+              : batch.replies
+                ? "Review GitHub replies"
+                : "Review Draft"}
       </h3>
       {hunks.error && <p role="alert">{hunks.error.message}</p>}
       {publication && (
@@ -293,7 +296,13 @@ export function Gate({
               );
             })}
             {publication && <h4>Proposed PR</h4>}
-            <DraftText text={item.content} />
+            {batch.replies && !reconcile && (
+              <label>
+                Reply Markdown for {item.id}
+                <textarea value={choice.content} onChange={(e) => edit({ content: e.target.value })} />
+              </label>
+            )}
+            <DraftText text={choice.content ?? item.content} />
             {item.review?.comments.map((comment, index) => (
               <div key={index}>
                 <code>{placement({ ...comment, startLine: comment.start_line })}</code>
@@ -333,10 +342,12 @@ export function Gate({
                   />
                   Include
                 </label>
-                <label>
-                  Notes or edits
-                  <textarea value={choice.note} onChange={(e) => edit({ note: e.target.value })} />
-                </label>
+                {!batch.replies && (
+                  <label>
+                    Notes or edits
+                    <textarea value={choice.note} onChange={(e) => edit({ note: e.target.value })} />
+                  </label>
+                )}
               </>
             )}
           </fieldset>
@@ -348,7 +359,11 @@ export function Gate({
           disabled={action.isPending || choices.some((c) => !c.result || (c.result === "posted" && !c.url))}
           onClick={() => action.mutate("reconcile")}
         >
-          {count ? `Retry ${count} missing` : "Record completion"}
+          {count
+            ? batch.replies
+              ? "Return missing reply to approval"
+              : `Retry ${count} missing`
+            : "Record completion"}
         </button>
       ) : (
         <>
@@ -358,14 +373,21 @@ export function Gate({
           <button
             className="primary"
             type="button"
-            disabled={action.isPending || notes || split === "send-back"}
+            disabled={
+              action.isPending ||
+              notes ||
+              split === "send-back" ||
+              choices.some((c) => c.include && c.content?.trim() === "")
+            }
             onClick={() => action.mutate("approve")}
           >
             {verdict ? `Submit review: ${verdicts[verdict]}` : count ? `Approve (${count})` : "Skip posting"}
           </button>
-          <button type="button" disabled={action.isPending} onClick={() => action.mutate("send-back")}>
-            Send back
-          </button>
+          {!batch.replies && (
+            <button type="button" disabled={action.isPending} onClick={() => action.mutate("send-back")}>
+              Send back
+            </button>
+          )}
         </>
       )}
       {action.error && <p role="alert">{action.error.message}</p>}
