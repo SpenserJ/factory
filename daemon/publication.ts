@@ -4,6 +4,7 @@ import { promisify, isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { defined, type Batch, type Kickoff, type Run, type RunStep } from "@factory/shared";
 import { prProposal } from "./posts.ts";
+import { demoBytes, demoRepository, planDemos, resolveDemos, uploadDemo } from "./demos.ts";
 
 const execute = promisify(execFile);
 const sha = z.string().regex(/^[a-f0-9]{40}$/);
@@ -137,17 +138,23 @@ export async function previewPublication(
     (receipt && (receipt.base !== base || receipt.url !== live?.url || receipt.revision !== remote))
   )
     throw Error("PR identity or remote head changed since publication. Check unpublished work.");
-  const unchanged = live && live.title === title && live.body === body && remote === revision;
+  const demos = await planDemos(task, body, receipt?.demos);
+  const unchanged = live && live.title === title && live.body === resolveDemos(body, demos) && remote === revision;
   const authorized =
     mode === "first-time" && receipt?.granted && receipt.title === live?.title && receipt.body === live?.body;
-  batch.publication = { mode, revision, remote, live };
+  batch.publication = { mode, revision, remote, live, demos };
+  if (demos.some((demo) => !demo.url)) return false;
   return unchanged || (authorized && defined(batch.items[0]).include);
 }
 
 export async function publishPr(task: Kickoff, batch: Batch, signal: AbortSignal, save: () => void) {
   const plan = defined(batch.publication);
-  const { base, title, body } = prProposal(task, batch, true);
-  const { revision, remote, live } = plan;
+  const { base, title, body: template } = prProposal(task, batch, true);
+  const { revision, remote, live, demos = [] } = plan;
+  let body = resolveDemos(template, demos);
+  const pending = demos.filter((demo) => !demo.url);
+  for (const demo of pending) await demoBytes(task, demo);
+  const repository = pending.length ? await demoRepository(task, signal) : undefined;
   const read = async () => {
     try {
       return await inspect(task, base, revision, signal, plan);
@@ -191,6 +198,13 @@ export async function publishPr(task: Kickoff, batch: Batch, signal: AbortSignal
     plan.pushed = true;
     save();
   }
+  for (const demo of pending) {
+    await uploadDemo(task, defined(repository), demo, signal, save);
+    now = await read();
+    if (now.remote !== revision || !isDeepStrictEqual(now.live, live))
+      throw Error("Remote head or PR changed during demo upload. Check unpublished work.");
+  }
+  body = resolveDemos(template, demos);
   if (!matches()) {
     const repo = defined(task.primaryRepo);
     const path = `repos/${repo}/pulls${live ? `/${now.number}` : ""}`;
@@ -228,6 +242,7 @@ export async function publishPr(task: Kickoff, batch: Batch, signal: AbortSignal
   }
   return {
     ...defined(now.live),
+    demos,
     base,
     revision,
     granted: plan.mode === "first-time" && !!(plan.pushed || plan.writing),

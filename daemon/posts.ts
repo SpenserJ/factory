@@ -20,7 +20,7 @@ import { githubReceipt } from "./feedback.ts";
 
 export function prPrompt(task: Kickoff, sync = false) {
   return `
-Draft exactly one github-pr item for ${task.primaryRepo}. ${sync ? "Propose the desired title and body for creation or update. Include demo links in the body. Do not upload media or push." : "Use open unless explicitly asked to update an existing PR."} Start content with these lines, replacing placeholders, then a blank line and the full Markdown body:
+Draft exactly one github-pr item for ${task.primaryRepo}. ${sync ? "Propose the desired title and body for creation or update. For local demos under the primary checkout's pr-media/ directory, put {{demo:pr-media/demo-abc/clip.webm}} alone in a paragraph for video (webm/mp4) or ![Description]({{demo:pr-media/demo-abc/shot.png}}) for images (png/jpg). Use actual paths. The daemon uploads after approval. Do not upload media or push." : "Use open unless explicitly asked to update an existing PR."} Start content with these lines, replacing placeholders, then a blank line and the full Markdown body:
 Action: ${sync ? "sync" : "<open or update>"}
 Head: factory/${task.id}
 Base: <target branch>

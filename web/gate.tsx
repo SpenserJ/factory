@@ -210,7 +210,7 @@ export function Gate({
           </p>
           <p>
             {publication.mode === "first-time"
-              ? "First time: after confirmation, approval also allows later reviewed pushes and title, description or demo link edits on this exact PR in this Run."
+              ? "First time: after confirmation, approval also allows later reviewed pushes and title, description or demo link edits on this exact PR in this Run. New uploads still require approval."
               : "Every time: approve only this publication. Future changes require fresh approval."}{" "}
             Skipping grants no permission. Comments, reviews and merges need separate decisions.
           </p>
@@ -272,6 +272,21 @@ export function Gate({
                 <DraftText text={`${publication.live.title}\n\n${publication.live.body}`} />
               </>
             )}
+            {publication?.demos?.map((demo, index) => {
+              const src = `/pr-demo/${id}/${runId}/${generation}/${index}`;
+              return (
+                <figure key={demo.path} className="pr-demo">
+                  <figcaption>
+                    {demo.url ? "Reuse uploaded file" : "Upload on approval"}: {demo.path}
+                  </figcaption>
+                  {demo.type.startsWith("video/") ? (
+                    <video controls muted preload="none" aria-label={demo.path} src={src} />
+                  ) : (
+                    <img src={src} alt={demo.path} />
+                  )}
+                </figure>
+              );
+            })}
             {publication && <h4>Proposed PR</h4>}
             <DraftText text={item.content} />
             {item.review?.comments.map((comment, index) => (

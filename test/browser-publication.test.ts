@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "vitest";
 import { waitFor } from "./wait-for.ts";
@@ -9,6 +9,8 @@ import { dev, fixture } from "./fixture.ts";
 import { defined, type Run } from "../shared/index.ts";
 
 const video = "https://example.org/demo.mp4";
+const asset = "https://github.com/user-attachments/assets/12345678-1234-1234-1234-123456789012";
+const clip = "{{demo:pr-media/clip.webm}}";
 
 async function setup(t: TestContext, approval?: string) {
   const { adopt, cli, configure, home, read, request, env } = fixture(t);
@@ -19,6 +21,10 @@ async function setup(t: TestContext, approval?: string) {
   git("push", "-q", join(home, "remote"), "HEAD:refs/heads/main");
   git("remote", "add", "origin", "https://github.com/example/app.git");
   const executable = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+  writeFileSync(join(git("rev-parse", "--absolute-git-dir"), "info/exclude"), "/pr-media/\n", { flag: "a" });
+  mkdirSync(join(cwd, "pr-media"));
+  const file = join(cwd, "pr-media/clip.webm");
+  writeFileSync(file, "local video");
   writeFileSync(
     join(home, "git"),
     `#!/usr/bin/env node
@@ -36,6 +42,17 @@ const fs = require("node:fs");
 const file = process.env.HOME+"/pr";
 const args = process.argv.slice(2);
 if (!args.includes("--hostname") || !args.includes("github.com")) process.exit(1);
+if (args.includes("repos/example/app")) {
+  console.log(JSON.stringify({id:35,full_name:"example/app"}));
+  process.exit(0);
+}
+if (args.includes("https://uploads.github.com/user-attachments/assets?repository_id=35&name=clip.webm&content_type=video%2Fwebm")) {
+  if (!args.includes("POST") || !args.includes("--input") || fs.readFileSync(0,"utf8") !== "local video") process.exit(1);
+  fs.appendFileSync(process.env.HOME+"/writes","upload\\n");
+  if (fs.existsSync(file+"-lost-upload")) process.exit(1);
+  console.log(JSON.stringify({url:"${asset}"}));
+  process.exit(0);
+}
 if (!args.includes("--paginate") && !args.includes("--method")) process.exit(1);
 const repo = {full_name:"example/app"};
 const ref = fs.readFileSync(process.env.HOME+"/branch","utf8");
@@ -160,7 +177,7 @@ if (args.includes("--paginate")) {
     });
     return settled();
   }
-  return { cli, sha, home, id, draft, settled, revisit, writes, pr, approve, git, branch };
+  return { cli, sha, home, id, draft, settled, revisit, writes, pr, approve, git, branch, file };
 }
 
 test("revisit a reviewed PR to skip, then approve, a missing demo without pushing again", async (t) => {
@@ -175,24 +192,70 @@ test("revisit a reviewed PR to skip, then approve, a missing demo without pushin
   await waitFor(() => assert.equal(pr().body, "Original"), { timeout: 6000 });
   const first = await settled();
   assert.equal(first.status, "blocked", first.error);
-  draft(`Original\n\n${video}`);
+  draft(`Original\n\n${clip}`);
   assert.equal((await revisit()).runId, first.runId);
   await page.getByText("Live title and description").waitFor();
   await page.getByText(/No push\./).waitFor();
-  await page.getByText(video, { exact: false }).first().waitFor();
+  const preview = page.locator('video[aria-label="pr-media/clip.webm"]').first();
+  await preview.waitFor();
+  const src = defined(await preview.getAttribute("src"));
+  assert.equal(await (await page.request.get(new URL(src, page.url()).href)).text(), "local video");
   await page.getByLabel("Include").first().uncheck();
   await page.getByRole("button", { name: "Skip posting" }).click();
   await waitFor(async () => assert.equal((await settled()).status, "blocked"));
   assert.equal(pr().body, "Original");
+  assert.deepEqual(writes(), ["push", "POST head base title body"]);
   assert.equal((await revisit()).batch?.phase, "preview");
   await approve.click();
-  await waitFor(() => assert.equal(pr().body, `Original\n\n${video}`), { timeout: 6000 });
+  await waitFor(() => assert.equal(pr().body, `Original\n\n${asset}`), { timeout: 6000 });
   await settled();
-  writeFileSync(join(home, "pr"), JSON.stringify({ ...pr(), body: `Original\r\n\r\n${video}` }));
+  writeFileSync(join(home, "pr"), JSON.stringify({ ...pr(), body: `Original\r\n\r\n${asset}` }));
   const done = await revisit();
   assert.equal(done.status, "blocked", done.error);
   assert.equal(done.prUrl, first.prUrl);
-  assert.deepEqual(writes(), ["push", "POST head base title body", "PATCH body"]);
+  assert.deepEqual(writes(), ["push", "POST head base title body", "upload", "PATCH body"]);
+});
+
+test("new demo bytes require approval even after first-time consent", async (t) => {
+  const { approve, draft, revisit, file, writes, home } = await setup(t, "first-time");
+  await approve();
+  draft(clip);
+  assert.equal((await revisit()).batch?.phase, "preview");
+  writeFileSync(file, "different video");
+  assert.match((await approve()).error ?? "", /Demo changed/);
+  unlinkSync(file);
+  symlinkSync(join(home, "pr"), file);
+  assert.match((await revisit()).error ?? "", /symlinks/);
+  assert.deepEqual(writes(), ["push", "POST head base title body"]);
+});
+
+test("restart after an upload and rejected edit reuses the confirmed asset", async (t) => {
+  const { approve, draft, revisit, home, cli, id, settled, writes, pr } = await setup(t);
+  await approve();
+  draft(clip);
+  await revisit();
+  writeFileSync(join(home, "pr-reject"), "");
+  const failed = await approve();
+  assert.equal(failed.batch?.publication?.demos?.[0]?.url, asset, failed.error);
+  assert.equal(failed.status, "failed");
+  await cli("stop");
+  unlinkSync(join(home, "pr-reject"));
+  await cli("retry", id);
+  const done = await settled();
+  assert.equal(pr().body, asset, done.error);
+  assert.deepEqual(writes(), ["push", "POST head base title body", "upload", "PATCH body", "PATCH body"]);
+});
+
+test("an unknown upload result stops Retry before another upload or PR write", async (t) => {
+  const { approve, draft, revisit, home, cli, id, settled, writes } = await setup(t);
+  await approve(false);
+  draft(clip);
+  await revisit();
+  writeFileSync(join(home, "pr-lost-upload"), "");
+  assert.equal((await approve()).status, "failed");
+  await cli("retry", id);
+  assert.match((await settled()).error ?? "", /Unconfirmed upload/);
+  assert.deepEqual(writes(), ["push", "upload"]);
 });
 
 test("first-time permission survives restart only after confirmed publication and stops on identity drift", async (t) => {

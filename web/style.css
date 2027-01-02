@@ -92,6 +92,8 @@ label { display: block; margin-top: 6px; }
 label:has(input[type=radio]) { display: inline-block; margin-right: 12px; }
 textarea { display: block; width: 100%; margin-top: 4px; resize: vertical; }
 fieldset p > button { margin-left: 8px; }
+.pr-demo { margin: 12px 0; overflow-wrap: anywhere; }
+.pr-demo img, .pr-demo video { max-width: 100%; max-height: 50vh; }
 .question h3 { margin-bottom: 12px; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--canvas); padding: 12px; border-radius: 6px; }
 code, pre { font: 13px/20px ui-monospace, monospace; }

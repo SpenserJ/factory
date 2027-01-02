@@ -16,6 +16,7 @@ import {
   type Run,
 } from "@factory/shared";
 import { checkPulls } from "./workspace.ts";
+import { demoBytes } from "./demos.ts";
 import { home, host, loadConfig, origin, port, tokenPath } from "@factory/shared/local";
 import { cancelled, show } from "./run.ts";
 import { createGates } from "./gates.ts";
@@ -153,6 +154,27 @@ const server = createServer(async (req, res) => {
     }
     if (method === "GET" && url === "/paused") return send(200, tasks.paused());
     if (method === "GET" && url === "/tasks") return send(200, tasks.list());
+    const preview = url.match(/^\/pr-demo\/([^/]+)\/([^/]+)\/(\d+)\/(\d+)$/);
+    if (method === "GET" && preview) {
+      const run = tasks.run(defined(preview[1]));
+      const demo = run?.batch?.publication?.demos?.[Number(preview[4])];
+      if (
+        !run ||
+        run.runId !== preview[2] ||
+        run.generation !== Number(preview[3]) ||
+        run.batch?.phase !== "preview" ||
+        !demo
+      )
+        return send(409, "Demo preview expired");
+      const bytes = await demoBytes(run, demo);
+      res.writeHead(200, {
+        "Content-Type": demo.type,
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+      });
+      return res.end(bytes);
+    }
     const hunks = url?.match(/^\/review-hunks\/([^/]+)\/([^/]+)\/(\d+)$/);
     if (method === "GET" && hunks) {
       const run = tasks.run(defined(hunks[1]));
