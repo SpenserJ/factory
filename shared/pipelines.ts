@@ -27,11 +27,16 @@ function mergeWait(condition: string) {
 }
 const event = z.enum(["ci-failed", "review-feedback"]);
 export const reactionEvent = z.strictObject({ event, id: text });
-export const reaction = z.strictObject({
+const eventRule = z.strictObject({
   event,
   debounce: z.int().nonnegative().optional(),
-  step,
 });
+const routed = eventRule.extend({ returnLimit: z.int().positive() });
+export const reaction = z.union([
+  eventRule.extend({ step }),
+  routed.extend({ target: name }),
+  routed.extend({ triage: step.omit({ returnLimit: true, onRevisit: true }).extend({ routes }) }),
+]);
 const intervalSeconds = z
   .int()
   .positive()
@@ -203,6 +208,12 @@ export function parseConfig(raw: unknown) {
         }
         const events = item.reactions?.map((r) => r.event) ?? [];
         if (new Set(events).size !== events.length) throw Error(`${id}: duplicate reaction`);
+        for (const rule of item.reactions ?? []) {
+          if ("step" in rule) continue;
+          if (!mergeWait(item.condition)) throw Error(`${id}: routed events require merged or ready-to-merge`);
+          if ("target" in rule && !serial.has(rule.target))
+            throw Error(`${id}: not an earlier serial Step: ${rule.target}`);
+        }
       }
       const steps =
         item.kind === "parallel"
@@ -210,12 +221,15 @@ export function parseConfig(raw: unknown) {
           : item.kind === "step"
             ? [item]
             : item.kind === "wait"
-              ? (item.reactions?.map((r) => r.step) ?? [])
+              ? (item.reactions?.flatMap((r): z.infer<typeof step>[] =>
+                  "step" in r ? [r.step] : "triage" in r ? [r.triage] : [],
+                ) ?? [])
               : [];
       for (const s of steps) {
         if (s.routes) {
-          if (item.kind !== "step") throw Error(`${id}: only serial Steps can declare routes`);
-          if (!s.returnLimit) throw Error(`${id}: ${s.name} routes require a positive returnLimit`);
+          const triage = item.kind === "wait" && item.reactions?.some((r) => "triage" in r && r.triage === s);
+          if (!triage && item.kind !== "step") throw Error(`${id}: only serial Steps can declare routes`);
+          if (!triage && !s.returnLimit) throw Error(`${id}: ${s.name} routes require a positive returnLimit`);
           for (const { target: destination } of Object.values(s.routes))
             if (!serial.has(destination)) throw Error(`${id}: not an earlier serial Step: ${destination}`);
         }
@@ -416,8 +430,13 @@ export function resolveRequest(config: Config, pipeline: string, args: string[],
         pr: item.kind === "wait" && item.pr ? canonical("pr", render(item.pr)) : undefined,
         reactions:
           item.kind === "wait" && mergeWait(item.condition)
-            ? item.reactions?.map((r) => ({ ...r, step: { ...r.step, prompt: render(r.step.prompt) } }))
+            ? item.reactions?.map((r) => {
+                if ("step" in r) return { ...r, step: { ...r.step, prompt: render(r.step.prompt) } };
+                if ("triage" in r) return { ...r, triage: { ...r.triage, prompt: render(r.triage.prompt) } };
+                return r;
+              })
             : undefined,
+        source: item.kind === "wait" && item.reactions?.some((r) => !("step" in r)) ? `wait.${i + 1}` : undefined,
         issue: item.kind === "wait" && item.issue ? params[item.issue] : undefined,
         intervalSeconds: item.kind === "wait" ? item.intervalSeconds : undefined,
       },
@@ -457,6 +476,12 @@ export function resolveRequest(config: Config, pipeline: string, args: string[],
         }));
       });
   const bySource: Record<string, { limit: number; remaining: number }> = {};
+  for (const barrier of [hold, ...remainingHolds]) {
+    for (const rule of barrier?.reactions ?? []) {
+      if ("returnLimit" in rule)
+        bySource[`${barrier?.source}.${rule.event}`] = { limit: rule.returnLimit, remaining: rule.returnLimit };
+    }
+  }
   for (const step of steps ?? []) {
     if (step.routes && step.returnLimit) bySource[step.name] = { limit: step.returnLimit, remaining: step.returnLimit };
   }

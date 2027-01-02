@@ -284,6 +284,11 @@ export function VisitHistory({ run }: { run: Run }) {
   return (
     <section aria-label="Visit history">
       <h3>Visits by Step</h3>
+      {routing.events?.map(({ pr, event, ids, disposition, reason }) => (
+        <p key={`${pr}:${ids.join(",")}:${disposition}`}>
+          {pr} {event} ({ids.join(", ")}): {disposition}. {reason}
+        </p>
+      ))}
       {Object.entries(routing.bySource).map(([source, allowance]) => (
         <p key={source}>
           {source}: {allowance.remaining} of {allowance.limit} automatic returns left

@@ -64,11 +64,18 @@ export type Activation =
   (z.infer<typeof activation> & { scheduledAt?: never }) | (z.infer<typeof scheduled> & { sourceRun?: never });
 const status = z.enum(["running", "waiting", "done", "blocked", "failed", "cancelled", "gate", "wait"]);
 export const returnDetails = z.strictObject({ outcome: text, reason: text, revision: text, evidence: text });
+const workflow = z.strictObject({ id: z.int().positive(), run: z.int().positive() });
+const eventBatch = z.strictObject({
+  event: reactionEvent.shape.event,
+  ids: z.array(z.string()),
+  workflow: workflow.optional(),
+});
 const returnRequest = z.strictObject({
   ...returnDetails.shape,
   source: z.string(),
   destination: z.string(),
   guidance: z.string().optional(),
+  trigger: eventBatch.extend({ pr: z.string() }).optional(),
 });
 const attempt = z.strictObject({
   visit: z
@@ -110,6 +117,7 @@ const runStep = attempt.extend({
       batch: batch.optional(),
       findings: findings.optional(),
       returnRequest: returnDetails.optional(),
+      rerun: text.optional(),
       prUrl: z.url().optional(),
     })
     .optional(),
@@ -140,10 +148,17 @@ const hold = z.strictObject({
   mergeGate: z.string().optional(),
   pr: z.string().optional(),
   reactions: z.array(reaction).optional(),
-  pending: z
-    .array(z.strictObject({ event: reactionEvent.shape.event, ids: z.array(z.string()), due: z.number() }))
+  source: z.string().optional(),
+  pending: z.array(eventBatch.extend({ due: z.number() })).optional(),
+  active: eventBatch.extend({ name: z.string() }).optional(),
+  decision: eventBatch
+    .extend({
+      request: returnDetails.optional(),
+      rerun: text.optional(),
+      handled: text.optional(),
+      interrupted: z.boolean().optional(),
+    })
     .optional(),
-  active: z.strictObject({ event: reactionEvent.shape.event, ids: z.array(z.string()), name: z.string() }).optional(),
   seen: z.array(reactionEvent).optional(),
   intervention: status.optional(),
   issue: z.string().optional(),
@@ -161,6 +176,15 @@ const kickoff = request.omit({ error: true }).extend({
 const allowance = z.strictObject({ limit: z.int().positive(), remaining: z.int().nonnegative() });
 const routing = z.strictObject({
   bySource: z.record(z.string(), allowance),
+  events: z
+    .array(
+      eventBatch.extend({
+        pr: z.string(),
+        disposition: z.enum(["reserved", "rerun", "uncertain", "stale", "handled"]),
+        reason: text,
+      }),
+    )
+    .optional(),
   returns: z.array(returnRequest),
   pending: returnRequest.optional(),
 });

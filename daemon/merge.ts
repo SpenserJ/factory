@@ -50,14 +50,16 @@ export async function mergeState(pr: string | undefined, signal: AbortSignal) {
   return "open";
 }
 
-const query = `query($owner:String!, $repo:String!, $number:Int!, $checks:String, $threads:String, $withThreads:Boolean!) {
+const query = (
+  withWorkflow: boolean,
+) => `query($owner:String!, $repo:String!, $number:Int!, $checks:String, $threads:String, $withThreads:Boolean!) {
   repository(owner:$owner,name:$repo) {
     pullRequest(number:$number) {
       state headRefOid mergeStateStatus reviewDecision isDraft
       commits(last:1) { nodes { commit { oid statusCheckRollup {
         contexts(first:100,after:$checks) {
           totalCount pageInfo { hasNextPage endCursor }
-          nodes { __typename ... on CheckRun { id name status conclusion } ... on StatusContext { id context state } }
+          nodes { __typename ... on CheckRun { id name status conclusion ${withWorkflow ? "checkSuite { workflowRun { databaseId workflow { databaseId } } }" : ""} } ... on StatusContext { id context state } }
         }
       } } } }
       reviewThreads(first:100,after:$threads) @include(if:$withThreads) {
@@ -82,6 +84,16 @@ const check = z.discriminatedUnion("__typename", [
     name: z.string(),
     status: z.string(),
     conclusion: z.string().nullable(),
+    checkSuite: z
+      .object({
+        workflowRun: z
+          .object({
+            databaseId: z.int().positive().nullable(),
+            workflow: z.object({ databaseId: z.int().positive().nullable() }).nullable(),
+          })
+          .nullish(),
+      })
+      .nullish(),
   }),
   z.object({ __typename: z.literal("StatusContext"), id: z.string(), context: z.string(), state: z.string() }),
 ]);
@@ -128,8 +140,9 @@ function collect<T extends { id: string }>(target: Map<string, T>, data: Page<T>
 
 export async function inspectPr(hold: Hold, signal: AbortSignal) {
   const state = await mergeState(hold.pr, signal);
-  const watchCi = hold.reactions?.some((r) => r.event === "ci-failed");
-  if (state !== "open" || (!watchCi && (!hold.mergeGate || hold.active || hold.pending?.length))) return state;
+  const watchCi = hold.reactions?.find((r) => r.event === "ci-failed");
+  if (state !== "open" || (!watchCi && !hold.source && (!hold.mergeGate || hold.active || hold.pending?.length)))
+    return state;
   const [owner, repo, number] = defined(hold.pr).split(/[/#]/);
   const checks = new Map<string, z.infer<typeof check>>();
   const threads = new Map<string, z.infer<typeof thread>>();
@@ -141,7 +154,7 @@ export async function inspectPr(hold: Hold, signal: AbortSignal) {
     const args = [
       "graphql",
       "-f",
-      `query=${query}`,
+      `query=${query(!!watchCi && "triage" in watchCi)}`,
       "-f",
       `owner=${owner}`,
       "-f",
@@ -174,6 +187,7 @@ export async function inspectPr(hold: Hold, signal: AbortSignal) {
 
   const blockers: string[] = [];
   const ciFailures: string[] = [];
+  const workflows = new Map<string, { id: number; run: number }>();
   const recordFailure = (id: string) => ciFailures.push(`${sha}:${id}`);
   if (pull.isDraft) blockers.push("Draft PR");
   if (pull.mergeStateStatus !== "CLEAN") blockers.push(`Merge status: ${pull.mergeStateStatus}`);
@@ -185,12 +199,17 @@ export async function inspectPr(hold: Hold, signal: AbortSignal) {
       if (item.state === "FAILURE" || item.state === "ERROR") recordFailure(item.id);
     } else if (item.status !== "COMPLETED" || !["SUCCESS", "NEUTRAL", "SKIPPED"].includes(item.conclusion ?? "")) {
       blockers.push(`${item.name}: ${item.status === "COMPLETED" ? (item.conclusion ?? "UNKNOWN") : item.status}`);
-      if (item.status === "COMPLETED" && (item.conclusion === "FAILURE" || item.conclusion === "TIMED_OUT"))
+      if (item.status === "COMPLETED" && (item.conclusion === "FAILURE" || item.conclusion === "TIMED_OUT")) {
         recordFailure(item.id);
+        const run = item.checkSuite?.workflowRun;
+        if (run?.databaseId && run.workflow?.databaseId)
+          workflows.set(`${sha}:${item.id}`, { id: run.workflow.databaseId, run: run.databaseId });
+      }
     }
   }
   return {
     ciFailures,
+    workflows,
     blockers,
     readiness: {
       sha,
@@ -203,14 +222,22 @@ export async function inspectPr(hold: Hold, signal: AbortSignal) {
   };
 }
 
-export function collectFailures(hold: Hold, failures: string[]) {
+export function collectFailures(hold: Hold, failures: string[], workflows: Map<string, { id: number; run: number }>) {
   const current = new Set(failures);
+  const rule = defined(hold.reactions?.find((r) => r.event === "ci-failed"));
+  const stale: string[] = [];
   const pending = hold.pending
-    ?.map((group) =>
-      group.event === "ci-failed" ? { ...group, ids: group.ids.filter((id) => current.has(id)) } : group,
-    )
+    ?.map((group) => {
+      if (group.event !== "ci-failed") return group;
+      if (!("step" in rule)) stale.push(...group.ids.filter((id) => !current.has(id)));
+      return { ...group, ids: group.ids.filter((id) => current.has(id)) };
+    })
     .filter((group) => group.ids.length);
-  return enqueueGroup({ ...hold, pending }, "ci-failed", failures);
+  let next: Hold = { ...hold, pending };
+  if ("triage" in rule) {
+    for (const id of failures) next = enqueueGroup(next, "ci-failed", [id], workflows.get(id));
+  } else next = enqueueGroup(next, "ci-failed", failures);
+  return { hold: next, stale };
 }
 
 export async function squash(pr: string, sha: string, signal: AbortSignal) {
@@ -222,20 +249,47 @@ export async function squash(pr: string, sha: string, signal: AbortSignal) {
   );
 }
 
+export async function firstAttempt(
+  pr: string,
+  workflow: { id: number; run: number },
+  sha: string,
+  signal: AbortSignal,
+) {
+  const [repo] = pr.split("#");
+  const run = await github([`repos/${repo}/actions/runs/${workflow.run}`], signal);
+  return (
+    run?.id === workflow.run &&
+    run.workflow_id === workflow.id &&
+    run.head_sha === sha &&
+    run.run_attempt === 1 &&
+    run.status === "completed" &&
+    ["failure", "timed_out"].includes(run.conclusion)
+  );
+}
+
+export async function rerunFailed(pr: string, run: number, signal: AbortSignal) {
+  const [repo] = pr.split("#");
+  await execute(
+    "gh",
+    ["api", "--hostname", "github.com", "--method", "POST", `repos/${repo}/actions/runs/${run}/rerun-failed-jobs`],
+    { signal, timeout: 30000 },
+  );
+}
+
 export function enqueue(hold: Hold, event: Event) {
   return enqueueGroup(hold, event.event, [event.id]);
 }
 
-export function enqueueGroup(hold: Hold, event: Event["event"], ids: string[]) {
+export function enqueueGroup(hold: Hold, event: Event["event"], ids: string[], workflow?: { id: number; run: number }) {
   const rule = hold.reactions?.find((r) => r.event === event);
   if (!rule) throw Error("Reaction not configured");
   const seen = new Set(hold.seen?.filter((e) => e.event === event).map((e) => e.id));
   const fresh = ids.filter((id) => !seen.has(id));
   if (!fresh.length) return hold;
   const pending = structuredClone(hold.pending ?? []);
-  let group = pending.find((p) => p.event === event);
+  let group = pending.find((p) => p.event === event && p.workflow?.id === workflow?.id);
   if (!group) {
-    group = { event, ids: [], due: 0 };
+    group = { event, ids: [], due: 0, workflow };
     pending.push(group);
   }
   group.ids.push(...fresh);
@@ -247,12 +301,11 @@ export function dispatch(run: Run, hold: Hold) {
   const group = hold.pending?.find((p) => p.due <= Date.now());
   if (!group) return;
   const rule = defined(hold.reactions?.find((r) => r.event === group.event));
+  const base = "step" in rule ? rule.step.name : "triage" in rule ? rule.triage.name : rule.event;
   const number =
     1 +
-    [...run.steps, ...(run.retired ?? [])].filter(
-      (s) => s.name.startsWith(`${rule.step.name}.`) && /\.\d+$/.test(s.name),
-    ).length;
-  const name = `${rule.step.name}.${number}`;
-  const active = { name, event: group.event, ids: group.ids };
+    [...run.steps, ...(run.retired ?? [])].filter((s) => s.name.startsWith(`${base}.`) && /\.\d+$/.test(s.name)).length;
+  const name = `${base}.${number}`;
+  const active = { name, event: group.event, ids: group.ids, workflow: group.workflow };
   return { ...run, step: name, hold: { ...hold, active, pending: defined(hold.pending).filter((p) => p !== group) } };
 }

@@ -17,7 +17,7 @@ const completion = z.strictObject({
   decisions: nonempty.describe("Decisions and why, in Markdown. Use None if empty."),
   openItems: nonempty.describe("Outstanding concerns or next actions. Use None if empty."),
 });
-type Submission = z.infer<typeof completion> & Partial<z.infer<typeof results>> & { prUrl?: string };
+type Submission = z.infer<typeof completion> & Partial<z.infer<typeof results>> & { prUrl?: string; rerun?: boolean };
 type Return = z.infer<typeof returnDetails>;
 export type Completion = Submission | Return;
 
@@ -47,18 +47,29 @@ export function canReportPrUrl(step: RunStep) {
 export function completionTools(
   step: RunStep,
   accept: (submission: Completion, checkActive: () => void) => Promise<void>,
+  triage?: "ci-failed" | "review-feedback",
 ) {
   const posting = step.batch?.phase === "posting";
-  const complete = posting
-    ? completion.extend(results.shape)
-    : !canReportPrUrl(step)
-      ? completion
-      : completion.extend({
-          prUrl: z
-            .url()
+  const complete =
+    triage === "ci-failed"
+      ? completion.extend({
+          rerun: z
+            .literal(true)
             .optional()
-            .describe("Only for an explicitly authorized PR action. Include the URL in produced too."),
-        });
+            .describe("Request a daemon rerun for a likely transient failure. Explain in decisions."),
+        })
+      : triage
+        ? completion
+        : posting
+          ? completion.extend(results.shape)
+          : !canReportPrUrl(step)
+            ? completion
+            : completion.extend({
+                prUrl: z
+                  .url()
+                  .optional()
+                  .describe("Only for an explicitly authorized PR action. Include the URL in produced too."),
+              });
   const tools = [
     {
       name: "complete_step",

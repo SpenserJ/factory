@@ -117,7 +117,10 @@ export function move(
     barrier.after -= removed.filter((index) => index < original.after).length;
     const active = barrier.active;
     if (active && active.name !== action.destination) {
-      barrier.pending = [{ event: active.event, ids: active.ids, due: 0 }, ...(barrier.pending ?? [])];
+      barrier.pending = [
+        { event: active.event, ids: active.ids, workflow: active.workflow, due: 0 },
+        ...(barrier.pending ?? []),
+      ];
       barrier.active = undefined;
     }
     barrier.intervention = undefined;
@@ -191,7 +194,7 @@ export function route(run: Run, request: ReturnRequest, guidance?: string): Run 
   const returns = [...routing.returns, { ...request, guidance }];
   const bySource = { ...routing.bySource };
   if (guidance === undefined) bySource[request.source] = { ...allowance, remaining: allowance.remaining - 1 };
-  next.routing = { bySource, returns };
+  next.routing = { bySource, returns, events: routing.events };
   for (const step of next.steps) {
     if (step.status !== "pending") continue;
     step.recovery = undefined;
