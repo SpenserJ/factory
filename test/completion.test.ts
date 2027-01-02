@@ -6,13 +6,14 @@ import { test } from "vitest";
 import { fixture } from "./fixture.ts";
 
 test("missing MCP discovery fails explicitly; Retry accepts only identical repeats", async (t) => {
-  const { read, cli, adopt } = fixture(t, "process");
+  const { read, cli, adopt, env } = fixture(t, "process");
+  env.NODE_OPTIONS = `--import=${new URL("./expire-discovery.mjs", import.meta.url).href}`;
   const { workspace } = adopt();
   writeFileSync(join(workspace, "skip-mcp"), "");
   const { id } = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout);
-  await waitFor(async () => assert.match((await read("show", id)).error, /Factory MCP setup failed/), {
-    timeout: 15000,
-  });
+  await waitFor(async () =>
+    assert.match((await read("show", id)).error, /Factory MCP setup failed: Copilot did not discover completion tools/),
+  );
   const failed = await read("show", id);
   assert.ok(!existsSync(join(workspace, failed.folder, failed.step, "HANDOFF.md.received")));
   renameSync(join(workspace, "skip-mcp"), join(workspace, "finish"));

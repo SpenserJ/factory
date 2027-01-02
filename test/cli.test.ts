@@ -8,6 +8,7 @@ import { fixture, preview } from "./fixture.ts";
 
 test("preview help leaves startup to serve and first open seeds only once", { timeout: 30000 }, async (t) => {
   const { cli, cwd, script, env } = preview(t);
+  env.FACTORY_UI = "test";
   await cli("--help");
   assert.ok(!existsSync(join(cwd, ".factory-dev/token")));
   const child = spawn(process.execPath, [script, "serve"], { cwd, env, signal: t.signal });
@@ -21,7 +22,7 @@ test("preview help leaves startup to serve and first open seeds only once", { ti
   const [task] = JSON.parse((await cli("list")).stdout);
   assert.equal(task.params.issue, "example/app#1");
   await cli("remove", task.id);
-  const other = fixture(t, "process");
+  const other = fixture(t);
   const { workspace } = other.adopt();
   const { id, sessionId } = JSON.parse((await other.cli("queue", "dev", "app#2", "--workspace", workspace)).stdout);
   assert.ok(sessionId);
