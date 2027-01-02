@@ -57,6 +57,7 @@ export {
   recoverInputs,
   restoreRun,
   returnDetails,
+  feedbackPlans,
   runView,
   serializeRun,
   scheduled,

@@ -18,6 +18,125 @@ const ci = {
   },
 };
 const code = { outcome: "code", reason: "Rounding regression", revision: head, evidence: "Expected 50 cents, got 49" };
+const description = { outcome: "description", instructions: "Explain rounding in the PR" };
+const fix = { outcome: "code", instructions: "Round half up" };
+const reply = { id: "comment:1", decision: "Disagree", responsePlan: "Explain the existing guarantee", requests: [] };
+
+function feedbackSetup(t: TestContext) {
+  const context = setup(t);
+  const { configure, wait, path } = context;
+  const routes = { description: { target: "pr", description: "Edit PR text" }, ...ci.triage.routes };
+  const feedback = { event: direct.event, returnLimit: 1, triage: { ...ci.triage, routes } };
+  configure({
+    dev: {
+      ...dev,
+      items: [
+        { ...dev.items[0], onRevisit: "fresh" },
+        { kind: "step", name: "check", prompt: "/check", routes: ci.triage.routes, returnLimit: 1 },
+        { kind: "step", name: "pr", prompt: "/describe" },
+        { ...wait, reactions: [feedback] },
+      ],
+    },
+  });
+  function comments(...ids: number[]) {
+    writeFileSync(path("general"), JSON.stringify([ids.map((id) => ({ id, body: `Feedback ${id}` }))]));
+  }
+  return { ...context, comments };
+}
+
+test("mixed feedback survives restart and another return, with private notes delivered in forward order", async (t) => {
+  const { queue, until, path, workspace, comments, time, put, cli } = feedbackSetup(t);
+  const { id } = await queue("app#1");
+  await until(id, (r) => !!r.poll);
+  put("report", {
+    plans: [
+      reply,
+      { id: "comment:2", decision: "Accept", responsePlan: "Confirm both changes", requests: [description, fix] },
+    ],
+  });
+  put("hold-accepted", true);
+  comments(1, 2);
+  time(60);
+  await until(id, () => existsSync(join(workspace, "accepted")));
+  await cli("stop");
+  renameSync(join(workspace, "hold-accepted"), join(workspace, "release"));
+  renameSync(join(workspace, "finish"), join(workspace, "pause"));
+  put("outcome-check", code);
+  const started = await until(id, (r) => r.step === "implement" && "output" in r && r.output === "Working now");
+  assert.match(started.steps[0]?.prompt ?? "", /Round half up/);
+  assert.doesNotMatch(started.steps[0]?.prompt ?? "", /comment:1|Explain rounding|Confirm both changes/);
+  assert.equal(started.routing?.returns.length, 1);
+  assert.equal(started.routing?.returns[0]?.destination, "implement");
+  assert.match(started.routing?.returns[0]?.evidence ?? "", /: comment:2$/);
+  assert.deepEqual(started.routing?.returns[0]?.trigger?.ids, ["comment:1", "comment:2"]);
+  assert.match(started.routing?.feedback?.[0]?.reason ?? "", /implement, pr/);
+  assert.equal(started.routing?.bySource["wait.4.review-feedback"]?.remaining, 0);
+  comments(1, 2, 3);
+  put("report", {
+    plans: [{ ...reply, id: "comment:3", noReply: true, decision: "Duplicate", responsePlan: "No reply needed" }],
+  });
+  renameSync(join(workspace, "pause"), join(workspace, "finish"));
+  const done = await until(id, (r) => r.routing?.feedback?.length === 2 && !!r.poll);
+  assert.deepEqual(
+    done.routing?.returns.map((r) => r.source),
+    ["wait.4.review-feedback", "check"],
+  );
+  assert.deepEqual(
+    done.routing?.feedback?.flatMap((b) => b.items.map((i) => [i.id, i.state])),
+    [
+      ["comment:1", "ready-for-response"],
+      ["comment:2", "awaiting-publication"],
+      ["comment:3", "no-reply"],
+    ],
+  );
+  assert.doesNotMatch(done.steps[1]?.prompt ?? "", /Round half up|Explain rounding|Confirm both changes/);
+  assert.match(done.steps[2]?.prompt ?? "", /Explain rounding in the PR/);
+  assert.doesNotMatch(done.steps[2]?.prompt ?? "", /Round half up|Confirm both changes/);
+  assert.deepEqual(
+    done.routing?.feedback?.[0]?.items[1]?.requests.map((r) => r.delivered),
+    [true, true],
+  );
+  assert.ok(!existsSync(path("writes")));
+});
+
+test("feedback triage rejects incomplete, duplicate and undeclared plans before charging a return", async (t) => {
+  const { queue, until, comments, cli, put } = feedbackSetup(t);
+  comments(1, 2);
+  put("report", { plans: [reply] });
+  const { id } = await queue("app#1");
+  const failed = () => until(id, (r) => r.status === "failed");
+  assert.match((await failed()).error ?? "", /Missing plans: comment:2/);
+  put("report", { plans: [reply, reply] });
+  await cli("retry", id);
+  assert.match((await failed()).error ?? "", /duplicate decision/);
+  put("report", { plans: [reply, { ...reply, id: "comment:2", requests: [fix, fix] }] });
+  await cli("retry", id);
+  assert.match((await failed()).error ?? "", /Duplicate outcome for comment:2: code/);
+  put("report", { plans: [reply, { ...reply, id: "comment:2", requests: [{ ...fix, outcome: "other" }] }] });
+  await cli("retry", id);
+  const rejected = await failed();
+  assert.match(rejected.error ?? "", /Undeclared outcome/);
+  assert.equal(rejected.routing?.returns.length, 0);
+  assert.equal(rejected.routing?.feedback, undefined);
+});
+
+for (const edit of [true, false]) {
+  test(`${edit ? "description" : "reply"}-only feedback never revisits implementation`, async (t) => {
+    const { queue, until, comments, path, put } = feedbackSetup(t);
+    comments(1);
+    put("report", { plans: [edit ? { ...reply, decision: "Accept", requests: [description] } : reply] });
+    const { id } = await queue("app#1");
+    const done = await until(id, (r) => !!r.routing?.feedback?.length && !!r.poll);
+    assert.deepEqual(
+      done.routing?.returns.map((r) => r.destination),
+      edit ? ["pr"] : [],
+    );
+    assert.equal(done.steps[0]?.attempts.length, 0);
+    assert.equal(done.routing?.feedback?.[0]?.items[0]?.state, edit ? "awaiting-publication" : "ready-for-response");
+    if (edit) assert.match(done.steps[2]?.prompt ?? "", /Explain rounding in the PR/);
+    assert.ok(!existsSync(path("writes")));
+  });
+}
 
 test("Wait rules require one behavior, positive event limits and earlier serial targets", () => {
   const parse = (...reactions: unknown[]) =>

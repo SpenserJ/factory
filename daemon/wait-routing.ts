@@ -6,6 +6,48 @@ type Hold = NonNullable<Run["hold"]>;
 type Decision = NonNullable<Hold["decision"]>;
 type Inspection = Exclude<Awaited<ReturnType<typeof inspectPr>>, string>;
 type History = NonNullable<NonNullable<Run["routing"]>["events"]>[number];
+type FeedbackBatch = NonNullable<NonNullable<Run["routing"]>["feedback"]>[number];
+
+function routeFeedback(run: Run, plans: NonNullable<Decision["plans"]>, revision: string) {
+  const hold = defined(run.hold);
+  const routing = defined(run.routing);
+  const event = "review-feedback";
+  const source = `${defined(hold.source)}.${event}`;
+  const pr = defined(hold.pr);
+  const rule = hold.reactions?.find((r) => r.event === event);
+  if (!rule || !("triage" in rule)) throw Error("Missing feedback triage routes");
+  const items: FeedbackBatch["items"] = plans.map((item) => ({
+    ...item,
+    state: item.noReply ? "no-reply" : item.requests.length ? "awaiting-publication" : "ready-for-response",
+    requests: item.requests.map((request) => ({
+      ...request,
+      destination: defined(rule.triage.routes[request.outcome]).target,
+      delivered: false,
+    })),
+  }));
+  const requests = items.flatMap((item) => item.requests);
+  const targets = new Set(requests.map((request) => request.destination));
+  const ordered = run.steps.map((step) => step.name).filter((name) => targets.has(name));
+  const first = ordered[0];
+  const reason = first
+    ? `Return to ${first}, the earliest required Step for ${ordered.join(", ")}.`
+    : "No changes requested. Prepare pending replies without a return.";
+  const batch = { source, pr, revision, reason, items };
+  const next = { ...run, routing: { ...routing, feedback: [...(routing.feedback ?? []), batch] } };
+  if (!first) return next;
+  const evidenceIds = items
+    .filter((item) => item.requests.some((request) => request.destination === first))
+    .map((item) => item.id);
+  return route(next, {
+    source,
+    destination: first,
+    outcome: defined(requests.find((request) => request.destination === first)).outcome,
+    reason,
+    revision,
+    evidence: `${pr}: ${evidenceIds.join(", ")}`,
+    trigger: { event, ids: items.map((item) => item.id), pr },
+  });
+}
 
 export function isObsolete(batch: Decision, state: Inspection | string) {
   return (
@@ -69,6 +111,7 @@ export async function applyEvent(
   const sha = inspection.readiness.sha;
   if (batch.interrupted || isObsolete(batch, inspection))
     return discardFailure(next, batch, inspection.ciFailures, "The head or failing checks changed during triage.");
+  if (batch.plans) return routeFeedback(next, batch.plans, sha);
   if (rerun && workflow) {
     const attempt =
       priorReruns(run, batch).length || !ids.every((id) => inspection.workflows.get(id)?.run === workflow.run)
