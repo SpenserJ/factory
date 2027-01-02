@@ -25,6 +25,10 @@ test("loopback works without a connected LAN and rejects cross-origin requests",
   const response = await fetch(local, { redirect: "manual" });
   assert.equal(response.status, 200);
   assert.equal(response.headers.has("set-cookie"), false);
+  const localhost = `http://localhost:${new URL(local).port}`;
+  assert.equal((await fetch(localhost)).status, 200);
+  assert.equal((await fetch(`${localhost}/tasks`, { headers: { origin: localhost } })).status, 200);
+  assert.equal((await fetch(localhost, { headers: { origin: new URL(local).origin } })).status, 403);
   assert.equal((await fetch(local, { headers: { origin: "http://192.0.2.1" } })).status, 403);
   assert.equal((await fetch(`${local}stop`, { method: "POST" })).status, 404);
   assert.equal((await fetch(`${local}tasks`)).status, 200);

@@ -108,7 +108,10 @@ const server = createServer(async (req, res) => {
   }
   const { headers, method, url = "" } = req;
   const { localAddress, remoteAddress } = req.socket;
-  const local = localAddress === "127.0.0.1" && remoteAddress === "127.0.0.1" && headers.host === host;
+  const local =
+    localAddress === "127.0.0.1" &&
+    remoteAddress === "127.0.0.1" &&
+    (headers.host === host || headers.host === `localhost:${port}`);
   if (!local && !lan?.accepts(localAddress, remoteAddress, headers.host)) return send(403, "Forbidden");
   if (headers.origin !== undefined && headers.origin !== `http://${headers.host}`) return send(403, "Forbidden");
   const cli = local && headers.authorization === `Bearer ${token}`;
