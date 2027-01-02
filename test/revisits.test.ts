@@ -3,7 +3,6 @@ import { existsSync, mkdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSy
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { parseConfig, restoreRun, type Run } from "../shared/index.ts";
-import { browserContext } from "./browser.ts";
 import { dev, fixture } from "./fixture.ts";
 
 const check = {
@@ -369,16 +368,13 @@ test("sources returning to implement spend independent limits; monitor outcomes 
   await cli("stop");
   configure({});
   put("outcome-monitor", retest);
-  const page = await (await browserContext(t)).newPage();
-  page.setDefaultTimeout(8000);
-  await page.goto((await cli("open", "--print")).stdout.trim());
-  await page.getByText("Run 1: blocked").click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("Optional guidance").fill("use cents");
-  const response = page.waitForResponse("**/recover/**");
-  await dialog.getByRole("button", { name: "Allow one extra visit" }).click();
-  const result = await response;
-  assert.ok(result.ok(), await result.text());
+  const restored = await until("blocked");
+  await request("POST", `/recover/${id}`, {
+    action: "extra",
+    runId: restored.runId,
+    updatedAt: restored.updatedAt,
+    note: "use cents",
+  });
   const again = await until("blocked");
   assert.equal(again.routing?.returns.length, 3);
   assert.deepEqual(again.routing?.bySource, paused.routing.bySource);
@@ -392,16 +388,6 @@ test("sources returning to implement spend independent limits; monitor outcomes 
     }),
     /changed/,
   );
-  if (!(await dialog.count())) await page.getByText("Run 1: blocked").click();
-  await dialog
-    .getByText(/Return limit reached for monitor: 0 automatic/)
-    .first()
-    .waitFor();
-  const history = dialog.getByRole("region", { name: "Visit history" });
-  assert.equal(await history.getByText("later", { exact: true }).count(), 0);
-  await history.getByText("check", { exact: true }).click();
-  await history.getByText("check: 2 of 3 automatic returns left").waitFor();
-  await history.getByText(/Return 3 from monitor at r2: missing assertion.*check totals use cents/).waitFor();
-  await dialog.getByRole("button", { name: "Cancel Run" }).click();
+  await cli("cancel", id);
   await until("cancelled");
 });

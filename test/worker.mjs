@@ -7,6 +7,7 @@ import { PassThrough } from "node:stream";
 import { randomUUID } from "node:crypto";
 import { simulate } from "./copilot.mjs";
 import { promisify } from "node:util";
+import { join } from "node:path";
 import { github } from "./trigger-github.mjs";
 import { workspaces } from "./workspaces.mjs";
 
@@ -19,6 +20,7 @@ childProcess.execFile = Object.assign((...args) => original(...args), {
       options.signal?.throwIfAborted();
       return { stdout: workspaces(args, options.env, options.cwd) };
     }
+    if (["gh", "acli", "workspaces"].includes(command)) command = join(process.env.FACTORY_HOME, command);
     return execute(command, args, options);
   },
 });
@@ -66,7 +68,8 @@ if (!workerData?.reuse) {
   const sleep = timers.setTimeout;
   parentPort.on("message", async ({ env, clock }) => {
     generation++;
-    process.env = env;
+    for (const key of Object.keys(process.env)) if (!(key in env)) delete process.env[key];
+    Object.assign(process.env, env);
     const timed = Atomics.load(clock, 0) !== 0n;
     Date.now = timed ? () => Number(Atomics.load(clock, 0)) : now;
     timers.setTimeout = timed ? (ms, ...args) => sleep(Math.min(ms, 20), ...args) : sleep;

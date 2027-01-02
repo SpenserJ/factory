@@ -1,0 +1,5 @@
+#!/bin/sh
+unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
+export GIT_ALLOW_PROTOCOL=file
+export PATH="$PWD/test/bin:$PATH"
+exec "$@"

@@ -56,7 +56,7 @@ export async function withDaemon<T>(use: (daemon: Daemon) => Promise<T>, pipelin
 }
 
 function daemonFixture(home: string, pipelines: object) {
-  const { configure, suite, adopt, env } = simulated(home, { HOME: home, FACTORY_UI: "test" });
+  const { configure, suite, adopt, env } = simulated(home);
   configure(pipelines);
   suite();
   async function request(method: string, path: string, body?: object, status = 200) {

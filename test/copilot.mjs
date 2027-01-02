@@ -143,7 +143,8 @@ export async function simulate(cwd, args, input, output, id, signal) {
       send({ id, result: {} });
     } else if (method === "session/new") {
       assert.equal(params.cwd, cwd);
-      if (existsSync("other/lib/pin")) execFileSync("workspaces", ["add", "other/extra"], { cwd });
+      if (existsSync("other/lib/pin"))
+        execFileSync(resolve(process.env.FACTORY_HOME, "workspaces"), ["add", "other/extra"], { cwd });
       if (!existsSync("skip-mcp")) mcp = await connect(params.mcpServers);
       if (existsSync("hold-next")) {
         writeFileSync("starting-next", "");

@@ -77,6 +77,7 @@ export function fixture(t: TestContext, mode: "worker" | "process" = "worker") {
     const daemon =
       idle ??
       new Worker(new URL("./worker.mjs", import.meta.url), {
+        env: instance.env,
         workerData: { reuse: true },
         stdout: true,
         execArgv: [],
@@ -185,16 +186,31 @@ esac
 export function preview(t: TestContext) {
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), "factory-checkout-")));
   const script = fileURLToPath(new URL("dev.ts", import.meta.url));
-  const cli = (...args: string[]) => promisify(execFile)(process.execPath, [script, ...args], { cwd, timeout: 15000 });
+  const env = offline(cwd);
+  const cli = (...args: string[]) =>
+    promisify(execFile)(process.execPath, [script, ...args], { cwd, env, timeout: 15000 });
   t.after(async () => {
     await cli("stop");
     rmSync(cwd, { recursive: true });
   });
-  return { cli, cwd, script };
+  return { cli, cwd, script, env };
 }
 
-export function simulated(home: string, base: NodeJS.ProcessEnv = process.env) {
-  const env = { ...base, FACTORY_HOME: home, PATH: `${home}:${process.env.PATH}` };
+function offline(home: string): NodeJS.ProcessEnv {
+  const guard = fileURLToPath(new URL("./bin", import.meta.url));
+  return {
+    HOME: home,
+    GH_CONFIG_DIR: join(home, ".gh"),
+    GIT_ALLOW_PROTOCOL: "file",
+    GIT_CONFIG_NOSYSTEM: "1",
+    PATH: `${home}:${guard}:${process.env.PATH}`,
+    ...(process.env.NODE_COMPILE_CACHE && { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE }),
+    ...(process.env.TZ && { TZ: process.env.TZ }),
+  };
+}
+
+export function simulated(home: string) {
+  const env: NodeJS.ProcessEnv = { ...offline(home), FACTORY_HOME: home, FACTORY_UI: "test" };
   const script = fileURLToPath(new URL("../cli/main.ts", import.meta.url));
   const cli = (...args: string[]) => promisify(execFile)(process.execPath, [script, ...args], { env, timeout: 8000 });
   function configure(pipelines: object, snippets = {}, defaultModel?: string, triggers = {}) {
@@ -215,7 +231,7 @@ export function simulated(home: string, base: NodeJS.ProcessEnv = process.env) {
     copyFileSync(new URL("copilot.mjs", import.meta.url), executable);
     chmodSync(executable, 0o700);
     const cwd = join(workspace, "example/app");
-    const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+    const git = (...args: string[]) => execFileSync("git", args, { cwd, env, encoding: "utf8" }).trim();
     if (!existsSync(cwd)) {
       mkdirSync(cwd, { recursive: true });
       git("init", "-q");

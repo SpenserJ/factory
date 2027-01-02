@@ -223,6 +223,53 @@ test("Task detail previews a move during a Question and hides recovery after suc
   expect(screen.queryByRole("button", { name: "Restart Step" })).toBeNull();
 });
 
+test("an exhausted Step offers one extra visit and shows the other Step's remaining returns", async () => {
+  const pending = {
+    source: "monitor",
+    destination: "check",
+    revision: "r2",
+    reason: "missing assertion",
+    evidence: "check totals",
+  };
+  const run = {
+    ...running,
+    status: "blocked",
+    step: "monitor",
+    updatedAt: at(4),
+    pulls: [],
+    remainingHolds: [],
+    routing: {
+      pending,
+      bySource: { check: { limit: 3, remaining: 2 }, monitor: { limit: 1, remaining: 0 } },
+      returns: [{ ...pending, guidance: "use cents" }],
+    },
+    steps: [
+      { ...implement, name: "check", status: "done", visit: { returnNumber: 1, continuity: "resume" } },
+      { ...implement, name: "monitor", status: "blocked" },
+      { name: "later", status: "pending", attempts: [] },
+    ],
+  };
+  const submit = vi.fn((_body?: string) => Response.json({}));
+  const { user, posts } = await queue([run], undefined, submit, run);
+  await user.click(screen.getByText("Run 1: blocked"));
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByText(/Return limit reached for monitor: 0 automatic/)).toBeDefined();
+  const history = within(dialog.getByRole("region", { name: "Visit history" }));
+  expect(history.queryByText("later")).toBeNull();
+  await user.click(history.getByText("check"));
+  expect(history.getByText("check: 2 of 3 automatic returns left")).toBeDefined();
+  expect(history.getByText(/Return 1 from monitor at r2: missing assertion.*check totals use cents/)).toBeDefined();
+  await user.type(dialog.getByLabelText("Optional guidance"), "retry");
+  await user.click(dialog.getByRole("button", { name: "Allow one extra visit" }));
+  expect(posts).toEqual(["/recover/dev"]);
+  expect(JSON.parse(submit.mock.calls[0]![0]!)).toEqual({
+    action: "extra",
+    runId: run.runId,
+    updatedAt: run.updatedAt,
+    note: "retry",
+  });
+});
+
 test("Cancel Run leaves one Task with read-only history after re-queue", async () => {
   const cancelled = { ...running, status: "cancelled" };
   const tasks: unknown[] = [running];
