@@ -75,11 +75,10 @@ Add this definition under `pipelines` in `config.json`. It runs locally without 
     "params": { "goal": { "type": "string" } },
     "repos": ["example/app"],
     "brief": "{{.goal}}",
-    "returnLimit": 2,
     "items": [
       { "kind": "step", "name": "implement", "prompt": "Implement the requested change locally." },
-      { "kind": "step", "name": "check", "prompt": "Run the tests.", "routes": { "changes": { "target": "implement", "description": "Request a fix for a reproducible defect." } } },
-      { "kind": "step", "name": "inspect", "prompt": "Inspect the result and test coverage.", "routes": {
+      { "kind": "step", "name": "check", "prompt": "Run the tests.", "returnLimit": 3, "routes": { "changes": { "target": "implement", "description": "Request a fix for a reproducible defect." } } },
+      { "kind": "step", "name": "inspect", "prompt": "Inspect the result and test coverage.", "returnLimit": 5, "routes": {
         "changes": { "target": "implement", "description": "Request a code change." },
         "retest": { "target": "check", "description": "Repeat verification when evidence is insufficient." }
       }, "onRevisit": "fresh" }
@@ -88,7 +87,7 @@ Add this definition under `pipelines` in `config.json`. It runs locally without 
 }
 ```
 
-Replace `example/app` with your repository. Queue with `pnpm factory queue local 'Round line items before summing' --workspace /absolute/path/to/checkout`. Step names must be unique, including case variants. Route keys and targets use Step-name syntax. A route connects a serial Step to an earlier serial Step, never a Gate, Wait, Reaction or individual parallel reviewer. A routed Pipeline needs one positive integer `returnLimit` shared by all sources and outcomes.
+Replace `example/app` with your repository. Queue with `pnpm factory queue local 'Round line items before summing' --workspace /absolute/path/to/checkout`. Step names must be unique, including case variants. Route keys and targets use Step-name syntax. A route connects a serial Step to an earlier serial Step, never a Gate, Wait, Reaction or individual parallel reviewer. Each Step with `routes` needs a positive integer `returnLimit`. A Pipeline-level `returnLimit` is ignored.
 
 Replace string route values in configuration with objects containing `target` and a nonblank `description` before kickoff. Saved Runs with string routes retain their targets and get descriptions based on the outcome names.
 
@@ -109,9 +108,9 @@ This example now runs `implement`, `check`, then `inspect`. The factory records 
 
 First visits start normally. On the way forward each revisited Step resumes **its own** Session unless it sets `onRevisit: "fresh"`. A failed resume stops the Run. **Retry** tries that Session again; **Start fresh** explicitly starts another with permitted history and the same addressed feedback. A manual rewind keeps the routed evidence for its destination and honors the human's Session choice. `skipHandoffs` and reviewer isolation still apply.
 
-Each automatic backward move costs one, even when different routes alternate. First visits, forward progress, retries, manual moves and daemon restarts cost nothing. With the example limit, a third request pauses before moving. Inspect the evidence and attempts in the Task, then **Cancel Run** or **Allow one extra visit** with optional guidance. This authorizes only that return. The next request pauses again.
+Each automatic backward move costs the requesting Step one return for this Run. `check` can return to `implement` three times. `inspect` gets five returns total across `changes` and `retest`, even if `check` has used all three. First visits, forward progress, retries, manual moves and daemon restarts cost nothing. A fourth request from `check` pauses before moving. Inspect the evidence and attempts in the Task, then **Cancel Run** or **Allow one extra visit** with optional guidance. This authorizes only that return. The next request from `check` pauses again.
 
-Open **Visits by Step** in the Task or run `pnpm factory show <id>`. `routing.remaining` is the automatic allowance, `routing.pending` is the request awaiting a decision, and `routing.returns` records the moves in order. Each Step has its current Session and earlier `attempts`. A routed `visit.returnNumber` refers to the corresponding return, starting at 1. `visit.continuity` distinguishes a requested resume, a successful resume and a fresh Session.
+Open **Visits by Step** in the Task or run `pnpm factory show <id>`. `routing.bySource` lists each requesting Step's `limit` and `remaining` allowance, `routing.pending` is the request awaiting a decision, and `routing.returns` records the moves in order. Each Step has its current Session and earlier `attempts`. A routed `visit.returnNumber` refers to the corresponding return, starting at 1. `visit.continuity` distinguishes a requested resume, a successful resume and a fresh Session.
 
 ## Plan with Wayfinder
 

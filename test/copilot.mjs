@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { setTimeout as wait } from "node:timers/promises";
 
@@ -51,6 +51,7 @@ async function finish(id, mode) {
   const file = `outcome-${handoff.split("/").at(-2)}`;
   const outcome = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : undefined;
   if (outcome) unlinkSync(file);
+  if (existsSync(`${file}.next`)) renameSync(`${file}.next`, file);
   const decisions =
     handoff.endsWith("/address-review/HANDOFF.md") ||
     (/\/respond\.\d+\/HANDOFF.md$/.test(handoff) && existsSync("decisions"))

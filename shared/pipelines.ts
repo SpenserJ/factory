@@ -17,6 +17,7 @@ const step = z.strictObject({
   model: text.optional(),
   skipHandoffs: z.array(name).optional(),
   routes: routes.optional(),
+  returnLimit: z.int().positive().optional(),
   onRevisit: z.enum(["resume", "fresh"]).optional(),
 });
 const condition = z.enum(["map-clear", "issue-unblocked", "ci-passing", "ready-to-merge", "merged"]);
@@ -70,7 +71,7 @@ export const trigger = z.strictObject({
 });
 type Trigger = z.infer<typeof trigger>;
 const pipeline = z.strictObject({
-  returnLimit: z.int().positive().optional(),
+  returnLimit: z.unknown().optional(), // Ignore the former Pipeline setting without accepting other unknown keys.
   params: z.record(name, param),
   key: z.array(name).nonempty().optional(),
   vars: z.record(name, text).default({}),
@@ -213,7 +214,7 @@ export function parseConfig(raw: unknown) {
       for (const s of steps) {
         if (s.routes) {
           if (item.kind !== "step") throw Error(`${id}: only serial Steps can declare routes`);
-          if (!p.returnLimit) throw Error(`${id}: routes require a positive returnLimit`);
+          if (!s.returnLimit) throw Error(`${id}: ${s.name} routes require a positive returnLimit`);
           for (const { target: destination } of Object.values(s.routes))
             if (!serial.has(destination)) throw Error(`${id}: not an earlier serial Step: ${destination}`);
         }
@@ -450,13 +451,14 @@ export function resolveRequest(config: Config, pipeline: string, args: string[],
           gate: next?.kind === "gate" ? next.name : undefined,
         }));
       });
+  const bySource: Record<string, { limit: number; remaining: number }> = {};
+  for (const step of steps ?? []) {
+    if (step.routes && step.returnLimit) bySource[step.name] = { limit: step.returnLimit, remaining: step.returnLimit };
+  }
   const progress = {
     hold,
     remainingHolds,
-    routing:
-      p.returnLimit && steps?.some((s) => s.routes)
-        ? { limit: p.returnLimit, remaining: p.returnLimit, returns: [] }
-        : undefined,
+    routing: Object.keys(bySource).length ? { bySource, returns: [] } : undefined,
   };
   return {
     pipeline,
