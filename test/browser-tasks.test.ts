@@ -185,16 +185,17 @@ test("browser Start reports setup errors, then streams the Step through its Hand
     .waitFor();
 });
 
-test("one-time open shows live queue and removal releases the key", async (t) => {
+test("direct dashboard shows live queue and removal releases the key", async (t) => {
   const { cli } = fixture(t);
   const url = (await cli("open", "--print")).stdout.trim();
   const { origin } = new URL(url);
-  assert.equal((await fetch(`${origin}/paused`)).status, 401);
+  assert.equal(url, `${origin}/`);
+  assert.equal((await fetch(`${origin}/paused`)).status, 200);
   const page = await (await browserContext(t)).newPage();
   page.setDefaultTimeout(5000);
   await page.goto(url);
   await page.getByText("Nothing needs you here.").waitFor();
-  assert.equal((await fetch(url)).status, 401);
+  assert.equal((await fetch(url)).status, 200);
   await cli("queue", "--paused", "dev", "app#2");
   await page.getByText("dev · example/app#2", { exact: true }).click();
   await page.getByRole("button", { name: "Remove" }).click();
