@@ -176,7 +176,7 @@ export function createTasks(
             ...waiting,
             hold,
             status: ready ? "gate" : "wait",
-            generation: ready && changed ? (run.generation ?? 0) + 1 : run.generation,
+            generation: ready && changed ? run.generation + 1 : run.generation,
             poll: { ...poll, result: ready ? "open" : "blocked", blockers, readiness },
           });
           return;
@@ -453,7 +453,7 @@ export function createTasks(
         const next: Run = {
           ...record,
           status: record.hold.intervention,
-          generation: (record.generation ?? 0) + 1,
+          generation: record.generation + 1,
           error: undefined,
           batch: step.batch,
           hold: { ...record.hold, intervention: undefined },
@@ -580,7 +580,7 @@ export function createTasks(
           status: "wait",
           error: undefined,
           poll: undefined,
-          generation: (run.generation ?? 0) + 1,
+          generation: run.generation + 1,
           hold: { ...defined(run.hold), intervention: undefined },
         },
         "advance",
@@ -646,7 +646,7 @@ export function createTasks(
       batch = { ...proposed, phase: "preview", posted: [] };
     }
     const steps = run.steps.map((step) => (step === source ? { ...step, selections, batch } : step));
-    const next = { ...run, steps, selections, batch, findings: undefined, generation: (run.generation ?? 0) + 1 };
+    const next = { ...run, steps, selections, batch, findings: undefined, generation: run.generation + 1 };
     if (batch) next.status = "waiting";
     else if (run.hold?.after === index + 1) next.status = run.hold.kind;
     else if (steps[index + 1]) return kickoff({ ...next, step: defined(steps[index + 1]).name });

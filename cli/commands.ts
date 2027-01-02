@@ -96,10 +96,10 @@ export function commands(
   for (const [command, description, method, path] of [
     ["show", "Show a Run", "GET", "runs"],
     ["remove", "Remove a paused request", "DELETE", "paused"],
-    ["cancel", "Cancel the active Run of a Task", "POST", "cancel"],
-    ["stop-step", "Stop the current Step", "POST", "stop-step"],
-    ["retry", "Retry a failed Step", "POST", "retry"],
-    ["clear", "Resume a blocked Step", "POST", "clear"],
+    ["cancel", "Cancel the active Run of a Task", "POST"],
+    ["stop-step", "Stop the current Step", "POST"],
+    ["retry", "Retry a failed Step", "POST"],
+    ["clear", "Resume a blocked Step", "POST"],
   ] as const) {
     cli
       .command(command)

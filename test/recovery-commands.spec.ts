@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { createRunRecovery } from "../daemon/run-recovery.ts";
+import { createRecoveryCommands } from "../daemon/recovery-commands.ts";
 import type { Run } from "../shared/index.ts";
 
 const run: Run = {
@@ -29,7 +29,7 @@ function setup(current: Run, busy?: "starting" | "queued" | "live" | "other") {
   const kickoff = vi.fn(async () => run);
   const session = { runId: busy === "live" ? current.runId : "other", stop };
   const active = new Map(busy === "live" || busy === "other" ? [[run.id, session]] : []);
-  const recover = createRunRecovery(
+  const recover = createRecoveryCommands(
     {
       run: (id) => (id === current.id ? current : undefined),
       isStarting: () => busy === "starting",

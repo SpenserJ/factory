@@ -22,7 +22,7 @@ import { checkPulls } from "./workspace.ts";
 import { attachmentBytes } from "./attachments.ts";
 import { home, host, loadConfig, origin, port, tokenPath } from "@factory/shared/local";
 import { show } from "./run.ts";
-import { createRunRecovery } from "./run-recovery.ts";
+import { createRecoveryCommands } from "./recovery-commands.ts";
 import { createGates } from "./gates.ts";
 import { dashboardLan } from "./lan.ts";
 import { createTasks, failedMove } from "./tasks.ts";
@@ -94,7 +94,7 @@ const tasks = createTasks(
 );
 
 const gates = createGates(tasks, active);
-const recoverRun = createRunRecovery(tasks, active);
+const recoverRun = createRecoveryCommands(tasks, active);
 const triggers = createTriggers(tasks, shutdown.signal);
 
 function stop() {

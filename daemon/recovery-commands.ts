@@ -5,17 +5,17 @@ import type { createTasks } from "./tasks.ts";
 type Tasks = Pick<ReturnType<typeof createTasks>, "run" | "isStarting" | "request" | "saveRun" | "kickoff">;
 type Session = { runId: string; stop(cancel: boolean): Promise<Run> };
 
-export function createRunRecovery(tasks: Tasks, active: ReadonlyMap<string, Session>) {
+export function createRecoveryCommands(tasks: Tasks, active: ReadonlyMap<string, Session>) {
   return function recover(command: RecoveryCommand, id: string, target: Pick<Run, "runId" | "generation">) {
     const run = tasks.run(id);
     if (!run) return;
     if (run.runId !== target.runId || run.generation !== target.generation)
-      return "Run or Step attempt changed. Refresh and try again.";
+      return "Run or Step attempt changed. Check the current Task before trying again.";
     if (tasks.isStarting(run)) return "Run in progress";
     if (tasks.request(id)) return "Task already queued";
 
     const session = active.get(id);
-    if (session && session.runId !== run.runId) return "Run changed. Refresh and try again.";
+    if (session && session.runId !== run.runId) return "Run changed. Check the current Task before trying again.";
     if (command === "stop-step") return session ? session.stop(false) : "Step is not running";
     if (command === "cancel") {
       if (session) return session.stop(true);
