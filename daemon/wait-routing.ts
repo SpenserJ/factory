@@ -27,9 +27,10 @@ function routeFeedback(run: Run, plans: NonNullable<Decision["plans"]>, revision
   }));
   const requests = items.flatMap((item) => item.requests);
   const targets = new Set(requests.map((request) => request.destination));
-  const first = run.steps.find((step) => targets.has(step.name));
+  const ordered = run.steps.map((step) => step.name).filter((name) => targets.has(name));
+  const first = ordered[0];
   const reason = first
-    ? `Return to ${first.name}, the earliest required Step for ${[...targets].join(", ")}.`
+    ? `Return to ${first}, the earliest required Step for ${ordered.join(", ")}.`
     : "No changes requested. Prepare pending replies without a return.";
   const batch = { source, pr, revision, reason, items };
   const next = { ...run, routing: { ...routing, feedback: [...(routing.feedback ?? []), batch] } };
@@ -37,8 +38,8 @@ function routeFeedback(run: Run, plans: NonNullable<Decision["plans"]>, revision
   const ids = items.map((item) => item.id);
   return route(next, {
     source,
-    destination: first.name,
-    outcome: defined(requests.find((request) => request.destination === first.name)).outcome,
+    destination: first,
+    outcome: defined(requests.find((request) => request.destination === first)).outcome,
     reason,
     revision,
     evidence: `${pr}: ${ids.join(", ")}`,

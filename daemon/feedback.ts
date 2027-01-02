@@ -67,8 +67,12 @@ export function validatePlans(ids: string[], plans: Plans, routes: NonNullable<R
   for (const item of plans ?? []) {
     if (!missing.delete(item.id)) throw Error(`Unknown or duplicate decision: ${item.id}`);
     if (item.noReply && item.requests.length) throw Error(`Cannot dismiss requested work: ${item.id}`);
-    for (const { outcome } of item.requests)
+    const outcomes = new Set<string>();
+    for (const { outcome } of item.requests) {
       if (!Object.hasOwn(routes, outcome)) throw Error(`Undeclared outcome: ${outcome}`);
+      if (outcomes.has(outcome)) throw Error(`Duplicate outcome for ${item.id}: ${outcome}`);
+      outcomes.add(outcome);
+    }
   }
   if (missing.size) throw Error(`Missing plans: ${[...missing].join(", ")}`);
 }

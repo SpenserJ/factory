@@ -67,6 +67,7 @@ test("mixed feedback survives restart and another return, with private notes del
   assert.doesNotMatch(started.steps[0]?.prompt ?? "", /Explain rounding|Confirm both changes/);
   assert.equal(started.routing?.returns.length, 1);
   assert.equal(started.routing?.returns[0]?.destination, "implement");
+  assert.match(started.routing?.feedback?.[0]?.reason ?? "", /implement, pr/);
   assert.equal(started.routing?.bySource["wait.4.review-feedback"]?.remaining, 0);
   comments(1, 2, 3);
   put("report", {
@@ -106,6 +107,9 @@ test("feedback triage rejects incomplete, duplicate and undeclared plans before 
   put("report", { plans: [reply, reply] });
   await cli("retry", id);
   assert.match((await failed()).error ?? "", /duplicate decision/);
+  put("report", { plans: [reply, { ...reply, id: "comment:2", requests: [fix, fix] }] });
+  await cli("retry", id);
+  assert.match((await failed()).error ?? "", /Duplicate outcome for comment:2: code/);
   put("report", { plans: [reply, { ...reply, id: "comment:2", requests: [{ ...fix, outcome: "other" }] }] });
   await cli("retry", id);
   const rejected = await failed();
