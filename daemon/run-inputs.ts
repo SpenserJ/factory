@@ -21,6 +21,7 @@ type Plan = Pick<
   | "model"
   | "skipHandoffs"
   | "gate"
+  | "ownPr"
   | "feedback"
   | "review"
   | "draftReview"
@@ -152,6 +153,8 @@ export async function runInputs(
     workspace,
     workspaceOwnership: last ? (last.workspaceOwnership ?? "adopted") : path ? "adopted" : "factory",
     startingSha,
+    checkout: steps.some((step) => step.ownPr) ? cwd : undefined,
+    attachmentRoot: cwd,
     previousReviewSha: reviewTarget ? finished?.startingSha : undefined,
     brief,
     priorInputs,

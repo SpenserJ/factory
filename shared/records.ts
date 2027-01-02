@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { question, text } from "./questions.ts";
-import { batch, pendingGate } from "./posts.ts";
+import { batch, attachments, livePr, pendingGate } from "./posts.ts";
 import { reaction, reactionEvent, routes, trigger } from "./pipelines.ts";
 import { findings, selections } from "./findings.ts";
 
@@ -125,6 +125,8 @@ const runStep = attempt.extend({
   review: z.boolean().optional(),
   draftReview: z.boolean().optional(),
   reviewRole: z.enum(["review", "address"]).optional(),
+  ownPr: z.enum(["every-time", "first-time"]).optional(),
+  reviewSha: z.string().optional(),
   findingIds: z.array(z.string()).optional(),
   gate: z.string().optional(),
   feedback: z.string().optional(),
@@ -168,6 +170,8 @@ const kickoff = request.omit({ error: true }).extend({
   runId: z.uuid(),
   workspace: z.string(),
   startingSha: z.string(),
+  checkout: z.string().optional(),
+  attachmentRoot: z.string().optional(),
   previousReviewSha: z.string().optional(),
   brief: z.string(),
   primaryRepo: z.string().optional(),
@@ -189,6 +193,9 @@ const routing = z.strictObject({
   pending: returnRequest.optional(),
 });
 const position = z.strictObject({
+  publicationReceipt: livePr
+    .extend({ base: z.string(), revision: z.string(), granted: z.boolean(), attachments: attachments.optional() })
+    .optional(),
   routing: routing.optional(),
   rewindFloor: z.int().nonnegative().optional(),
   pastHolds: z.array(hold).optional(),

@@ -91,7 +91,11 @@ export function preview(run: Run, destination: string) {
   const posting = steps.find((s) => s.name === run.step && s.name.endsWith(".post"));
   if (posting && (!posting.batch || ["posting", "reconcile"].includes(posting.batch.phase)))
     error = "Stop posting and reconcile uncertain writes before moving.";
-  else if (posting?.batch?.phase === "retry") error = "Finish posting or verification with Retry before moving.";
+  else if (
+    posting?.batch?.phase === "retry" &&
+    (!posting.batch.publication || posting.batch.publication.pushing || posting.batch.publication.writing)
+  )
+    error = "Finish posting or verification with Retry before moving.";
   else if (posting?.batch?.phase === "revising") error = "Finish revising the missing posts before moving.";
   else if (target < rewindFloor)
     error = "Earlier Gates and Waits were not recorded for this Run. Cannot safely rewind.";

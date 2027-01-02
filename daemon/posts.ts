@@ -18,20 +18,20 @@ import { verifyTaskPr } from "./workspace.ts";
 import { splitBatch } from "./split.ts";
 import { githubReceipt } from "./feedback.ts";
 
-export function prPrompt(task: Kickoff) {
+export function prPrompt(task: Kickoff, sync = false) {
   return `
-Draft exactly one github-pr item for ${task.primaryRepo}. Use open unless explicitly asked to update an existing PR. Start content with these lines, replacing placeholders, then a blank line and the full Markdown body:
-Action: <open or update>
+Draft exactly one github-pr item for ${task.primaryRepo}. ${sync ? "Propose the desired title and body for creation or update. Do not upload files or push." : "Use open unless explicitly asked to update an existing PR."} Start content with these lines, replacing placeholders, then a blank line and the full Markdown body:
+Action: ${sync ? "sync" : "<open or update>"}
 Head: factory/${task.id}
 Base: <target branch>
 Title: <PR title>`;
 }
 
-export function prProposal(task: Kickoff, batch: Batch) {
+export function prProposal(task: Kickoff, batch: Batch, sync = false) {
   const item = batch.items[0];
   const fields =
     item &&
-    /^Action: (open|update)\nHead: (\S+)\nBase: (\S+)\nTitle: [^\n]*\S\n\n\s*\S/.exec(
+    /^Action: (open|update|sync)\nHead: (\S+)\nBase: (\S+)\nTitle: ([^\n]*\S)\n\n(?=\s*\S)([\s\S]+)$/.exec(
       item.content.replaceAll("\r\n", "\n"),
     );
   if (
@@ -42,11 +42,12 @@ export function prProposal(task: Kickoff, batch: Batch) {
       .replace(/^https:\/\/github\.com\//, "")
       .replace(/\/$/, "") !== task.primaryRepo ||
     !fields ||
+    (fields[1] === "sync") !== sync ||
     fields[2] !== `factory/${task.id}` ||
     fields[3] === fields[2]
   )
-    throw Error(prPrompt(task));
-  return { action: defined(fields[1]), base: defined(fields[3]) };
+    throw Error(prPrompt(task, sync));
+  return { action: defined(fields[1]), base: defined(fields[3]), title: defined(fields[4]), body: defined(fields[5]) };
 }
 
 export async function taskPrReceipt(task: Kickoff, batch: Batch, signal: AbortSignal, reconciling = false) {
@@ -143,6 +144,7 @@ export function decide(batch: Batch, decision: Decision): Batch {
     throw Error("Send back notes for a revised Draft before approval");
   return {
     items: reconcile ? batch.items : items,
+    publication: batch.publication,
     posted,
     phase: decision.action !== "send-back" ? "posting" : batch.phase === "revise" ? "revising" : "preview",
   };
@@ -161,9 +163,11 @@ export function postingPrompt(batch: Batch) {
     ? `\nSubmit ONE GitHub pull request review with gh api --method POST repos/${item.target.locator.replace("#", "/pulls/")}/reviews --input -. Immediately before posting verify the PR is open and still at the approved commit, and check for a matching prior review. Use content as body, commit as commit_id, review.event exactly as selected and review.comments as comments. Preserve the approved text. Never post standalone comments, change event, or fall back to another action. Report the review html_url for ID review. If submission is impossible, report failed with missing or uncertain as appropriate, not a replacement Draft.`
     : "";
   return `/factory-post
-This is a factory posting Step. Use the factory-post skill from ${skill}. If not listed, read that file directly. If unavailable, stop without posting.${instructions}${legacy}
-Approved items for this attempt only:
-${JSON.stringify(items)}`;
+This is a factory posting Step. Use the factory-post skill from ${skill}. If not listed, read that file directly. If unavailable, stop without posting.${instructions}${legacy}${items.some((item) => item.attachments) ? "" : approvedItems(items)}`;
+}
+
+export function approvedItems(items: Batch["items"]) {
+  return `\nApproved items for this attempt only:\n${JSON.stringify(items)}`;
 }
 
 function readDraft(dir: string) {

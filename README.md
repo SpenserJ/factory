@@ -151,6 +151,29 @@ On approval a fresh posting Session uses `gh` to open the PR or reuse an exact o
 
 The URL appears in the posting Handoff's `produced` list and as `prUrl` in `factory show`. For an explicitly authorized unattended action, report the URL in both `prUrl` and `produced` in `complete_step`. Links in `produced` alone never select the Task's PR.
 
+### Publish reviewed commits on manual revisits
+
+To opt in after the independent dev reviews and `address-review`, use this pair instead of a generic Posting Gate. In this Run, only the daemon may push or publish the Produced PR, including after a Reaction ([ADR-0005](docs/adr/0005-gate-reviewed-publication.md)).
+
+```json
+[
+  { "kind": "step", "name": "open-pr", "prompt": "/pr" },
+  { "kind": "gate", "name": "Publish", "action": "own-pr", "approval": "every-time" }
+]
+```
+
+Commit locally on `factory/<task-id>` before review. Both reviewers must start and finish on the same clean commit. If fixes change it, revisit both reviews. The PR Step drafts `Action: sync` with the Task head, base, title and full desired description, including any demo links. The daemon checks the GitHub push destination and all PR states before preview and publication. It pushes only a fast-forward or new branch, creates only on confirmed absence and edits only changed fields. Retry checks live state before repeating any write. If the PR closes or merges, inspect the unpublished Draft and revision.
+
+`every-time` is the default. To add a missing video, manually revisit `open-pr`. Compare the live and proposed descriptions, then approve the edit or skip it. An unchanged revision needs no push. An unchanged publication needs no approval. With `first-time`, the first confirmed approval also covers later reviewed pushes and title, description or demo link edits on this exact PR in this Run. Skipping grants nothing. Comments, reviews and merges still require independent decisions.
+
+### GitHub Draft attachments
+
+In a GitHub issue, PR, review or comment body, write `![pr-media/preview.png]()` for a pending upload. Use real files under the primary checkout's `pr-media/` directory, not symlinks. The Gate previews PNG, JPEG, GIF and WebP images (up to 10 MiB) and WebM, MOV and MP4 videos (up to 100 MiB). Put each video on its own line in a separate paragraph. Documents and archives (PDF, TXT, LOG, CSV, MD, DOCX, XLSX, PPTX and ZIP, up to 25 MiB) appear as download links.
+
+New uploads always require explicit approval, even with `first-time`. The daemon verifies the approved bytes, uploads only selected items' files to their target repositories and substitutes image Markdown, standalone video URLs or document links before posting. Retry reuses confirmed uploads. If an upload result is unknown, check GitHub and revisit the Draft instead of retrying blindly. Other destinations, including Jira, do not upload files.
+
+For unattended Session publication instead, remove the Gate and explicitly request opening and updating separately in the Step prompt, for example `/pr Open the Produced PR if absent. Update its title and description if already open.` Removing the Gate alone does not authorize a bare `/pr`. Existing Gates keep their original behavior.
+
 ## Triage Tasks
 
 Each decision shows the Pipeline and exact Task key beside the controls, or above them on narrow screens. **Show source** expands the GitHub text in place. The **Brief** is separate, rendered from the Pipeline for paused requests and captured at kickoff for Runs. The implementation issue stays primary at Merge. Peer review distinguishes the keyed Review target from Related PRs. Planning shows the child decision and its map, or the chart idea and repository before publication.

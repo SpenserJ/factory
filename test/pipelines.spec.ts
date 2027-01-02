@@ -3,6 +3,13 @@ import { test } from "vitest";
 import { parseConfig, resolveRequest } from "../shared/pipelines.ts";
 import { dev } from "./fixture.ts";
 
+test("ongoing approval requires a dedicated own-pr Gate after dev reviews", () => {
+  const parse = (gate: object) =>
+    parseConfig({ pipelines: { dev: { ...dev, items: [...dev.items, { kind: "gate", name: "Publish", ...gate }] } } });
+  assert.throws(() => parse({ approval: "first-time" }), /approval requires an own-pr Gate/);
+  assert.throws(() => parse({ action: "own-pr" }), /parallel dev reviews/);
+});
+
 test("only the keyed review PR can supply the primary repository", () => {
   const review = {
     params: { change: { type: "pr" }, dep: { type: "pr" } },

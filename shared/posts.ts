@@ -74,9 +74,36 @@ export const results = z.object({
   missing: z.array(text),
   uncertain: z.array(text).default([]),
 });
+export const livePr = z.strictObject({ url: z.url(), title: z.string(), body: z.string() });
+export const attachmentUrl = z
+  .string()
+  .regex(/^https:\/\/github\.com\/user-attachments\/(?:assets\/[\w-]+|files\/\d+\/[\w-][\w.-]*)$/);
+export const attachments = z.array(
+  z.strictObject({
+    path: z.string(),
+    digest: z.string(),
+    type: z.string(),
+    url: attachmentUrl.optional(),
+    uploading: z.boolean().optional(),
+  }),
+);
+export type Attachment = z.infer<typeof attachments>[number];
 export const batch = z.strictObject({
+  publication: z
+    .strictObject({
+      mode: z.enum(["every-time", "first-time"]),
+      revision: z.string(),
+      remote: z.string().nullable(),
+      live: livePr.optional(),
+      pushing: z.boolean().optional(),
+      pushed: z.boolean().optional(),
+      writing: z.boolean().optional(),
+      number: z.int().positive().optional(),
+    })
+    .optional(),
   items: z.array(
     item.extend({
+      attachments: attachments.optional(),
       target: z.union([splitTarget, target, destination("github-pr-review", githubRef)]),
       title: text.optional(),
       blockedBy: z.array(text).optional(),
@@ -85,7 +112,7 @@ export const batch = z.strictObject({
     }),
   ),
   posted: z.array(receipt),
-  phase: z.enum(["preview", "posting", "retry", "reconcile", "revise", "revising", "complete"]),
+  phase: z.enum(["preview", "posting", "retry", "reconcile", "revise", "revising", "complete", "unpublished"]),
 });
 export type Batch = z.infer<typeof batch>;
 export function remaining(batch: Batch) {

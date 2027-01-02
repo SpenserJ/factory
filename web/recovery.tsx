@@ -225,6 +225,28 @@ function blockerDetails(text = "") {
 }
 
 export function RecoveryDetails({ run }: { run: Run }) {
+  const batch = run.batch;
+  if (batch?.phase === "unpublished" || (batch?.phase === "retry" && batch.publication))
+    return (
+      <section aria-label="Unconfirmed PR publication">
+        <strong>PR publication not confirmed</strong>
+        {batch.publication && (
+          <p>
+            {batch.publication.pushed ? "Push confirmed" : "Reviewed revision"}:{" "}
+            <code>{batch.publication.revision}</code>
+          </p>
+        )}
+        <details>
+          <summary>Proposed PR</summary>
+          <pre>{batch.items[0]?.content}</pre>
+        </details>
+        <p>
+          {batch.phase === "unpublished"
+            ? "Retry drafts again. Revisit both reviews if the commit changed."
+            : "Retry checks the reviewed commit, remote head and PR before completing any missing approved writes."}
+        </p>
+      </section>
+    );
   const pending = run.routing?.pending;
   if (pending)
     return (
