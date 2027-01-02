@@ -188,7 +188,7 @@ test("a new head during triage discards the decision without a write or return",
   put("outcome-diagnose.1", code);
   readiness(head, false, true);
   time(60);
-  await until(id, (r) => r.step === "diagnose.1" && r.status === "running");
+  await until(id, (r) => r.step === "diagnose.1" && "output" in r && r.output === "/diagnose");
   readiness("b".repeat(40));
   writeFileSync(join(workspace, "finish"), "");
   const stale = await until(id, (r) => r.routing?.events?.[0]?.disposition === "stale");
