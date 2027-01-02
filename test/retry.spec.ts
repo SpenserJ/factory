@@ -29,7 +29,7 @@ test("a stale Retry cannot replace a failed attempt and a valid Retry preserves 
     const failed = await show();
     const sibling = failed.steps.find((s) => s.name === "my-code-review");
     expect(sibling).toMatchObject({ reviewRole: "review", status: "done", sessionId: expect.any(String) });
-    const retry = `/retry/${id}/${failed.generation}`;
+    const retry = `/retry/${id}/${failed.runId}/${failed.generation}`;
     await request("POST", retry, undefined, 201);
     await expect.poll(show, { timeout: 3000 }).toMatchObject({ status: "failed" });
     const second = await show();
@@ -38,7 +38,7 @@ test("a stale Retry cannot replace a failed attempt and a valid Retry preserves 
     expect((await show()).sessionId).toBe(second.sessionId);
     writeFileSync(join(workspace, "code-review"), "[]");
     writeFileSync(join(workspace, "decisions"), "None");
-    await request("POST", `/retry/${id}/${second.generation}`, undefined, 201);
+    await request("POST", `/retry/${id}/${second.runId}/${second.generation}`, undefined, 201);
     await expect.poll(show, { timeout: 3000 }).toMatchObject({ status: "done" });
     const done = await show();
     expect(done.steps.find((s) => s.name === "my-code-review")).toEqual(sibling);

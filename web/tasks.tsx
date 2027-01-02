@@ -244,7 +244,7 @@ function Card({
   const shared = (run?.questions?.length ?? 0) > 1;
   const gate = pendingGate(run?.batch);
   const readiness = run?.poll?.readiness;
-  const generation = run?.generation ?? run?.attempts?.length ?? 0;
+  const generation = run?.generation ?? 0;
   const steps = run?.steps ?? [];
   const index = steps.findIndex((step) => step.name === run?.step);
   const current = steps[index];
@@ -431,7 +431,7 @@ function Card({
                 {item.merge && `· Squash · ${readiness?.threads.length} open threads`}
               </div>
             </div>
-            {item.merge ? form.inline : !active && <RecoveryControls run={run} generation={generation} quick />}
+            {item.merge ? form.inline : !active && <RecoveryControls run={run} quick />}
             <button type="button" {...contextToggle}>
               Context
             </button>
@@ -559,7 +559,7 @@ function TaskDialog({
             ) : (
               <>
                 {siblings.length > 1 && <p>These controls affect all reviewers in this Run.</p>}
-                <RecoveryControls run={run} generation={run.generation ?? run.attempts?.length ?? 0} />
+                <RecoveryControls run={run} />
               </>
             )
           }

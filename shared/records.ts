@@ -236,7 +236,7 @@ const progress = attempt.extend(position.shape).extend({
   step: z.string(),
   contract: z.string().optional(),
   steps: z.array(runStep).min(1),
-  generation: z.int().optional(),
+  generation: z.int().nonnegative(),
   prompt: z.string(),
   attempts: z.array(attempt).optional(),
   questions: z.array(question).optional(),
@@ -315,7 +315,7 @@ export function needs(run: Run) {
   if (!kind) return [];
   return [
     {
-      id: `${run.number}:${run.generation ?? 0}:${kind}:${gate?.phase ?? ""}`,
+      id: `${run.number}:${run.generation}:${kind}:${gate?.phase ?? ""}`,
       kind,
       count: gate?.items.length || run.findings?.length || 1,
     },

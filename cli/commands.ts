@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import { Command, InvalidArgumentError, Option } from "commander";
+import { recoveryPath, recoveryTarget } from "@factory/shared";
 
 type Options = {
   validate?: (pipeline: string, args: string[]) => Promise<void>;
@@ -104,7 +105,11 @@ export function commands(
       .command(command)
       .description(description)
       .argument("<id>", command === "remove" ? "Paused request ID" : "Task ID")
-      .action((id) => print(api(method, `/${path}/${encodeURIComponent(id)}`)));
+      .action(async (id: string) => {
+        if (method !== "POST") return print(api(method, `/${path}/${encodeURIComponent(id)}`));
+        const target = recoveryTarget.parse(await api("GET", `/runs/${encodeURIComponent(id)}`));
+        await print(api(method, recoveryPath(command, id, target)));
+      });
   }
 
   return cli;

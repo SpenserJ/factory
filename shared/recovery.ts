@@ -2,6 +2,14 @@ import { z } from "zod";
 import { remaining } from "./posts.ts";
 import type { Run, RunStep } from "./records.ts";
 
+export const recoveryCommand = z.enum(["cancel", "stop-step", "retry", "clear"]);
+export type RecoveryCommand = z.infer<typeof recoveryCommand>;
+export const recoveryTarget = z.object({ runId: z.uuid(), generation: z.int().nonnegative() });
+
+export function recoveryPath(command: RecoveryCommand, id: string, target: Pick<Run, "runId" | "generation">) {
+  return `/${command}/${encodeURIComponent(id)}/${target.runId}/${target.generation}`;
+}
+
 const version = { runId: z.uuid(), updatedAt: z.int() };
 export const recoveryAction = z.discriminatedUnion("action", [
   z.strictObject({ ...version, action: z.literal("extra"), note: z.string().trim() }),

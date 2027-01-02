@@ -19,6 +19,7 @@ const at = (minute: number) => Date.UTC(2026, 0, 1, 10, minute);
 const review = {
   id: "review",
   runId: "run1",
+  generation: 0,
   number: 1,
   pipeline: "review",
   key: { pr: "app#1" },
@@ -291,7 +292,7 @@ test("Cancel Run leaves one Task with read-only history after re-queue", async (
   await user.click(screen.getByText("Run 1: running"));
   await user.click(screen.getByRole("button", { name: "Cancel Run" }));
   await within(screen.getByRole("dialog")).findByText("Run 1: cancelled");
-  expect(posts).toEqual(["/cancel/dev/1"]);
+  expect(posts).toEqual(["/cancel/dev/run2/1"]);
   tasks[0] = { ...running, number: 2, runId: "replacement", history: [cancelled] };
   await refresh();
   await user.click(await screen.findByText("Run 2: running"));
@@ -307,7 +308,7 @@ test("Stop Step sends the displayed generation and surfaces a stale attempt", as
   await user.click(screen.getByText("Run 1: running"));
   await user.click(screen.getByRole("button", { name: "Stop Step" }));
   expect(await screen.findByRole("alert")).toHaveProperty("textContent", "Step attempt changed");
-  expect(posts).toEqual(["/stop-step/dev/1"]);
+  expect(posts).toEqual(["/stop-step/dev/run2/1"]);
 });
 
 test("fresh Session output is separate from failed and blocked attempts", async () => {
@@ -671,7 +672,7 @@ test("shows Retry scope and the review pair in Context and Task", async () => {
   progress();
   await user.click(screen.getByRole("button", { name: "Retry" }));
   await screen.findByText("Step attempt changed. Refresh and try again.");
-  expect(posts).toEqual(["/retry/dev/7"]);
+  expect(posts).toEqual(["/retry/dev/run2/7"]);
   progress();
 });
 
@@ -775,12 +776,18 @@ test("Retry exposes the sibling blocker it will clear", async () => {
 
 test("Clear identifies both blocked reviewers even when one has no details", async () => {
   const other = { ...blockedReview, name: "code-review", handoff: "---\nstatus: blocked\nproduced: []\n---\n" };
-  await queue([
-    { ...failure, step: blockedReview.name, status: "blocked", error: undefined, steps: [blockedReview, other] },
-  ]);
+  const { user, posts } = await queue(
+    [{ ...failure, step: blockedReview.name, status: "blocked", error: undefined, steps: [blockedReview, other] }],
+    undefined,
+    () => Response.json("Run changed", { status: 409 }),
+  );
   const blocker = screen.getByRole("region", { name: "Blocker" });
   expect(blocker.textContent).toMatch(/my-code-review.*Grant access.*code-review.*Blocker details unavailable/);
   expect(screen.getByText(/Clear starts fresh Sessions for both reviewers/)).toBeDefined();
+  await user.click(screen.getByRole("button", { name: "Open Task" }));
+  await user.click(screen.getByRole("button", { name: "Clear" }));
+  await screen.findByText("Run changed");
+  expect(posts).toEqual(["/clear/dev/run2/7"]);
 });
 
 test.each(["Nothing", "- None.", "N/A", "None at this time"])(

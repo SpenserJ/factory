@@ -110,7 +110,7 @@ export function Flowchart({
   children: ReactNode;
 }) {
   const steps = run.steps ?? [{ ...run, name: run.step }];
-  const generation = run.generation ?? run.attempts?.length ?? 0;
+  const generation = run.generation;
   const details = useQuery(outputQuery(run.id, generation, run.runId));
   const [selection, select] = useState<string>();
   const [tab, setTab] = useState<string>();
@@ -363,7 +363,7 @@ export function InlinePath({
 }) {
   const steps = run.steps ?? [{ ...run, name: run.step }];
   const pair = reviewPair(run);
-  const generation = run.generation ?? run.attempts?.length ?? 0;
+  const generation = run.generation;
   const scope = [run.id, run.runId, run.number];
   const path = expansion(JSON.stringify([...scope, "path"]));
   const earlier = expansion(JSON.stringify([...scope, "earlier"]));
