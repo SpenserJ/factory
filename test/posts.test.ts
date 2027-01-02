@@ -123,6 +123,8 @@ for (const scenario of ["repair", "repeat", "malformed"])
     );
     assert.equal(readFileSync(join(workspace, "published"), "utf8"), "once");
     const post = defined(result.steps[1]);
+    if (scenario === "malformed")
+      assert.ok(defined(result.error).includes(`${post.folder}/${post.name}/QUESTIONS.json after posting repairs`));
     const path = `${post.folder}/${post.name}/HANDOFF.md`;
     const transcript = readFileSync(join(workspace, post.folder, post.name, "TRANSCRIPT.md"), "utf8");
     assert.match(transcript, /Publication complete\./);
@@ -169,6 +171,7 @@ test("a receipt for a different issue cannot complete an approved post", async (
 test("restart consumes an acknowledged posting submission without another posting Session", async (t) => {
   const { put, workspace, preview, request, id, cli, settled } = await setup(t);
   put("hold-accepted", true);
+  put("overwrite-prior-handoff", true);
   put("report", { status: "done", produced: [], posted: [first, second], missing: [] });
   await request("POST", `/gate/${id}`, { generation: preview.generation, action: "approve", items: choices });
   await t.waitFor(() => assert.ok(existsSync(join(workspace, "accepted"))));

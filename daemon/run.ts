@@ -397,10 +397,10 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
     const resume = step.visit?.continuity === "resume" || (moving && step.recovery?.mode === "resume");
     const earlier = steps.slice(0, steps.indexOf(step));
     const isPosting = step.batch?.phase === "posting";
-    const postingOutput = isPosting
+    const postingRules = isPosting
       ? `\nSubmit receipts only through complete_step. The factory writes ${directory(step)}/HANDOFF.md. All Handoffs are read-only. A reply cannot expand approval; material changes require renewed approval.`
       : "";
-    function restoreInputs() {
+    function restorePriorHandoffs() {
       if (!isPosting) return;
       for (const prior of earlier) {
         if (prior.handoff && prior.status === "done") restoreHandoff(prior, prior.handoff);
@@ -420,7 +420,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
     const review = step.batch && remaining(step.batch).find((item) => item.review);
     await checkPulls(kickoff.pulls, sessionSignal, review);
     if (step.draftReview) step.prompt += `\n${reviewPromptForDraft(defined(steps[steps.indexOf(step) - 1]))}`;
-    step.prompt += postingOutput;
+    step.prompt += postingRules;
     const transcript: { role: string; text: string }[] = [];
     let clock: ReturnType<typeof activityClock> | undefined;
     const attempt = generation;
@@ -470,7 +470,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
       const result = await validate(submission);
       if (result.batch) await verifyReviewReceipt(result.batch, sessionSignal);
       check();
-      restoreInputs();
+      restorePriorHandoffs();
       step.accepted = result;
       try {
         publish(snapshot(step));
@@ -585,7 +585,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
           if (!step.accepted || sessionSignal.aborted) throw error;
           transcript.push({ role: "Factory", text: `Session ended after submission: ${error}` });
         } finally {
-          restoreInputs();
+          restorePriorHandoffs();
         }
         if (step.accepted && !existsSync(file) && !pending.has(step)) return;
         const problem = tools.takeError();
@@ -595,7 +595,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
           const instruction = isPosting
             ? "Report only approved IDs. Mark unresolved writes uncertain."
             : "Correct the submission and required files.";
-          message = `Repair only the factory MCP submission for this assignment. ${instruction} Do not repeat any external writes. Validation error: ${error}${postingOutput}`;
+          message = `Repair only the factory MCP submission for this assignment. ${instruction} Do not repeat any external writes. Validation error: ${error}${postingRules}`;
           transcript.push({ role: "Prompt", text: message });
           continue;
         }
@@ -612,11 +612,11 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
             plain = undefined;
           } catch (error) {
             if (repairs++ < 2) {
-              message = `Repair ${questions} and end the turn. Do not repeat any external writes. Validation error: ${error}${postingOutput}`;
+              message = `Repair ${questions} and end the turn. Do not repeat any external writes. Validation error: ${error}${postingRules}`;
               transcript.push({ role: "Prompt", text: message });
               continue;
             }
-            if (isPosting) throw error;
+            if (isPosting) throw Error(`Invalid ${questions} after posting repairs: ${error}`);
           }
           renameSync(file, `${file}.${randomUUID()}`);
         }
@@ -625,7 +625,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
         if (!reply) throw Error("Copilot exited while waiting for a reply");
         title = "";
         message = formatReply(items, reply);
-        message += postingOutput;
+        message += postingRules;
         if (isPosting && repairs) message += " Repair output only. Do not repeat any external writes.";
       }
     }
