@@ -161,7 +161,8 @@ For an explicitly authorized non-posting PR action, also set prUrl in complete_s
 ${outputs}`;
   let publicationReceipt = previous?.publicationReceipt;
   let prUrl = last?.primaryRepo === kickoff.primaryRepo ? last?.prUrl : undefined;
-  const { hold, remainingHolds, routing }: Pick<Run, "hold" | "remainingHolds" | "routing"> = progress;
+  const { routing }: Pick<Run, "routing"> = progress;
+  const { hold, remainingHolds }: Pick<Run, "hold" | "remainingHolds"> = progress;
   let generation = last ? (last.generation ?? last.attempts?.length ?? 0) + 1 : 0;
   const folder = `.factory/runs/${runId}`;
   const directory = (step: RunStep) => `${step.folder}/${step.name}`;
