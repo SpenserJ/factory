@@ -306,6 +306,24 @@ export function VisitHistory({ run }: { run: Run }) {
   return (
     <section aria-label="Visit history">
       <h3>Visits by Step</h3>
+      {routing.feedback?.map(({ source, pr, reason, items }) => (
+        <details key={`${source}:${pr}:${items[0]?.id}`}>
+          <summary>
+            {pr}: {reason}
+          </summary>
+          {items.map(({ id, state, decision, responsePlan, requests }) => (
+            <p key={id}>
+              <strong>{id}</strong> ({state.replaceAll("-", " ")}): {decision} Response plan: {responsePlan}
+              {requests.map(({ destination, delivered, instructions }) => (
+                <span key={`${destination}:${instructions}`}>
+                  <br />
+                  {destination} ({delivered ? "delivered" : "pending"}): {instructions}
+                </span>
+              ))}
+            </p>
+          ))}
+        </details>
+      ))}
       {routing.events?.map(({ pr, event, ids, disposition, reason }, index) => (
         <p key={`${pr}:${ids.join(",")}:${disposition}:${index}`}>
           {pr} {event} ({ids.join(", ")}): {disposition}. {reason}

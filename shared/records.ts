@@ -64,6 +64,27 @@ export type Activation =
   (z.infer<typeof activation> & { scheduledAt?: never }) | (z.infer<typeof scheduled> & { sourceRun?: never });
 const status = z.enum(["running", "waiting", "done", "blocked", "failed", "cancelled", "gate", "wait"]);
 export const returnDetails = z.strictObject({ outcome: text, reason: text, revision: text, evidence: text });
+const change = z.strictObject({ outcome: text, instructions: text });
+const feedbackItem = z.strictObject({
+  id: text,
+  decision: text,
+  responsePlan: text,
+  requests: z.array(change),
+  noReply: z.literal(true).optional(),
+});
+export const feedbackPlans = z.array(feedbackItem).min(1);
+const feedbackBatch = z.strictObject({
+  source: text,
+  pr: text,
+  revision: text,
+  reason: text,
+  items: z.array(
+    feedbackItem.extend({
+      requests: z.array(change.extend({ destination: text, delivered: z.boolean() })),
+      state: z.enum(["awaiting-publication", "ready-for-response", "no-reply"]),
+    }),
+  ),
+});
 const workflow = z.strictObject({ id: z.int().positive(), run: z.int().positive() });
 const eventBatch = z.strictObject({
   event: reactionEvent.shape.event,
@@ -117,6 +138,7 @@ const runStep = attempt.extend({
       batch: batch.optional(),
       findings: findings.optional(),
       returnRequest: returnDetails.optional(),
+      plans: feedbackPlans.optional(),
       rerun: text.optional(),
       prUrl: z.url().optional(),
     })
@@ -156,6 +178,7 @@ const hold = z.strictObject({
   decision: eventBatch
     .extend({
       request: returnDetails.optional(),
+      plans: feedbackPlans.optional(),
       rerun: text.optional(),
       handled: text.optional(),
       interrupted: z.boolean().optional(),
@@ -179,6 +202,7 @@ const kickoff = request.omit({ error: true }).extend({
 });
 const allowance = z.strictObject({ limit: z.int().positive(), remaining: z.int().nonnegative() });
 const routing = z.strictObject({
+  feedback: z.array(feedbackBatch).optional(),
   bySource: z.record(z.string(), allowance),
   events: z
     .array(

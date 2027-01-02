@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { text } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
-import { results, returnDetails, type RunStep } from "@factory/shared";
+import { feedbackPlans, results, returnDetails, type RunStep } from "@factory/shared";
 import { stringify } from "yaml";
 import { z } from "zod";
 
@@ -17,21 +17,30 @@ const completion = z.strictObject({
   decisions: nonempty.describe("Decisions and why, in Markdown. Use None if empty."),
   openItems: nonempty.describe("Outstanding concerns or next actions. Use None if empty."),
 });
-type Submission = z.infer<typeof completion> & Partial<z.infer<typeof results>> & { prUrl?: string; rerun?: boolean };
+type Submission = z.infer<typeof completion> &
+  Partial<z.infer<typeof results>> & {
+    prUrl?: string;
+    rerun?: boolean;
+    plans?: z.infer<typeof feedbackPlans>;
+  };
 type Return = z.infer<typeof returnDetails>;
 export type Completion = Submission | Return;
 
 export function render(submission: Completion) {
-  const { decisions, openItems, ...header } =
-    "outcome" in submission
-      ? {
-          status: "done" as const,
-          produced: [],
-          ...submission,
-          decisions: submission.reason,
-          openItems: `Revision: ${submission.revision}\n\n${submission.evidence}`,
-        }
-      : submission;
+  const {
+    decisions,
+    openItems,
+    plans: _plans,
+    ...header
+  }: Submission = "outcome" in submission
+    ? {
+        status: "done" as const,
+        produced: [],
+        ...submission,
+        decisions: submission.reason,
+        openItems: `Revision: ${submission.revision}\n\n${submission.evidence}`,
+      }
+    : submission;
   const produced = header.produced.map((item) => `- ${item}`).join("\n") || "None";
   return `---\n${stringify(header)}---\n## Produced\n${produced}\n## Decisions and why\n${decisions}\n## Open items\n${openItems}\n`;
 }
@@ -59,7 +68,9 @@ export function completionTools(
             .describe("Request a daemon rerun for a likely transient failure. Explain in decisions."),
         })
       : triage
-        ? completion
+        ? completion.extend({
+            plans: feedbackPlans.optional().describe("Required on done: one plan per new feedback ID."),
+          })
         : posting
           ? completion.extend(results.shape)
           : !canReportPrUrl(step)
@@ -77,7 +88,7 @@ export function completionTools(
       inputSchema: schema(complete),
     },
   ];
-  const routes = step.batch || step.reviewRole === "review" ? undefined : step.routes;
+  const routes = step.batch || step.reviewRole === "review" || triage === "review-feedback" ? undefined : step.routes;
   const returnSchema = schema(returnDetails);
   if (routes)
     tools.push({

@@ -537,6 +537,26 @@ On Wait re-entry the daemon checks GitHub for unseen IDs, preserves queued work 
 
 Any `review-feedback` reaction enables paginated GitHub polling, including for custom Steps. The first scan includes existing feedback from all authors, including bots. General comments (`comment:123`), inline comments and thread replies (`inline:123`) and submitted reviews (`review:123`) use GitHub REST IDs. Bodyless comment-only reviews are skipped because their inline comments are already collected. Edits do not retrigger a reaction. Confirmed posting receipts identify the factory's own replies. Each reaction gets a discussion snapshot for context; only the listed IDs require decisions.
 
+For read-only `review-feedback` triage, declare outcomes for the earlier serial Steps that can act on feedback. For example, with `implement` before `pr`:
+
+```json
+{
+  "event": "review-feedback",
+  "returnLimit": 3,
+  "triage": {
+    "kind": "step", "name": "classify", "prompt": "Classify each new review item.",
+    "routes": {
+      "code": { "target": "implement", "description": "Change code or tests" },
+      "description": { "target": "pr", "description": "Edit the PR description" }
+    }
+  }
+}
+```
+
+Feedback triage uses `complete_step` instead of `request_return`. On `done`, include one entry in `plans` per new ID with `id`, `decision`, a reviewer-facing `responsePlan` and `requests`. Each request pairs a declared `outcome` with private `instructions`. One ID can request both changes. The daemon charges one return to the earliest required Step across the batch and saves later instructions for their owners on the normal forward pass.
+
+Use `requests: []` for a reply without changes, including a disagreement. For an explicit dismissal with no work or reply, also set `noReply: true` and explain why. Inspect `routing.feedback` in `factory show` or the dashboard's Visit history for the reason, delivery and response state. A delivered instruction is not confirmation of publication. Reply-only plans are ready for response preparation immediately; change-dependent plans await publication. Triage never posts replies or resolves threads.
+
 The bundled `/factory-pr-respond` checks related threads and earlier decisions, fixes confident in-scope issues on the Task branch and asks Questions about uncertain choices. It records a reason for every ID, including dismissals. No Draft means no Gate. Otherwise one posting Gate covers all replies. Approve the selected replies as shown, **Send back** notes for revision or **Skip posting**. Manual `/pr-respond` is unchanged.
 
 Any `ci-failed` reaction polls the latest PR head for completed `FAILURE` or `TIMED_OUT` checks and `FAILURE` or `ERROR` commit statuses. Each failure is identified by `SHA:GitHub node ID`. Polling drops queued failures that no longer apply, including after a review fix. The bundled `/fix-ci` diagnoses the failure, pushes a targeted fix or reruns likely transient failures once per workflow and SHA. It asks about uncertain cases and never merges.

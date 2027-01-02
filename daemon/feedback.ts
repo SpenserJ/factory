@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Batch, Run } from "@factory/shared";
+import type { Batch, Run, RunStep } from "@factory/shared";
 import { reviewComments } from "./workspace.ts";
 import { enqueueGroup } from "./merge.ts";
 import { defined } from "@factory/shared";
@@ -58,6 +58,19 @@ export function collectFeedback(run: Run, events: Discussion) {
     return { ...hold, pending };
   }
   return hold;
+}
+
+type Plans = NonNullable<RunStep["accepted"]>["plans"];
+
+export function validatePlans(ids: string[], plans: Plans, routes: NonNullable<RunStep["routes"]>) {
+  const missing = new Set(ids);
+  for (const item of plans ?? []) {
+    if (!missing.delete(item.id)) throw Error(`Unknown or duplicate decision: ${item.id}`);
+    if (item.noReply && item.requests.length) throw Error(`Cannot dismiss requested work: ${item.id}`);
+    for (const { outcome } of item.requests)
+      if (!Object.hasOwn(routes, outcome)) throw Error(`Undeclared outcome: ${outcome}`);
+  }
+  if (missing.size) throw Error(`Missing plans: ${[...missing].join(", ")}`);
 }
 
 export function validateFeedback(ids: string[], decisions: string[], pr: string, batch?: Batch) {
