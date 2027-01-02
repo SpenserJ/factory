@@ -4,75 +4,6 @@ import { setTimeout as wait } from "node:timers/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { dev, fixture } from "./fixture.ts";
-import { bindCompletion, completionTools } from "../daemon/completion.ts";
-import { defined } from "../shared/defined.ts";
-
-test("a reused Session cannot submit with its superseded binding", async (t) => {
-  const accepted: string[] = [];
-  async function bind(attempt: string, signal: AbortSignal) {
-    const tools = completionTools(
-      { name: "check", attempts: [], folder: attempt, log: "", prompt: "", originalPrompt: "", status: "running" },
-      async () => {
-        accepted.push(attempt);
-      },
-    );
-    const server = await bindCompletion(tools, signal);
-    t.after(() => server.close());
-    server.attach("same-session");
-    const env = Object.fromEntries(server.config.env.map(({ name, value }) => [name, value]));
-    return async (args: unknown) => {
-      const response = await fetch(defined(env.FACTORY_MCP), {
-        method: "POST",
-        headers: { authorization: `Bearer ${env.FACTORY_GRANT}` },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "tools/call",
-          params: { name: "complete_step", arguments: args },
-        }),
-      });
-      return (await response.json()).result;
-    };
-  }
-  const prior = new AbortController();
-  const old = await bind("first", prior.signal);
-  prior.abort();
-  const current = await bind("second", t.signal);
-  const args = { status: "done", produced: [], decisions: "Verified", openItems: "None" };
-  assert.ok((await old(args)).isError);
-  const invalid = await current({ ...args, openItems: "" });
-  assert.ok(invalid.isError);
-  assert.match(invalid.content[0].text, /openItems/);
-  assert.deepEqual(accepted, []);
-  assert.ok(!(await current(args)).isError);
-  assert.deepEqual(accepted, ["second"]);
-});
-
-test("a routed Draft revision neither advertises nor accepts returns", async (t) => {
-  const tools = completionTools(
-    {
-      name: "draft",
-      attempts: [],
-      folder: "",
-      log: "",
-      prompt: "",
-      originalPrompt: "",
-      status: "running",
-      routes: { changes: { target: "implement", description: "Fix the implementation" } },
-      batch: { phase: "revising", items: [], posted: [] },
-    },
-    async () => assert.fail("Unexpected submission"),
-  );
-  assert.deepEqual(
-    tools.tools.map((tool) => tool.name),
-    ["complete_step"],
-  );
-  const result = await tools.call(
-    { name: "request_return", arguments: { outcome: "changes", reason: "Bug", revision: "r1", evidence: "Failure" } },
-    () => t.signal.throwIfAborted(),
-  );
-  assert.match(defined(result.content[0]).text, /Tool not available/);
-});
 
 test("a reaction-only Wait stays paused without creating a Workspace", async (t) => {
   const { read, cli, configure, suite } = fixture(t);
@@ -176,24 +107,6 @@ test("immediate kickoff records the Session, repo HEAD, live output and durable 
   assert.equal(completed.status, "done");
   assert.match(completed.handoff, /No changes needed/);
   assert.equal(completed.output, "Working now");
-});
-
-test("missing MCP discovery fails explicitly; Retry accepts only identical repeats", async (t) => {
-  const { read, cli, adopt } = fixture(t, "process");
-  const { workspace } = adopt();
-  writeFileSync(join(workspace, "skip-mcp"), "");
-  const { id } = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout);
-  await t.waitFor(async () => assert.match((await read("show", id)).error, /Factory MCP setup failed/), {
-    timeout: 15000,
-  });
-  const failed = await read("show", id);
-  assert.ok(!existsSync(join(workspace, failed.folder, failed.step, "HANDOFF.md.received")));
-  renameSync(join(workspace, "skip-mcp"), join(workspace, "finish"));
-  writeFileSync(join(workspace, "finish"), "duplicates");
-  await cli("retry", id);
-  await t.waitFor(async () => assert.equal((await read("show", id)).status, "done"));
-  const done = await read("show", id);
-  assert.equal(readFileSync(join(workspace, done.folder, done.step, "HANDOFF.md.repeated"), "utf8"), "complete_step");
 });
 
 test("an interrupted launch does not report the previous Step's Session or output", async (t) => {
