@@ -13,7 +13,7 @@
     "check": "tsc --noEmit",
     "lint": "biome check",
     "lint:fix": "pnpm lint --write",
-    "test": "pnpm build:test && (status=0; pnpm test:unit || status=1; pnpm test:process || status=1; exit \"$status\")",
+    "test": "pnpm build:test && pnpm run '/^test:(unit|process)$/'",
     "test:unit": "vitest run",
     "test:process": "NODE_COMPILE_CACHE=\"$PWD/node_modules/.cache/node\" FACTORY_UI=test node --test ${TEST_CONCURRENCY:+--test-concurrency=$TEST_CONCURRENCY} test/*.test.ts",
     "test:demos": "pnpm build:test && NODE_COMPILE_CACHE=\"$PWD/node_modules/.cache/node\" FACTORY_UI=test node --test ${TEST_CONCURRENCY:+--test-concurrency=$TEST_CONCURRENCY} test/demos/*.test.ts"

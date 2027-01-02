@@ -17,7 +17,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { TestContext } from "node:test";
+import { after, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { daemonPort } from "../shared/port.ts";
@@ -59,6 +59,12 @@ export function daemonRequest(home: string, method: string, path: string, body?:
   });
 }
 
+let idle: Worker | undefined;
+if (process.argv[1]?.endsWith(".test.ts") || process.argv[1]?.endsWith("/demo.ts"))
+  after(async () => {
+    await idle?.terminate();
+  });
+
 export function fixture(t: TestContext, mode: "worker" | "process" = "worker") {
   const home = fixtureHome();
   const instance = simulated(home);
@@ -68,19 +74,28 @@ export function fixture(t: TestContext, mode: "worker" | "process" = "worker") {
   let running: Promise<void> | undefined;
   let worker: Worker | undefined;
   async function start() {
-    const daemon = new Worker(new URL("./worker.mjs", import.meta.url), {
-      env: instance.env,
-      workerData: clock,
-      stdout: true,
-      execArgv: [],
-    });
+    const daemon =
+      idle ??
+      new Worker(new URL("./worker.mjs", import.meta.url), {
+        workerData: { reuse: true },
+        stdout: true,
+        execArgv: [],
+      });
+    idle = undefined;
     worker = daemon;
-    await Promise.race([
-      once(daemon.stdout, "data", { signal: AbortSignal.timeout(8000) }),
-      once(daemon, "exit").then(([code]) => {
-        throw Error(`Daemon exited during startup (${code})`);
-      }),
-    ]);
+    daemon.postMessage({ env: instance.env, clock });
+    const cancel = new AbortController();
+    const signal = AbortSignal.any([cancel.signal, AbortSignal.timeout(8000)]);
+    try {
+      await Promise.race([
+        once(daemon.stdout, "data", { signal }),
+        once(daemon, "error", { signal }).then(([error]) => {
+          throw error;
+        }),
+      ]);
+    } finally {
+      cancel.abort();
+    }
   }
   async function api(method: string, path: string, body?: object) {
     if (path === "/stop" && !running) return;
@@ -88,11 +103,13 @@ export function fixture(t: TestContext, mode: "worker" | "process" = "worker") {
     await running;
     if (path !== "/stop") return request(method, path, body);
     assert.ok(worker);
-    const [result, [code]] = await Promise.all([
+    const [result, [status]] = await Promise.all([
       request(method, path),
-      once(worker, "exit", { signal: AbortSignal.timeout(8000) }),
+      once(worker, "message", { signal: AbortSignal.timeout(8000) }),
     ]);
-    assert.equal(code, 0);
+    assert.equal(status, "stopped");
+    await idle?.terminate();
+    idle = worker;
     running = undefined;
     worker = undefined;
     return result;
