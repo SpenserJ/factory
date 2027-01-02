@@ -241,7 +241,13 @@ test("restart skips malformed and older Runs without rewriting them or hiding va
   writeFileSync(broken, "{");
   const valid = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout);
   await cli("stop");
+  const missing = join(home, "runs", "missing-generation.json");
+  const saved = JSON.parse(readFileSync(join(home, "runs", `${valid.runId}.json`), "utf8"));
+  delete saved.progress.generation;
+  writeFileSync(missing, JSON.stringify(saved));
   const { stdout, stderr } = await cli("list");
+  assert.ok(stderr.includes(missing));
+  assert.equal(readFileSync(missing, "utf8"), JSON.stringify(saved));
   assert.ok(stderr.includes(path));
   assert.ok(stderr.includes(broken));
   const runs = JSON.parse(stdout);

@@ -10,6 +10,8 @@ import {
   pendingGate,
   reactionEvent,
   recoveryAction,
+  recoveryCommand,
+  recoveryTarget,
   resolveRequest,
   reviewDecision,
   sourcePath,
@@ -19,7 +21,8 @@ import {
 import { checkPulls } from "./workspace.ts";
 import { attachmentBytes } from "./attachments.ts";
 import { home, host, loadConfig, origin, port, tokenPath } from "@factory/shared/local";
-import { cancelled, show } from "./run.ts";
+import { show } from "./run.ts";
+import { createRecoveryCommands } from "./recovery-commands.ts";
 import { createGates } from "./gates.ts";
 import { dashboardLan } from "./lan.ts";
 import { createTasks, failedMove } from "./tasks.ts";
@@ -91,6 +94,7 @@ const tasks = createTasks(
 );
 
 const gates = createGates(tasks, active);
+const recoverRun = createRecoveryCommands(tasks, active);
 const triggers = createTriggers(tasks, shutdown.signal);
 
 function stop() {
@@ -218,31 +222,18 @@ const server = createServer(async (req, res) => {
       if (result.status === "failed") return send(500, result.error ?? "Run failed after Merge approval");
       return send(200, result);
     }
-    const recovery = url?.match(/^\/(cancel|stop-step|retry|clear)\/([^/]+)(?:\/(\d+))?$/);
-    if (method === "POST" && recovery) {
-      const [, command, id, expected] = recovery;
-      const run = tasks.run(defined(id));
-      if (!run) return send(404, "Run not found");
-      if (expected !== undefined && Number(expected) !== (run.generation ?? run.attempts?.length ?? 0))
-        return send(409, "Step attempt changed. Refresh and try again.");
-      if (tasks.isStarting(run)) return send(409, "Run in progress");
-      if (tasks.request(run.id)) return send(409, "Task already queued");
-      if (command === "cancel" && (pendingGate(run.batch) || ["blocked", "gate", "wait"].includes(run.status))) {
-        const result = cancelled(run);
-        tasks.saveRun(result);
-        return send(200, result);
+    if (method === "POST") {
+      const [, action, id, runId, generation, extra] = url.split("/");
+      const command = recoveryCommand.safeParse(action);
+      if (command.success) {
+        const target = recoveryTarget.safeParse({ runId, generation: Number(generation) });
+        if (!id || !generation || !/^\d+$/.test(generation) || extra !== undefined || !target.success)
+          return send(400, "Expected Task ID, Run ID and generation");
+        const result = await recoverRun(command.data, id, target.data);
+        if (!result) return send(404, "Run not found");
+        if (typeof result === "string") return send(409, result);
+        return send(command.data === "retry" || command.data === "clear" ? 201 : 200, result);
       }
-      if (command === "stop-step" || command === "cancel") {
-        const session = active.get(run.id);
-        if (!session) return send(409, "Step is not running");
-        return send(200, await session.stop(command === "cancel"));
-      }
-      const clear = command === "clear";
-      if (run.routing?.pending) return send(409, "Cancel the Run or allow one extra visit");
-      if (pendingGate(run.batch)) return send(409, "Resolve the posting Gate first");
-      if (run.status !== (clear ? "blocked" : "failed"))
-        return send(409, clear ? "Clear requires a blocked Step" : "Retry requires a failed Step");
-      return send(201, await tasks.kickoff(run));
     }
     if (
       method === "POST" &&

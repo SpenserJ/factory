@@ -110,8 +110,7 @@ export function Flowchart({
   children: ReactNode;
 }) {
   const steps = run.steps ?? [{ ...run, name: run.step }];
-  const generation = run.generation ?? run.attempts?.length ?? 0;
-  const details = useQuery(outputQuery(run.id, generation, run.runId));
+  const details = useQuery(outputQuery(run.id, run.generation, run.runId));
   const [selection, select] = useState<string>();
   const [tab, setTab] = useState<string>();
   const pane = useRef<HTMLElement>(null);
@@ -363,7 +362,6 @@ export function InlinePath({
 }) {
   const steps = run.steps ?? [{ ...run, name: run.step }];
   const pair = reviewPair(run);
-  const generation = run.generation ?? run.attempts?.length ?? 0;
   const scope = [run.id, run.runId, run.number];
   const path = expansion(JSON.stringify([...scope, "path"]));
   const earlier = expansion(JSON.stringify([...scope, "earlier"]));
@@ -376,7 +374,7 @@ export function InlinePath({
         })
       : [];
   const details = useQuery({
-    ...outputQuery(run.id, generation, run.runId),
+    ...outputQuery(run.id, run.generation, run.runId),
     placeholderData: keepPreviousData,
     enabled: path["aria-expanded"] && steps.some((step) => expansion(attemptKey(run, step))["aria-expanded"]),
   });
@@ -427,7 +425,7 @@ export function InlinePath({
             data.sessionId === step.sessionId &&
             data.runId === run.runId &&
             (details.isPlaceholderData
-              ? step.log && data.log === step.log && data.generation !== undefined && data.generation < generation
+              ? step.log && data.log === step.log && data.generation !== undefined && data.generation < run.generation
               : data.generation === run.generation) ? (
               <SessionOutput
                 data={data}

@@ -8,6 +8,8 @@ import {
   pendingGate,
   preview,
   recoverable,
+  recoveryPath,
+  type RecoveryCommand,
   retryScope,
   reviewPair,
   type RecoveryAction,
@@ -390,30 +392,23 @@ function ReturnControls({ run }: { run: Run }) {
   );
 }
 
-export function RecoveryControls({
-  run,
-  generation,
-  quick = false,
-}: {
-  run: Run;
-  generation: number;
-  quick?: boolean;
-}) {
+export function RecoveryControls({ run, quick = false }: { run: Run; quick?: boolean }) {
   // A pending request can outlive the card when a Task changes groups.
   const mutationKey = ["recovery", run.runId ?? run.id];
   const error = useMutationState({ filters: { mutationKey }, select: (m) => m.state.error }).at(-1);
   const action = useMutation({
     mutationKey,
-    mutationFn: (command: string) => request(`/${command}/${run.id}/${generation}`, "POST"),
+    mutationFn: (path: string) => request(path, "POST"),
     onSettled: refresh,
   });
+  const submit = (command: RecoveryCommand) => action.mutate(recoveryPath(command, run.id, run));
   const command = run.status === "blocked" ? "clear" : run.status === "failed" ? "retry" : "stop-step";
   return (
     <>
       {!quick &&
         recoverable(run) &&
         (run.routing?.pending || (run.status === "failed" && run.visit?.continuity === "resume")) && (
-          <ReturnControls key={generation} run={run} />
+          <ReturnControls key={run.generation} run={run} />
         )}
       {!run.routing?.pending &&
         !pendingGate(run.batch) &&
@@ -424,7 +419,7 @@ export function RecoveryControls({
               className={quick ? "primary" : undefined}
               type="button"
               disabled={action.isPending}
-              onClick={() => action.mutate(command)}
+              onClick={() => submit(command)}
             >
               {command === "clear" ? "Clear" : command === "retry" ? "Retry" : "Stop Step"}
               {quick && retryScope(run) === "both-reviews" && " both reviews"}
@@ -432,7 +427,7 @@ export function RecoveryControls({
           </>
         )}
       {!quick && (pendingGate(run.batch) || !["done", "failed", "cancelled"].includes(run.status)) && (
-        <button type="button" disabled={action.isPending} onClick={() => action.mutate("cancel")}>
+        <button type="button" disabled={action.isPending} onClick={() => submit("cancel")}>
           Cancel Run
         </button>
       )}

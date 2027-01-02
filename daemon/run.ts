@@ -162,7 +162,7 @@ ${outputs}`;
   let publicationReceipt = previous?.publicationReceipt;
   let prUrl = last?.primaryRepo === kickoff.primaryRepo ? last?.prUrl : undefined;
   const { hold, remainingHolds }: Pick<Run, "hold" | "remainingHolds"> = progress;
-  let generation = last ? (last.generation ?? last.attempts?.length ?? 0) + 1 : 0;
+  let generation = last ? last.generation + 1 : 0;
   const folder = `.factory/runs/${runId}`;
   const directory = (step: RunStep) => `${step.folder}/${step.name}`;
   function restoreHandoff(step: RunStep, text: string) {

@@ -17,6 +17,7 @@ function questionPage() {
   const run = {
     id: "task",
     runId: "original",
+    generation: 0,
     steps: [],
     pipeline: "dev",
     key: { issue: "app#1" },
@@ -85,6 +86,7 @@ test("preview, clear and edit a Question before sending one reply", async () => 
           run={{
             id: "release",
             runId: "run",
+            generation: 0,
             steps: [],
             pipeline: "dev",
             key: { issue: "app#1" },

@@ -146,7 +146,7 @@ export function move(
     rewindFloor: plan.rewindFloor,
     step: current.name,
     status: "running",
-    generation: (run.generation ?? 0) + 1,
+    generation: run.generation + 1,
     questions: undefined,
     poll: undefined,
     stalled: undefined,

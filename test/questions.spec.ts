@@ -25,7 +25,7 @@ test("only the intended live reviewer receives the formatted reply once", () =>
     const run: Run = await request("POST", "/queue", { pipeline: "dev", args: ["app#1"], workspace }, 201);
     const show = async (): Promise<Run> => (await request("GET", "/tasks"))[0];
     await expect.poll(async () => (await show()).questions, { timeout: 4000 }).toHaveLength(2);
-    const { questions } = await show();
+    const { questions, generation } = await show();
     const target = questions?.find((q) => q.step === "code-review");
     const sibling = questions?.find((q) => q.step === "my-code-review");
     assert.isDefined(target);
@@ -37,7 +37,7 @@ test("only the intended live reviewer receives the formatted reply once", () =>
     await request("POST", path(run.runId), reply, 409);
     await expect.poll(async () => (await show()).steps.find((s) => s.name === "code-review")?.status).toBe("done");
     expect((await show()).questions).toEqual([sibling]);
-    await request("POST", `/cancel/${run.id}`);
+    await request("POST", `/cancel/${run.id}/${run.runId}/${generation}`);
     const { folder } = run;
     assert.isDefined(folder);
     const transcript = (name: string) => readFileSync(join(workspace, folder, name, "TRANSCRIPT.md"), "utf8");
