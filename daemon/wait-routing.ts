@@ -35,15 +35,17 @@ function routeFeedback(run: Run, plans: NonNullable<Decision["plans"]>, revision
   const batch = { source, pr, revision, reason, items };
   const next = { ...run, routing: { ...routing, feedback: [...(routing.feedback ?? []), batch] } };
   if (!first) return next;
-  const ids = items.map((item) => item.id);
+  const evidenceIds = items
+    .filter((item) => item.requests.some((request) => request.destination === first))
+    .map((item) => item.id);
   return route(next, {
     source,
     destination: first,
     outcome: defined(requests.find((request) => request.destination === first)).outcome,
     reason,
     revision,
-    evidence: `${pr}: ${ids.join(", ")}`,
-    trigger: { event, ids, pr },
+    evidence: `${pr}: ${evidenceIds.join(", ")}`,
+    trigger: { event, ids: items.map((item) => item.id), pr },
   });
 }
 

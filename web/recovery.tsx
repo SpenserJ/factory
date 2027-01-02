@@ -314,8 +314,8 @@ export function VisitHistory({ run }: { run: Run }) {
           {items.map(({ id, state, decision, responsePlan, requests }) => (
             <p key={id}>
               <strong>{id}</strong> ({state.replaceAll("-", " ")}): {decision} Response plan: {responsePlan}
-              {requests.map(({ destination, delivered, instructions }) => (
-                <span key={`${destination}:${instructions}`}>
+              {requests.map(({ outcome, destination, delivered, instructions }) => (
+                <span key={outcome}>
                   <br />
                   {destination} ({delivered ? "delivered" : "pending"}): {instructions}
                 </span>

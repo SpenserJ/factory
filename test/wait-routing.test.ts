@@ -64,9 +64,11 @@ test("mixed feedback survives restart and another return, with private notes del
   put("outcome-check", code);
   const started = await until(id, (r) => r.step === "implement" && "output" in r && r.output === "Working now");
   assert.match(started.steps[0]?.prompt ?? "", /Round half up/);
-  assert.doesNotMatch(started.steps[0]?.prompt ?? "", /Explain rounding|Confirm both changes/);
+  assert.doesNotMatch(started.steps[0]?.prompt ?? "", /comment:1|Explain rounding|Confirm both changes/);
   assert.equal(started.routing?.returns.length, 1);
   assert.equal(started.routing?.returns[0]?.destination, "implement");
+  assert.match(started.routing?.returns[0]?.evidence ?? "", /: comment:2$/);
+  assert.deepEqual(started.routing?.returns[0]?.trigger?.ids, ["comment:1", "comment:2"]);
   assert.match(started.routing?.feedback?.[0]?.reason ?? "", /implement, pr/);
   assert.equal(started.routing?.bySource["wait.4.review-feedback"]?.remaining, 0);
   comments(1, 2, 3);
