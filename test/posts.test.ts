@@ -3,7 +3,7 @@ import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
-import { dev, fixture } from "./fixture.ts";
+import { daemonRequest, dev, fixture } from "./fixture.ts";
 import type { Run } from "../shared/index.ts";
 import { draft } from "../shared/index.ts";
 
@@ -32,7 +32,7 @@ async function setup(
   t: TestContext,
   pr?: { prompt: string; gated: boolean; action?: "open" | "update"; condition?: "merged" | "ready-to-merge" },
 ) {
-  const { home, adopt, configure, cli, request } = fixture(t);
+  const { home, adopt, configure, cli, request, read } = fixture(t);
   const { workspace } = adopt();
   const put = (file: string, value: unknown) => writeFileSync(join(workspace, file), JSON.stringify(value));
   const review = pr
@@ -72,22 +72,16 @@ async function setup(
   } else put("draft", { items });
   writeFileSync(join(workspace, "finish"), "");
   const { id } = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout);
-  const { origin } = new URL((await cli("open", "--print")).stdout.trim());
-  const headers = () => ({ authorization: `Bearer ${readFileSync(join(home, "token"), "utf8")}` });
   async function settled(): Promise<Run> {
     for (let i = 0; i < 100; i++) {
-      const run = (await (await fetch(`${origin}/runs/${id}`, { headers: headers() })).json()) as Run;
+      const run: Run = await read("show", id);
       if (run.status !== "running" && run.status !== "wait") return run;
       await wait(40);
     }
     throw Error("Run did not settle");
   }
   async function gate(run: Run, action: string, items: object[], status = 201) {
-    const res = await fetch(`${origin}/gate/${id}`, {
-      method: "POST",
-      headers: headers(),
-      body: JSON.stringify({ generation: run.generation, action, items }),
-    });
+    const res = await daemonRequest(home, "POST", `/gate/${id}`, { generation: run.generation, action, items });
     const result = await res.json();
     assert.equal(res.status, status, JSON.stringify(result));
     if (status === 409) assert.equal(result, "Gate no longer pending");
@@ -333,7 +327,7 @@ for (const action of ["open", "update"] as const) {
 }
 
 test("bare /pr requires a valid Task branch before preview even without a declared Gate", async (t) => {
-  const { cli, configure, adopt } = fixture(t);
+  const { cli, configure, adopt, read } = fixture(t);
   const { workspace } = adopt();
   configure({ dev: { ...dev, items: [{ kind: "step", name: "finish", prompt: "/pr" }] } });
   writeFileSync(
@@ -352,7 +346,7 @@ test("bare /pr requires a valid Task branch before preview even without a declar
   writeFileSync(join(workspace, "finish"), "");
   const { id } = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout);
   for (let i = 0; i < 30; i++) {
-    const run = JSON.parse((await cli("show", id)).stdout);
+    const run = await read("show", id);
     if (run.status !== "running") {
       assert.equal(run.status, "failed");
       assert.match(run.error, new RegExp(`Head: factory/${id}`));
@@ -364,7 +358,7 @@ test("bare /pr requires a valid Task branch before preview even without a declar
 });
 
 test("explicitly reported unattended PRs are verified without a posting Gate", async (t) => {
-  const { home, cli, configure, adopt } = fixture(t);
+  const { home, cli, configure, adopt, read } = fixture(t);
   const { workspace } = adopt();
   configure({ dev: { ...dev, items: [{ kind: "step", name: "finish", prompt: "/pr Open the PR." }] } });
   const { id } = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout);
@@ -372,7 +366,7 @@ test("explicitly reported unattended PRs are verified without a posting Gate", a
   writeFileSync(join(workspace, "report"), JSON.stringify({ status: "done", produced: [pull.url], prUrl: pull.url }));
   writeFileSync(join(workspace, "finish"), "");
   for (let i = 0; i < 30; i++) {
-    const run = JSON.parse((await cli("show", id)).stdout);
+    const run = await read("show", id);
     if (run.status !== "running") return assert.equal(run.prUrl, pull.url, run.error);
     await wait(40);
   }

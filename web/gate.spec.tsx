@@ -3,13 +3,94 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
+import { findings } from "../shared/index.ts";
+import { first, second } from "../test/findings.ts";
 import { client } from "./client.ts";
-import { Gate } from "./gate.tsx";
+import { FindingsGate, Gate } from "./gate.tsx";
 
 afterEach(() => {
   cleanup();
   client.clear();
   vi.unstubAllGlobals();
+});
+
+test("Finding selections draft a review without posting it", async () => {
+  const user = userEvent.setup();
+  const requests: unknown[] = [];
+  vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+    requests.push({ path, method: init.method, body: JSON.parse(String(init.body)) });
+    return Response.json({});
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <FindingsGate id="review" generation={3} findings={findings.parse([first, second])} draftReview />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByRole("button", { name: "Draft review (1 kept)" })).toBeDefined();
+  await user.click(within(screen.getByRole("group", { name: /^F1:/ })).getByLabelText("Drop"));
+  expect(screen.getByRole("button", { name: "Draft review (0 kept)" })).toBeDefined();
+  for (const keep of screen.getAllByLabelText("Keep")) await user.click(keep);
+  await user.click(screen.getByRole("button", { name: "Draft review (2 kept)" }));
+  expect(requests).toEqual([
+    {
+      path: "/findings/review",
+      method: "POST",
+      body: {
+        generation: 3,
+        items: [
+          { id: "F1", action: "keep" },
+          { id: "F2", action: "keep" },
+        ],
+      },
+    },
+  ]);
+});
+
+test("overriding a verdict submits the chosen action and surfaces a changed PR", async () => {
+  const user = userEvent.setup();
+  const send = vi.fn(async (_path: string, _init: RequestInit) =>
+    Response.json("PR closed or changed", { status: 409 }),
+  );
+  vi.stubGlobal("fetch", send);
+  render(
+    <QueryClientProvider client={client}>
+      <Gate
+        id="review"
+        generation={4}
+        batch={{
+          phase: "preview",
+          posted: [],
+          items: [
+            {
+              id: "review",
+              target: { kind: "github-pr-review", locator: "example/app#2" },
+              content: "Feedback",
+              why: "Checked",
+              include: true,
+              review: { event: "COMMENT", comments: [] },
+            },
+          ],
+        }}
+      />
+    </QueryClientProvider>,
+  );
+  const verdict = screen.getByLabelText("Review action");
+  await user.selectOptions(verdict, "APPROVE");
+  expect(screen.getByRole("button", { name: "Submit review: Approve" })).toBeDefined();
+  await user.selectOptions(verdict, "REQUEST_CHANGES");
+  await user.click(screen.getByRole("button", { name: "Submit review: Request changes" }));
+  expect(await screen.findByRole("alert")).toHaveProperty("textContent", "PR closed or changed");
+  expect(send).toHaveBeenCalledExactlyOnceWith(
+    "/gate/review",
+    expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({
+        generation: 4,
+        action: "approve",
+        items: [{ id: "review", include: true, note: "", event: "REQUEST_CHANGES" }],
+      }),
+    }),
+  );
 });
 
 test("split previews show labels and require Send back for changes except Skip all", async () => {

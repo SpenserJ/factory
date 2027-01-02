@@ -234,12 +234,11 @@ test("Wayfinder reserves both built-in Pipeline names and requires distinct GitH
 });
 
 test("chart and ticket Gates queue only selected children paused; map checks resume after restart", async (t) => {
-  const { read, cli, suite, home, env } = fixture(t);
+  const { read, cli, suite, home, setTime } = fixture(t);
   const { root } = suite();
   const put = (name: string, value: unknown) => writeFileSync(join(home, name), JSON.stringify(value));
   put("config.json", { pipelines: {}, workspacesRoot: root });
-  put("now", 1800000000000);
-  Object.assign(env, { NODE_OPTIONS: `--import=${new URL("clock.mjs", import.meta.url)}` });
+  setTime(1800000000000);
   writeFileSync(
     join(home, "gh"),
     `#!/bin/sh
@@ -359,10 +358,10 @@ esac
   await until(ticket.id, (r) => r.status === "done");
   await cli("stop");
   reply();
-  put("now", 1800000060000);
+  setTime(1800000060000);
   await until(chart.id, (r) => r.poll?.result === "unknown");
   reply(2);
-  put("now", 1800000120000);
+  setTime(1800000120000);
   const done = await until(chart.id, (r) => r.status === "done");
   assert.equal(done.sessionId, waiting.sessionId);
   assert.deepEqual(

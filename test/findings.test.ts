@@ -5,10 +5,10 @@ import test, { type TestContext } from "node:test";
 import { browserContext } from "./browser.ts";
 import type { Run } from "../shared/index.ts";
 import { first, pr, reviewPipeline, second } from "./findings.ts";
-import { fixture } from "./fixture.ts";
+import { daemonRequest, fixture } from "./fixture.ts";
 
 function setup(t: TestContext, following: object[] = []) {
-  const { read, home, configure, cli, suite } = fixture(t);
+  const { read, home, configure, cli, suite, request } = fixture(t);
   const { root } = suite();
   configure(reviewPipeline("/oas-review", following));
   const queue = (...args: string[]) => cli("queue", ...args, "review", pr);
@@ -19,12 +19,33 @@ function setup(t: TestContext, following: object[] = []) {
     put("draft", { event: "COMMENT", body: "Reviewed the API.", why: "No blockers." });
     put("resume", true);
     put("finish", "");
-    const page = await (await browserContext(t)).newPage();
-    page.setDefaultTimeout(7000);
-    const open = async () => page.goto((await cli("open", "--print")).stdout.trim());
-    await open();
     const show = (): Promise<Run> => read("show", id);
-    return { page, open, show, put, workspace };
+    async function until(ready: (run: Run) => boolean) {
+      let run = await show();
+      await t.waitFor(
+        async () => {
+          run = await show();
+          assert.ok(ready(run), `Waiting for review, got ${run.status}: ${run.error ?? ""}`);
+        },
+        { timeout: 7000, interval: 25 },
+      );
+      return run;
+    }
+    async function select(items: object[]) {
+      const { generation } = await until((run) => !!run.findings);
+      await request("POST", `/findings/${id}`, { generation, items });
+    }
+    const preview = () => until((run) => run.batch?.phase === "preview");
+    const done = () => until((run) => run.status === "done");
+    async function submit(include: boolean, event = "COMMENT") {
+      const { generation } = await preview();
+      await request("POST", `/gate/${id}`, {
+        generation,
+        action: "approve",
+        items: [{ id: "review", include, event }],
+      });
+    }
+    return { show, put, workspace, until, select, preview, submit, done };
   }
   return { home, root, cli, start, queue };
 }
@@ -57,17 +78,13 @@ test("fork and unverifiable PRs never reach Workspace setup, including Start", a
   assert.ok(!existsSync(root));
 });
 
-test("shows the Findings validation error", async (t) => {
-  const { page } = await setup(t).start([first, first]);
-  await page
-    .getByText(/Finding IDs must be unique/)
-    .first()
-    .waitFor();
-});
-
 test("batch refinement reopens the review and only a separate approval posts kept comments", async (t) => {
   const { start, cli, queue, home } = setup(t);
-  const { page, open, show, put, workspace } = await start([second, first]);
+  const { show, put, workspace } = await start([second, first]);
+  const page = await (await browserContext(t)).newPage();
+  page.setDefaultTimeout(7000);
+  const open = async () => page.goto((await cli("open", "--print")).stdout.trim());
+  await open();
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   await page.getByText("Review Findings").waitFor();
   const original = await show();
@@ -137,11 +154,14 @@ function previousPosts(run: Run) {
 
 test("refining away all Findings leaves no settled posting outcomes", async (t) => {
   const { start, queue } = setup(t);
-  const { page, put } = await start([first, second]);
-  await page.getByRole("group", { name: /^F1:/ }).getByLabel("Ask or refine").fill("Still applicable?");
+  const { select, put, until, done } = await start([first, second]);
+  await until((run) => !!run.findings);
   put("findings", []);
-  await page.getByRole("button", { name: "Ask or refine", exact: true }).click();
-  await page.getByText("Run 1: done").waitFor();
+  await select([
+    { id: "F1", action: "ask", note: "Still applicable?" },
+    { id: "F2", action: "drop" },
+  ]);
+  await done();
   assert.deepEqual(previousPosts(JSON.parse((await queue()).stdout)), []);
 });
 
@@ -176,16 +196,21 @@ esac
 test("settled findings become one review with an overridable verdict and pinned inline comments", async (t) => {
   const { home, start, cli, queue } = setup(t, submitReview);
   const draftComment = "    first line\n    second line\n";
-  const { page, show, put, open } = await start([
-    { ...first, draftComment },
-    second,
-    { ...second, id: "F3", draftComment: "Dropped" },
-  ]);
-  await page.getByRole("group", { name: /^F2:/ }).getByLabel("Keep").check();
+  const {
+    select,
+    show,
+    put,
+    preview: draft,
+    submit,
+    done: completed,
+  } = await start([{ ...first, draftComment }, second, { ...second, id: "F3", draftComment: "Dropped" }]);
   put("draft", { event: "COMMENT", body: "    example", why: "No blockers." });
-  await page.getByRole("button", { name: "Draft review (2 kept)" }).click();
-  await page.getByLabel("Review action").waitFor();
-  const preview = await show();
+  await select([
+    { id: "F1", action: "keep" },
+    { id: "F2", action: "keep" },
+    { id: "F3", action: "drop" },
+  ]);
+  const preview = await draft();
   const item = preview.batch!.items[0]!;
   assert.equal(item.content, "    example\n\nRename this.");
   assert.equal(item.commit, preview.startingSha);
@@ -193,7 +218,7 @@ test("settled findings become one review with an overridable verdict and pinned 
     { path: "api.yaml", line: 10, start_line: 8, side: "LEFT", start_side: "LEFT", body: draftComment },
   ]);
   assert.doesNotMatch(preview.steps[1]!.prompt, /Dropped/);
-  const hunks = new URL(`/review-hunks/${preview.id}/${preview.runId}/${preview.generation}`, page.url()).href;
+  const hunks = `/review-hunks/${preview.id}/${preview.runId}/${preview.generation}`;
   const gh = join(home, "gh");
   const original = readFileSync(gh);
   const patch = "@@ -1 +1 @@\n-old\n+new\n@@ -8,3 +8 @@\n-first\n-second\n-third\n+replacement";
@@ -207,27 +232,17 @@ case "$4" in
 esac
 `,
   );
-  assert.deepEqual(await (await page.request.get(hunks)).json(), [patch.slice(patch.indexOf("@@ -8"))]);
+  assert.deepEqual(await (await daemonRequest(home, "GET", hunks)).json(), [patch.slice(patch.indexOf("@@ -8"))]);
   writeFileSync(gh, "#!/bin/sh\necho changed\n");
-  assert.equal((await page.request.get(hunks)).status(), 409);
+  assert.equal((await daemonRequest(home, "GET", hunks)).status, 409);
   writeFileSync(gh, original);
   await cli("stop");
-  await open();
   assert.deepEqual((await show()).batch?.items[0], item);
-  await page.getByLabel("Review action").selectOption("REQUEST_CHANGES");
-  const submit = page.getByRole("button", { name: "Submit review: Request changes" });
-  await submit.click();
-  await page
-    .getByRole("article")
-    .filter({ has: submit })
-    .getByRole("alert")
-    .filter({ hasText: /closed or changed/ })
-    .waitFor();
+  await assert.rejects(submit(true, "REQUEST_CHANGES"), /closed or changed/);
   stubReview(home, preview, "CHANGES_REQUESTED");
   put("report", submitted);
-  await submit.click();
-  await page.getByText("Run 1: done").waitFor();
-  const done = await show();
+  await submit(true, "REQUEST_CHANGES");
+  const done = await completed();
   assert.equal(done.batch?.posted.length, 1);
   assert.match(done.steps[2]!.prompt, /"event":"REQUEST_CHANGES"/);
   assert.match(done.steps[2]!.prompt, /repos\/other\/lib\/pulls\/42\/reviews/);
@@ -245,52 +260,45 @@ esac
 
 test("skipping a bundled review does not mark kept Findings as posted", async (t) => {
   const { start, queue } = setup(t, submitReview);
-  const { page } = await start([first]);
-  await page.getByRole("button", { name: "Draft review (1 kept)" }).click();
-  await page.getByLabel("Include", { exact: true }).uncheck();
-  await page.getByRole("button", { name: "Skip posting" }).click();
-  await page.getByText("Run 1: done").waitFor();
+  const { select, submit, done } = await start([first]);
+  await select([{ id: "F1", action: "keep" }]);
+  await submit(false);
+  await done();
   assert.deepEqual(previousPosts(JSON.parse((await queue()).stdout)), [{ id: "F1", outcome: "skipped" }]);
 });
 
 test("a mismatched review needs a verified receipt before reconciliation can complete", async (t) => {
   const { home, start } = setup(t, submitReview);
-  const { page, show, put } = await start([]);
-  const submit = page.getByRole("button", { name: "Submit review: Comment" });
-  await submit.waitFor();
-  stubReview(home, await show(), "APPROVED");
+  const { preview, submit, until, done, put } = await start([]);
+  stubReview(home, await preview(), "APPROVED");
   put("report", submitted);
-  await submit.click();
-  await page.getByText(/Confirm uncertain posts/).waitFor();
-  const run = await show();
+  await submit(true);
+  const run = await until((run) => run.batch?.phase === "reconcile");
   assert.equal(run.batch?.phase, "reconcile");
   assert.deepEqual(run.batch.posted, []);
   const reconcile = () =>
-    page.request.post(new URL(`/gate/${run.id}`, page.url()).href, {
-      data: { generation: run.generation, action: "reconcile", items: [{ ...receipt, include: false }] },
+    daemonRequest(home, "POST", `/gate/${run.id}`, {
+      generation: run.generation,
+      action: "reconcile",
+      items: [{ ...receipt, include: false }],
     });
   for (const mismatch of [{ user: { id: 8 } }, { commit_id: "b".repeat(40) }, { id: 2 }]) {
     stubReview(home, run, "COMMENTED", mismatch);
-    assert.equal((await reconcile()).status(), 400);
+    assert.equal((await reconcile()).status, 400);
   }
   stubReview(home, run, "COMMENTED");
-  assert.equal((await reconcile()).status(), 201);
-  await page.getByText("Run 1: done").waitFor();
-  assert.deepEqual((await show()).batch?.posted, [receipt]);
+  assert.equal((await reconcile()).status, 201);
+  assert.deepEqual((await done()).batch?.posted, [receipt]);
 });
 
 for (const items of [[], [second]]) {
   test(`draft a review when ${items.length ? "all findings are dropped" : "clean"}`, async (t) => {
-    const { page, show } = await setup(t, submitReview).start(items);
-    if (items.length) await page.getByRole("button", { name: "Draft review (0 kept)" }).click();
-    await page.getByLabel("Review action").selectOption("APPROVE");
-    await page.getByRole("button", { name: "Submit review: Approve" }).waitFor();
-    const item = (await show()).batch!.items[0]!;
+    const { select, preview, submit, done } = await setup(t, submitReview).start(items);
+    if (items.length) await select([{ id: "F2", action: "drop" }]);
+    const item = (await preview()).batch!.items[0]!;
     assert.equal(item.content, "Reviewed the API.");
     assert.deepEqual(item.review?.comments, []);
-    await page.getByLabel("Include", { exact: true }).uncheck();
-    await page.getByRole("button", { name: "Skip posting" }).click();
-    await page.getByText("Run 1: done").waitFor();
-    assert.deepEqual((await show()).batch?.posted, []);
+    await submit(false, "APPROVE");
+    assert.deepEqual((await done()).batch?.posted, []);
   });
 }

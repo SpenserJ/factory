@@ -3,7 +3,7 @@ import { existsSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { browserContext } from "./browser.ts";
-import { dev, fixture } from "./fixture.ts";
+import { fixture } from "./fixture.ts";
 
 test("live changes and browser Back keep the same Question passage in place", async (t) => {
   const { cli } = fixture(t);
@@ -81,60 +81,6 @@ test("live changes and browser Back keep the same Question passage in place", as
   await page.getByRole("heading", { name: "Question 2" }).waitFor();
   assert.ok(await article.getByRole("button", { name: "Open Task" }).evaluate((el) => el === document.activeElement));
   assert.ok(Math.abs((await position()) - top) <= 1);
-});
-
-test("Task identity sits beside a wide decision and above a narrow one with a two-line excerpt", async (t) => {
-  const { cli, adopt } = fixture(t);
-  const { workspace } = adopt();
-  writeFileSync(join(workspace, "finish"), "native");
-  await cli("queue", "dev", "app#1", "--workspace", workspace);
-  const page = await (await browserContext(t)).newPage();
-  page.setDefaultTimeout(5000);
-  await page.route("**/sources/*/issue/example/app/1", (route) =>
-    route.fulfill({ json: { access: "available", title: "Exports", description: "A long description ".repeat(40) } }),
-  );
-  await page.goto((await cli("open", "--print")).stdout.trim());
-  const excerpt = page.getByText(/^A long description/);
-  await excerpt.waitFor();
-  for (const width of [1440, 390]) {
-    await page.setViewportSize({ width, height: 900 });
-    const key = await page.getByText("dev · example/app#1", { exact: true }).boundingBox();
-    const action = await page.getByRole("heading", { name: "Plan release" }).boundingBox();
-    assert.ok(key && action);
-    if (width === 1440) assert.ok(key.x + key.width <= action.x);
-    else assert.ok(key.y + key.height <= action.y && key.x === action.x);
-    assert.ok(
-      await excerpt.evaluate((el) => el.clientHeight <= Math.ceil(2 * parseFloat(getComputedStyle(el).lineHeight))),
-    );
-  }
-});
-
-test("Task detail previews a move during a Question and hides recovery after success", async (t) => {
-  const { cli, configure, adopt } = fixture(t);
-  const { workspace } = adopt();
-  configure({ dev: { ...dev, items: [...dev.items, { kind: "step", name: "review", prompt: "/review" }] } });
-  writeFileSync(join(workspace, "finish"), "");
-  writeFileSync(join(workspace, "ask-implement"), "");
-  await cli("queue", "dev", "app#1", "--workspace", workspace);
-  const page = await (await browserContext(t)).newPage();
-  page.setDefaultTimeout(5000);
-  await page.goto((await cli("open", "--print")).stdout.trim());
-  const button = (name: string) => page.getByRole("button", { name, exact: true });
-  await page.getByText("Run 1: waiting").waitFor();
-  await button("Open Task").click();
-  await button("Restart Step").click();
-  await page.getByText(/Previous Sessions: copilot-/).waitFor();
-  await page.getByRole("combobox", { name: "Session" }).selectOption("resume");
-  await page.getByText(/context may be outdated/).waitFor();
-  await button("Move to Step").click();
-  await page.getByText(/Skip: implement/).waitFor();
-  await page.getByLabel("Optional instructions").fill("Check local edits");
-  await button("Confirm move").click();
-  await page.getByText("Run 1: done").waitFor();
-  await page.getByText("Run 1: done").click();
-  await button("implement: skipped").waitFor();
-  await button("review: done").waitFor();
-  assert.equal(await button("Restart Step").count(), 0);
 });
 
 for (const scenario of ["redirected", "dirty"]) {

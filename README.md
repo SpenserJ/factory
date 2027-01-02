@@ -522,7 +522,7 @@ corepack enable
 pnpm install --frozen-lockfile
 pnpm check                                  # TypeScript
 pnpm lint                                   # Lint and format
-CHROME_CHANNEL=chrome TEST_CONCURRENCY=2 pnpm test  # Tests
+CHROME_CHANNEL=chrome TEST_CONCURRENCY=4 pnpm test  # Tests
 ```
 
 **Lint and format** runs Biome on JavaScript and TypeScript files (including JSX, TSX and module variants). `pnpm lint` checks the whole repository. `pnpm lint:fix` formats files and applies safe fixes. Resolve remaining diagnostics manually and rerun the check.
@@ -531,15 +531,15 @@ CI checks whole files changed since the PR merge base. To reproduce it locally, 
 
 To opt into pre-commit checks, run `git config --local core.hooksPath .githooks` if you don't already use a custom hooks directory. This applies to all worktrees of this clone. The hook checks committed changes against `origin/HEAD` (`--changed`) and then staged files (`--staged`). To opt out, run `git config --local --unset core.hooksPath`.
 
-The checks run independently. `pnpm test` builds the UI in test mode, runs Vitest, then runs the CLI, API, browser and demo tests with `node:test`. The **Tests** job uses Google Chrome preinstalled on GitHub's Ubuntu runner and sets `TEST_CONCURRENCY=2` to run up to two `node:test` files at once. This setting does not affect Vitest. Locally, omit it to use Node's default parallelism. Without Chrome, run `pnpm exec playwright install --with-deps chromium` and omit `CHROME_CHANNEL`.
+The checks run independently. `pnpm test` builds the UI in test mode, then runs Vitest alongside CLI, API and browser integration tests with `node:test`. The **Tests** job uses Google Chrome preinstalled on GitHub's Ubuntu runner and sets `TEST_CONCURRENCY=4` to run up to four `node:test` files at once. This setting does not affect Vitest. Locally, omit it to use Node's default parallelism. Without Chrome, run `pnpm exec playwright install --with-deps chromium` and omit `CHROME_CHANNEL`.
 
 Run `pnpm test:unit web/questions.spec.tsx` for Question replies or `pnpm test:unit web/gate.spec.tsx` for Posting Gate selection, approval counts, edits and Skip posting. These jsdom tests check rendered controls and outgoing requests without a build, daemon or browser. The Gate demos and daemon tests still check posting Session effects.
 
-Vitest runs `*.spec.ts` and `*.spec.tsx` in Node by default. Add `// @vitest-environment jsdom` for rendered controls. `node:test` runs `test/*.test.ts` and `test/demos/*.test.ts` against the test build.
+`pnpm test:unit` runs `*.spec.ts` and `*.spec.tsx` in Vitest without a build or browser. Add `// @vitest-environment jsdom` for rendered controls. Keep browser behavior such as passage positioning and multi-tab alerts in `test/*.test.ts`. Run `pnpm test:demos` separately to check `test/demos/*.test.ts` without recording media.
 
 Run `pnpm test:unit test/archive.spec.ts` without a build or Chrome. `withDaemon` runs the production HTTP handler in a Node worker thread with a disposable home, simulated Suite, GitHub CLI and Copilot, and real files. The archive checks are split by behavior:
 
 - `test/archive.spec.ts` verifies that simultaneous daemons cannot see each other's Tasks and that disposable homes are removed after success and failure. It checks clean deletion, Adopted Workspace retention, redirected symlink protection, dirty keep/delete and unexpected content. It verifies refusal IDs, rejected confirmations for active, re-queued and superseded Runs, file contents, saved Runs, list visibility and fresh Task identity.
 - `test/browser-tasks.test.ts` checks confirmation on the current Run, refusal messages, when force deletion is offered, reload, cancellation, retry, keep and delete. After a real daemon restart it checks the archived Task by ID, its absence from `list` and a fresh Task at Run 1.
 
-Run `pnpm test:unit test/findings.spec.ts` without a build or Chrome. It checks schema rejection and verifies that duplicate Finding IDs fail the Run after exactly two repairs recorded in the transcript. For reviews that post individual comments, it checks that clean reviews and dropping all Findings produce no Draft, batch or posting Session, and that dropping the last Finding advances to the next Step without repeating review. `test/findings.test.ts` keeps the visible validation error, refinement and separate Draft approval in the browser. The review demos remain in `test/demos/findings.test.ts`.
+Run `pnpm test:unit test/findings.spec.ts` without a build or Chrome. It checks schema rejection and verifies that duplicate Finding IDs fail the Run after exactly two repairs recorded in the transcript. For reviews that post individual comments, it checks that clean reviews and dropping all Findings produce no Draft, batch or posting Session, and that dropping the last Finding advances to the next Step without repeating review. `web/tasks.spec.tsx` checks the visible validation error in jsdom. `test/findings.test.ts` checks refinement and separate Draft approval in the browser and posting outcomes through the daemon.

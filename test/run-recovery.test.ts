@@ -215,7 +215,7 @@ test("history without a PR snapshot is readable but cannot resume", async (t) =>
 });
 
 test("restart skips malformed and older Runs without rewriting them or hiding valid Runs", async (t) => {
-  const { cli, adopt, home } = fixture(t);
+  const { cli, adopt, home } = fixture(t, "process");
   const { workspace, sha } = adopt();
   const id = crypto.randomUUID();
   const log = join(home, "runs", `${id}.jsonl`);

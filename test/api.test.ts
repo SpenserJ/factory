@@ -1,13 +1,23 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { fixture } from "./fixture.ts";
 
+test("missing GitHub fixtures fail closed instead of using a host CLI", (t) => {
+  const { home, env } = fixture(t, "process");
+  unlinkSync(join(home, "gh"));
+  const path = execFileSync("/bin/sh", ["-c", "command -v gh"], { env, encoding: "utf8" }).trim();
+  assert.equal(path, join(import.meta.dirname, "bin/gh"));
+  assert.throws(() => execFileSync(path, ["api", "user"], { env, stdio: "pipe" }), /Missing simulated GitHub/);
+  assert.equal(env.GH_TOKEN, undefined);
+  assert.equal(env.GITHUB_TOKEN, undefined);
+});
+
 test("foreground serve authenticates requests and revalidates input", { timeout: 10000 }, async (t) => {
-  const { env, cli, home } = fixture(t);
+  const { env, cli, home } = fixture(t, "process");
   const server = spawn(process.execPath, ["cli/main.ts", "serve"], { env });
   const [line] = await once(server.stdout, "data");
   const origin = String(line).trim().split(" ").at(-1);

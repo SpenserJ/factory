@@ -1,7 +1,6 @@
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { build } from "vite";
 import { dev, simulated } from "./fixture.ts";
 
 mkdirSync(".factory-dev", { recursive: true, mode: 0o700 });
@@ -15,6 +14,7 @@ if (args[0] !== "stop" && args[0] !== "--help" && args[0] !== "-h") {
   suite();
   if (!existsSync(join(home, "config.json"))) configure({ dev });
   if (args[0] === "open") {
+    const { build } = await import("vite");
     const root = fileURLToPath(new URL("../web", import.meta.url));
     await build({ root, mode: "dev", build: { outDir: join(home, "dist") }, logLevel: "error" });
     const marker = join(home, "seeded");

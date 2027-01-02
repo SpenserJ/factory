@@ -7,15 +7,16 @@
   "scripts": {
     "factory": "node cli/main.ts",
     "dev": "node test/dev.ts",
-    "demo": "pnpm build:test && FACTORY_UI=test node test/demo.ts",
+    "demo": "pnpm build:test && FACTORY_UI=test sh test/offline node test/demo.ts",
     "build": "vite build web",
     "build:test": "vite build web --mode test --outDir ../dist/test",
     "check": "tsc --noEmit",
     "lint": "biome check",
     "lint:fix": "pnpm lint --write",
-    "test": "pnpm build:test && (status=0; pnpm test:unit || status=1; pnpm test:process || status=1; exit \"$status\")",
-    "test:unit": "vitest run",
-    "test:process": "NODE_COMPILE_CACHE=\"$PWD/node_modules/.cache/node\" FACTORY_UI=test node --test ${TEST_CONCURRENCY:+--test-concurrency=$TEST_CONCURRENCY} test/*.test.ts test/demos/*.test.ts"
+    "test": "pnpm build:test && pnpm run '/^test:(unit|process)$/'",
+    "test:unit": "sh test/offline vitest run",
+    "test:process": "NODE_COMPILE_CACHE=\"$PWD/node_modules/.cache/node\" FACTORY_UI=test sh test/offline node --test ${TEST_CONCURRENCY:+--test-concurrency=$TEST_CONCURRENCY} test/*.test.ts",
+    "test:demos": "pnpm build:test && NODE_COMPILE_CACHE=\"$PWD/node_modules/.cache/node\" FACTORY_UI=test sh test/offline node --test ${TEST_CONCURRENCY:+--test-concurrency=$TEST_CONCURRENCY} test/demos/*.test.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",

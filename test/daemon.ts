@@ -13,7 +13,7 @@ export async function withDaemon<T>(use: (daemon: Daemon) => Promise<T>, pipelin
     using directory = mkdtempDisposableSync(join(tmpdir(), "factory-"));
     const { env, ...daemon } = daemonFixture(realpathSync(directory.path), pipelines);
     // A worker gives module-scoped daemon state and child tools a private environment.
-    const worker = new Worker(new URL("../daemon/main.ts", import.meta.url), {
+    const worker = new Worker(new URL("./worker.mjs", import.meta.url), {
       env,
       stdout: true,
       execArgv: [],
@@ -56,7 +56,7 @@ export async function withDaemon<T>(use: (daemon: Daemon) => Promise<T>, pipelin
 }
 
 function daemonFixture(home: string, pipelines: object) {
-  const { configure, suite, adopt, env } = simulated(home, { HOME: home, FACTORY_UI: "test" });
+  const { configure, suite, adopt, env } = simulated(home);
   configure(pipelines);
   suite();
   async function request(method: string, path: string, body?: object, status = 200) {

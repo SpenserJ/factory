@@ -7,10 +7,10 @@ import test from "node:test";
 import { fixture, preview } from "./fixture.ts";
 
 test("preview help leaves startup to serve and first open seeds only once", { timeout: 30000 }, async (t) => {
-  const { cli, cwd, script } = preview(t);
+  const { cli, cwd, script, env } = preview(t);
   await cli("--help");
   assert.ok(!existsSync(join(cwd, ".factory-dev/token")));
-  const child = spawn(process.execPath, [script, "serve"], { cwd, signal: t.signal });
+  const child = spawn(process.execPath, [script, "serve"], { cwd, env, signal: t.signal });
   const exited = once(child, "exit");
   const [message] = await Promise.race([once(child.stdout, "data"), exited]);
   assert.match(String(message), /Listening on/);
@@ -21,7 +21,14 @@ test("preview help leaves startup to serve and first open seeds only once", { ti
   const [task] = JSON.parse((await cli("list")).stdout);
   assert.equal(task.params.issue, "example/app#1");
   await cli("remove", task.id);
+  const other = fixture(t, "process");
+  const { workspace } = other.adopt();
+  const { id, sessionId } = JSON.parse((await other.cli("queue", "dev", "app#2", "--workspace", workspace)).stdout);
+  assert.ok(sessionId);
   await cli("stop");
+  const running = await other.request("GET", `/runs/${id}`);
+  assert.equal(running.status, "running");
+  assert.equal(running.sessionId, sessionId);
   await cli("open", "--print");
   assert.deepEqual(JSON.parse((await cli("list")).stdout), []);
 });
