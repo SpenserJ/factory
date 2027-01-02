@@ -1258,17 +1258,17 @@ test("a live Run update adds the Produced PR without replacing the expanded issu
   expect(screen.getByRole("button", { name: "Show changes" })).toBeDefined();
 });
 
-test("dashboard session expiry keeps the passage and explains how to reconnect", async () => {
-  let expired = false;
+test("a forbidden Source refresh shows the daemon error and keeps the stale passage", async () => {
+  let forbidden = false;
   const { user } = await queue([dev], (path) => {
     if (!path.includes("/issue/")) return { sources: [{ role: "Issue", key: "org/lib#2" }] };
-    if (expired) return Response.json("Unauthorized", { status: 401 });
+    if (forbidden) return Response.json("Forbidden", { status: 403 });
     return { access: "available", checkedAt: at(5), title: "Exports" };
   });
   await screen.findByText("Exports");
-  expired = true;
+  forbidden = true;
   await user.click(screen.getByRole("button", { name: "Open Task" }));
-  await screen.findByText(/Run factory open again/);
+  await screen.findByText("Forbidden");
   expect(screen.getByText("Exports")).toBeDefined();
   expect(screen.getByText(`Stale · last checked ${new Date(at(5)).toLocaleString()}`)).toBeDefined();
 });

@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   defined,
@@ -20,6 +21,7 @@ import { attachmentBytes } from "./attachments.ts";
 import { home, host, loadConfig, origin, port, tokenPath } from "@factory/shared/local";
 import { cancelled, show } from "./run.ts";
 import { createGates } from "./gates.ts";
+import { dashboardLan } from "./lan.ts";
 import { createTasks, failedMove } from "./tasks.ts";
 import { replace } from "./replace.ts";
 import { createTriggers } from "./triggers.ts";
@@ -31,9 +33,8 @@ const active = new Map<
   { runId: string; answer(id: string, body: unknown): boolean; stop(cancel?: boolean): Promise<Run> }
 >();
 const shutdown = new AbortController();
-const tickets = new Set<string>();
-const session = randomBytes(32).toString("hex");
-const cookie = `factory_${port}=${session}`;
+const lanPath = join(home, "lan-subnet");
+const lan = existsSync(lanPath) ? dashboardLan(readFileSync(lanPath, "utf8").trim(), port) : undefined;
 const listeners = new Set<ServerResponse>();
 const alertListeners = new Set<ServerResponse>();
 const ui = process.env.FACTORY_UI;
@@ -106,26 +107,21 @@ const server = createServer(async (req, res) => {
     res.end(JSON.stringify(value));
   }
   const { headers, method, url = "" } = req;
-  if (headers.host !== host || (headers.origin !== undefined && headers.origin !== origin))
-    return send(403, "Forbidden");
-  if (method === "GET" && url?.startsWith("/login/")) {
-    if (!tickets.delete(url.slice(7))) return send(401, "Invalid or expired link");
-    res.writeHead(303, {
-      Location: "/",
-      "Set-Cookie": `${cookie}; HttpOnly; SameSite=Strict; Path=/`,
-      "Cache-Control": "no-store",
-      "Referrer-Policy": "no-referrer",
-    });
-    return res.end();
-  }
-  const cli = headers.authorization === `Bearer ${token}`;
-  if (!cli && !headers.cookie?.split(/;\s*/).includes(cookie)) return send(401, "Unauthorized");
+  const { localAddress, remoteAddress } = req.socket;
+  const local =
+    localAddress === "127.0.0.1" &&
+    remoteAddress === "127.0.0.1" &&
+    (headers.host === host || headers.host === `localhost:${port}`);
+  if (!local && !lan?.accepts(localAddress, remoteAddress, headers.host)) return send(403, "Forbidden");
+  if (headers.origin !== undefined && headers.origin !== `http://${headers.host}`) return send(403, "Forbidden");
+  const cli = local && headers.authorization === `Bearer ${token}`;
   try {
-    if (cli && method === "POST" && url === "/open") {
-      const ticket = randomBytes(32).toString("hex");
-      tickets.add(ticket);
-      setTimeout(() => tickets.delete(ticket), 60000).unref();
-      return send(200, `${origin}/login/${ticket}`);
+    if (cli && method === "POST" && (url === "/open" || url === "/open/lan")) {
+      if (url === "/open") return send(200, `${origin}/`);
+      if (!lan) return send(409, `Set ${lanPath} and restart the daemon to enable LAN access`);
+      const address = lan.address();
+      if (!address) return send(409, `No active interface on the subnet configured in ${lanPath}`);
+      return send(200, `http://${address}:${port}/`);
     }
     if (cli && method === "POST" && url === "/stop") {
       res.once("finish", stop);
@@ -324,7 +320,7 @@ const server = createServer(async (req, res) => {
   }
 });
 
-server.listen(port, "127.0.0.1", () => {
+server.listen(port, lan ? "0.0.0.0" : "127.0.0.1", () => {
   tasks.restore();
   triggers.restore();
   if (process.connected) process.disconnect();
@@ -332,4 +328,5 @@ server.listen(port, "127.0.0.1", () => {
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
   console.log(`Listening on ${origin}`);
+  if (lan) console.log("Run factory open --lan for the current LAN dashboard address");
 });

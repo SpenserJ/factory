@@ -36,10 +36,11 @@ export function commands(
   cli
     .command("open")
     .description("Open the dashboard")
-    .option("--print", "Print the login URL instead of opening a browser")
+    .option("--print", "Print the dashboard URL instead of opening a browser")
+    .option("--lan", "Print the dashboard URL for another device on the LAN")
     .action(async (options) => {
-      const url = String(await api("POST", "/open"));
-      if (options.print) write(url);
+      const url = String(await api("POST", options.lan ? "/open/lan" : "/open"));
+      if (options.print || options.lan) write(url);
       else execFileSync(process.platform === "darwin" ? "open" : "xdg-open", [url]);
     });
   cli

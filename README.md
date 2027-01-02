@@ -196,7 +196,7 @@ Progress counts completed Steps against all known Steps, excluding Gates and Wai
 
 In the queue or Task, review each proposed post and its destination before approving the selection. Deselect all and choose **Skip posting** to continue without publishing. At Merge, compare the implementation issue and produced PR with the merge target, checks and open threads. A Wait alone never offers **Merge**. If a Gate rejects your decision, the error stays visible until dismissed, even if the Gate disappears.
 
-Choose **Enable alerts** to allow browser notifications. Keep a connected page open. One tab receives each new Question, Gate or actionable failure with only its type and count. Click the notification to focus All. Blockers, Steps you stop, pauses, Waits, silence flags and completions stay quiet. Opening or reconnecting never replays alerts, including failures discovered before login on daemon restart. The queue remains authoritative when alerts are unavailable.
+Choose **Enable alerts** to allow browser notifications. Keep a connected page open. One tab receives each new Question, Gate or actionable failure with only its type and count. Click the notification to focus All. Blockers, Steps you stop, pauses, Waits, silence flags and completions stay quiet. Opening or reconnecting never replays alerts, including failures discovered before the page connects on daemon restart. The queue remains authoritative when alerts are unavailable.
 
 Use `pnpm factory queue dev 'workflows#9'` to start immediately. Otherwise, creation waits until Start. Install the Suite's `workspaces` CLI with support for `WORKFLOWS_WORKSPACES_ROOT` and `list --json` on the daemon's PATH. Set `workspacesRoot` in the factory config to override `~/src/factory-workspaces`.
 
@@ -228,7 +228,11 @@ If removal fails, the Task stays visible with the reason. **Keep Workspace** arc
 
 Each Run keeps `BRIEF.md` and a shared `CONTRACT.md` under `.factory/runs/<runId>/`. Each Step has its own `HANDOFF.md` and `TRANSCRIPT.md` under `steps/<name>/`, with separate directories for retries. **Transcripts include prompts, visible agent output and human replies.** Keep `.factory/` out of version control. Run records and raw ACP logs stay in daemon storage.
 
-Use `pnpm factory serve` for foreground operation. Otherwise the CLI starts the daemon on demand. `open --print` prints a single-use login URL valid for 60 seconds instead of launching the browser. Reopen after restart. `list` prints paused requests and Runs as JSON. `show <id>` includes current output. Stopping the daemon interrupts running Steps.
+Use `pnpm factory serve` for foreground operation. Otherwise the CLI starts the daemon on demand. `open --print` prints the dashboard URL instead of launching the browser. You can bookmark it. `list` prints paused requests and Runs as JSON. `show <id>` includes current output. Stopping the daemon interrupts running Steps.
+
+The dashboard has no login. Anyone on this machine can view and control Tasks. CLI-only operations such as stopping the daemon still require a local token.
+
+For a trusted LAN only, put the IPv4 network (for example, `192.168.1.0/24`) in `~/.factory/lan-subnet` or `$FACTORY_HOME/lan-subnet` and restart the daemon. This binds to `0.0.0.0` and gives everyone on that `/24` subnet the same dashboard access over unencrypted HTTP. Run `pnpm factory open --lan` to print the current URL. After switching between Ethernet and Wi-Fi, run it again without restarting. All matching interfaces work, even when both are connected. Remove `lan-subnet` and restart to restore loopback-only listening.
 
 ## Queue a Peer review
 
