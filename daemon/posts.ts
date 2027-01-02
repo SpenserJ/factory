@@ -18,20 +18,20 @@ import { verifyTaskPr } from "./workspace.ts";
 import { splitBatch } from "./split.ts";
 import { githubReceipt } from "./feedback.ts";
 
-export function prPrompt(task: Kickoff) {
+export function prPrompt(task: Kickoff, sync = false) {
   return `
-Draft exactly one github-pr item for ${task.primaryRepo}. Use open unless explicitly asked to update an existing PR. Start content with these lines, replacing placeholders, then a blank line and the full Markdown body:
-Action: <open or update>
+Draft exactly one github-pr item for ${task.primaryRepo}. ${sync ? "Propose the desired title and body for creation or update. Include demo links in the body. Do not upload media or push." : "Use open unless explicitly asked to update an existing PR."} Start content with these lines, replacing placeholders, then a blank line and the full Markdown body:
+Action: ${sync ? "sync" : "<open or update>"}
 Head: factory/${task.id}
 Base: <target branch>
 Title: <PR title>`;
 }
 
-export function prProposal(task: Kickoff, batch: Batch) {
+export function prProposal(task: Kickoff, batch: Batch, sync = false) {
   const item = batch.items[0];
   const fields =
     item &&
-    /^Action: (open|update)\nHead: (\S+)\nBase: (\S+)\nTitle: [^\n]*\S\n\n\s*\S/.exec(
+    /^Action: (open|update|sync)\nHead: (\S+)\nBase: (\S+)\nTitle: ([^\n]*\S)\n\n(?=\s*\S)([\s\S]+)$/.exec(
       item.content.replaceAll("\r\n", "\n"),
     );
   if (
@@ -42,11 +42,12 @@ export function prProposal(task: Kickoff, batch: Batch) {
       .replace(/^https:\/\/github\.com\//, "")
       .replace(/\/$/, "") !== task.primaryRepo ||
     !fields ||
+    (fields[1] === "sync") !== sync ||
     fields[2] !== `factory/${task.id}` ||
     fields[3] === fields[2]
   )
-    throw Error(prPrompt(task));
-  return { action: defined(fields[1]), base: defined(fields[3]) };
+    throw Error(prPrompt(task, sync));
+  return { action: defined(fields[1]), base: defined(fields[3]), title: defined(fields[4]), body: defined(fields[5]) };
 }
 
 export async function taskPrReceipt(task: Kickoff, batch: Batch, signal: AbortSignal, reconciling = false) {
@@ -143,6 +144,7 @@ export function decide(batch: Batch, decision: Decision): Batch {
     throw Error("Send back notes for a revised Draft before approval");
   return {
     items: reconcile ? batch.items : items,
+    publication: batch.publication,
     posted,
     phase: decision.action !== "send-back" ? "posting" : batch.phase === "revise" ? "revising" : "preview",
   };

@@ -40,7 +40,12 @@ const intervalSeconds = z
 const item = z.discriminatedUnion("kind", [
   step,
   z.strictObject({ kind: z.literal("parallel"), steps: z.array(step).min(2) }),
-  z.strictObject({ kind: z.literal("gate"), name, action: z.enum(["merge", "findings", "submit-review"]).optional() }),
+  z.strictObject({
+    kind: z.literal("gate"),
+    name,
+    action: z.enum(["merge", "findings", "submit-review", "own-pr"]).optional(),
+    approval: z.enum(["every-time", "first-time"]).optional(),
+  }),
   z.strictObject({
     kind: z.literal("wait"),
     condition,
@@ -165,6 +170,21 @@ export function parseConfig(raw: unknown) {
     for (const [i, item] of p.items.entries()) {
       const previous = p.items[i - 1];
       const next = p.items[i + 1];
+      if (item.kind === "gate" && item.approval && item.action !== "own-pr")
+        throw Error(`${id}: approval requires an own-pr Gate`);
+      if (item.kind === "gate" && item.action === "own-pr") {
+        const earlierItems = p.items.slice(0, i - 1);
+        if (
+          targets.length ||
+          previous?.kind !== "step" ||
+          !earlierItems.some((s) => s.kind === "parallel") ||
+          !earlierItems.some((s) => s.kind === "step" && s.name === "address-review") ||
+          earlierItems.some((s) => s.kind === "gate" && s.action === "own-pr")
+        )
+          throw Error(
+            `${id}: one own-pr Gate may follow a drafting Step after parallel dev reviews and address-review`,
+          );
+      }
       if (
         (item.kind === "gate" &&
           item.action === "merge" &&
@@ -454,6 +474,7 @@ export function resolveRequest(config: Config, pipeline: string, args: string[],
           skipHandoffs:
             item.kind === "parallel" ? [...new Set(["implement", ...(s.skipHandoffs ?? [])])] : s.skipHandoffs,
           gate: next?.kind === "gate" ? next.name : undefined,
+          ownPr: next?.kind === "gate" && next.action === "own-pr" ? (next.approval ?? "every-time") : undefined,
         }));
       });
   const bySource: Record<string, { limit: number; remaining: number }> = {};

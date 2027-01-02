@@ -47,6 +47,7 @@ import { clearedMap, splitConfig, splitMapping, splitPost, verifySplit } from ".
 import { activityClock } from "./activity.ts";
 import { reviewDir, reviewPrompt, validateReview } from "./reviews.ts";
 import { validateFeedback } from "./feedback.ts";
+import { cleanRevision, previewPublication, publishPr } from "./publication.ts";
 import type { SessionNotification } from "@agentclientprotocol/sdk";
 
 const development = `Never merge. Never change ticket status or perform Pipeline bookkeeping; declared bookkeeping belongs to the factory.
@@ -96,7 +97,10 @@ function failureHandoff(workspace: string, folder: string, name: string, error: 
 
 export function failed(run: Run, error: string, stopped?: true): Run {
   const handoff = failureHandoff(run.workspace, run.folder ?? `.factory/${run.id}`, run.step, error);
-  const batch = run.batch?.phase === "posting" ? { ...run.batch, phase: "reconcile" as const } : run.batch;
+  const batch =
+    run.batch?.phase === "posting"
+      ? { ...run.batch, phase: run.batch.publication ? ("retry" as const) : ("reconcile" as const) }
+      : run.batch;
   const result = { status: "failed" as const, error, handoff, batch };
   const steps = run.steps.map((step) => {
     if (step.name === run.step) return { ...step, ...result };
@@ -143,16 +147,22 @@ export async function prepare(
   const { workspace, runId, brief, priorInputs } = kickoff;
   const rules = kickoff.wayfinder
     ? `${planningRules}\nOnly a factory posting Step may publish its approved items.\n`
-    : `${development}You may push only the Task's own feature branch: factory/${kickoff.id} in ${kickoff.primaryRepo ?? "the primary repository"}, even in an adopted Workspace. Verify the remote and branch first. Never push another ref. If unsure, stop and ask.
+    : kickoff.checkout
+      ? `Never merge. Never change ticket status or perform Pipeline bookkeeping; declared bookkeeping belongs to the factory.
+Only a factory posting Step may publish its approved items. This Run uses the own-pr Gate for ${kickoff.primaryRepo}. Commit implementation changes locally on factory/${kickoff.id} before review. Sessions must not push, open or edit the Task PR. Only the daemon publishes it after review and authorization.
+`
+      : `${development}You may push only the Task's own feature branch: factory/${kickoff.id} in ${kickoff.primaryRepo ?? "the primary repository"}, even in an adopted Workspace. Verify the remote and branch first. Never push another ref. If unsure, stop and ask.
 For an explicitly authorized non-posting PR action, also set prUrl in complete_step to the opened or reused PR URL. Never set it for unrelated links or proposed posts.
 `;
   const contract = rules + outputs;
+  let publicationReceipt = previous?.publicationReceipt;
   let prUrl = last?.primaryRepo === kickoff.primaryRepo ? last?.prUrl : undefined;
   const { hold, remainingHolds }: Pick<Run, "hold" | "remainingHolds"> = progress;
   let generation = last ? (last.generation ?? last.attempts?.length ?? 0) + 1 : 0;
   const folder = `.factory/runs/${runId}`;
   const directory = (step: RunStep) => `${step.folder}/${step.name}`;
   function restoreHandoff(step: RunStep, text: string) {
+    mkdirSync(join(workspace, directory(step)), { recursive: true });
     const path = join(workspace, directory(step), "HANDOFF.md");
     if (!existsSync(path) || readFileSync(path, "utf8") !== text) replace(path, text);
   }
@@ -196,7 +206,7 @@ For an explicitly authorized non-posting PR action, also set prUrl in complete_s
   } else if (posting && kickoff.wayfinder) validatePlanning(kickoff, posting, true);
   const draftsPr = (prompt: string) => !kickoff.reviewTarget && !kickoff.wayfinder && /^\/pr(?:\s|$)/.test(prompt);
   const source = previous?.steps.find((s) => s.name === previous.step.replace(/\.post$/, ""));
-  const postsPr = posting && source && !source.review && draftsPr(source.originalPrompt);
+  const postsPr = posting && !posting.publication && source && !source.review && draftsPr(source.originalPrompt);
   if (postsPr && posting.posted.length)
     prUrl = await taskPrReceipt(kickoff, posting, signal, decision?.action === "reconcile");
   if (posting && decision?.action === "reconcile") await verifyReviewReceipt(posting, signal);
@@ -208,6 +218,7 @@ For an explicitly authorized non-posting PR action, also set prUrl in complete_s
       routes: undefined,
       onRevisit: undefined,
       gate: undefined,
+      ownPr: undefined,
       review: undefined,
       draftReview: undefined,
       reviewRole: undefined,
@@ -229,6 +240,7 @@ For an explicitly authorized non-posting PR action, also set prUrl in complete_s
     model,
     skipHandoffs,
     gate,
+    ownPr,
     review,
     draftReview,
     feedback: earlier,
@@ -238,10 +250,12 @@ For an explicitly authorized non-posting PR action, also set prUrl in complete_s
     const prompt =
       batch?.phase === "revising"
         ? `Revise only the missing Draft items. This is a non-posting Session. Do not publish. Write DRAFT.json with exactly these IDs, incorporating the notes into the content and omitting the note fields. Then call complete_step with status done:\n${JSON.stringify(batch.items)}`
-        : batch
-          ? postingPrompt(batch) +
-            (splitMap ? `\n${splitPost(batch)}` : kickoff.wayfinder ? `\n${planningPost(kickoff, batch)}` : "")
-          : original;
+        : batch?.publication
+          ? "Publish the reviewed Task PR."
+          : batch
+            ? postingPrompt(batch) +
+              (splitMap ? `\n${splitPost(batch)}` : kickoff.wayfinder ? `\n${planningPost(kickoff, batch)}` : "")
+            : original;
     const prior = previous?.steps.find((s) => s.name === name);
     if (prior && preserveReview(reviewRole, prior.status)) {
       steps.push(prior);
@@ -298,7 +312,8 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
     else if (!batch)
       message +=
         "\nThis is not a posting Step. Draft all posts except PR creation or updates explicitly permitted by the contract.";
-    if (requiredGate && !review && draftsPr(original)) message += `${prPrompt(kickoff)}\nDo not open or update the PR.`;
+    if (requiredGate && !review && (ownPr || draftsPr(original)))
+      message += `${prPrompt(kickoff, !!ownPr)}\nDo not open or update the PR.`;
     else if (!batch && draftsPr(original))
       message += `\nIf you draft the PR instead of opening or updating it:${prPrompt(kickoff)}`;
     if (batch && postsPr) {
@@ -331,6 +346,8 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
       draftReview,
       reviewRole,
       gate: requiredGate,
+      ownPr,
+      reviewSha: prior?.reviewSha,
       feedback,
       batch,
       skipHandoffs,
@@ -358,6 +375,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
       progress: {
         ...progress,
         prUrl,
+        publicationReceipt,
         contract,
         prompt: step.originalPrompt,
         steps: structuredClone(steps),
@@ -657,7 +675,14 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
       if (status === "done" && reaction && responds(step.name, step.originalPrompt))
         validateFeedback(reaction.ids, decisions, defined(hold.pr), batch);
       let url: string | undefined;
-      if (batch && (draftsPr(step.originalPrompt) || (postsPr && step.batch))) {
+      if (
+        kickoff.checkout &&
+        (submission.prUrl || (!step.ownPr && batch?.items.some((item) => item.target.kind === "github-pr")))
+      )
+        throw Error("Only the configured own-pr Gate may publish the Task PR");
+      if (batch && step.ownPr) {
+        prProposal(kickoff, batch, true);
+      } else if (batch && (draftsPr(step.originalPrompt) || (postsPr && step.batch))) {
         url = await taskPrReceipt(kickoff, batch, sessionSignal);
       } else if (submission.prUrl !== undefined) {
         if (!canReportPrUrl(step) || !submission.produced.includes(submission.prUrl))
@@ -689,7 +714,13 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
   const sessions = new Set<Session>();
   // Persist the transition out of a Wait before launching its Session.
   const first =
-    moving || current.visit || hold?.after === 0 || allConfirmed || resuming || current.reviewRole === "review"
+    moving ||
+    current.visit ||
+    hold?.after === 0 ||
+    allConfirmed ||
+    posting?.publication ||
+    resuming ||
+    current.reviewRole === "review"
       ? undefined
       : await launch(current);
   if (first) sessions.add(first);
@@ -757,13 +788,36 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
           if (hold?.after === 0) return held(current);
           if (current.reviewRole === "review") {
             const pair = steps.slice(i, i + 2);
+            if (kickoff.checkout) {
+              const sha = await cleanRevision(kickoff, sessionSignal);
+              for (const reviewer of pair) {
+                if (reviewer.reviewSha && reviewer.reviewSha !== sha)
+                  throw Error("Review revision changed. Revisit both reviews.");
+                reviewer.reviewSha = sha;
+              }
+              publish(snapshot(current));
+            }
             await Promise.all(pair.map(review));
+            if (kickoff.checkout && (await cleanRevision(kickoff, sessionSignal)) !== current.reviewSha)
+              throw Error("Checkout changed during review. Revisit both reviews.");
             if (cancelling) return cancelled(snapshot(current));
             current =
               pair.find((s) => s.status === "failed") ?? pair.find((s) => s.status !== "done") ?? defined(pair[1]);
             if (controller.signal.aborted && current.status === "failed")
               return { ...snapshot(current), stopped: true };
             i++;
+          } else if (current.batch?.publication && remaining(current.batch).length) {
+            const batch = current.batch;
+            current.status = "running";
+            const receipt = await publishPr(kickoff, batch, sessionSignal, () => publish(snapshot(current)));
+            publicationReceipt = { ...receipt, granted: receipt.granted || !!publicationReceipt?.granted };
+            prUrl = receipt.url;
+            const posted = [{ id: defined(batch.items[0]).id, url: prUrl }];
+            const header = stringify({ status: "done", produced: [prUrl], posted, missing: [] });
+            current.handoff = `---\n${header}---\n## Produced\n${prUrl}\n## Decisions and why\nConfirmed reviewed revision ${receipt.revision} and PR metadata. ${publicationReceipt.granted ? "First-time approval applies to this PR in this Run." : "No ongoing permission."}\n## Open items\nNone\n`;
+            restoreHandoff(current, current.handoff);
+            current.batch = { ...batch, posted, phase: "complete" };
+            current.status = "done";
           } else if (i === start && allConfirmed) {
             const dir = join(workspace, directory(current));
             mkdirSync(dir, { recursive: true });
@@ -784,6 +838,39 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
             const request = await runSession(current, i === start ? first : undefined);
             sessionSignal.throwIfAborted();
             if (request && current.status === "done") return routeOutcome(snapshot(current), request);
+            if (current.ownPr && current.batch?.phase === "preview") {
+              const batch = current.batch;
+              batch.phase = "unpublished";
+              const automatic = await previewPublication(
+                kickoff,
+                batch,
+                current.ownPr,
+                steps,
+                publicationReceipt,
+                prUrl,
+                sessionSignal,
+              );
+              batch.phase = "preview";
+              if (automatic) {
+                const name = `${current.name}.post`;
+                steps.splice(i + 1, 0, {
+                  name,
+                  folder: current.folder,
+                  log: join(runDir, `${runId}.${name}.jsonl`),
+                  originalPrompt: "Publish the reviewed Task PR.",
+                  prompt: "Publish the reviewed Task PR.",
+                  status: "pending",
+                  attempts: [],
+                  batch: { ...batch, phase: "posting", items: batch.items.map((item) => ({ ...item, include: true })) },
+                });
+                if (hold) hold.after++;
+                for (const later of remainingHolds) later.after++;
+                current = defined(steps[i + 1]);
+                generation++;
+                publish(snapshot(current));
+                continue;
+              }
+            }
           }
           if (splitMap && current.batch?.phase === "complete" && current.batch.posted.length) {
             const dir = join(workspace, directory(current));
@@ -809,9 +896,11 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
                 snapshot(current),
                 error instanceof PullVerificationError
                   ? `PR verification failed: ${error.message}`
-                  : splitMap && current.batch?.phase === "retry"
-                    ? `Split verification failed: ${error}`
-                    : `Copilot Session failed: ${error}`,
+                  : current.batch?.publication || current.ownPr
+                    ? `PR publication stopped. Check unpublished work: ${error}`
+                    : splitMap && current.batch?.phase === "retry"
+                      ? `Split verification failed: ${error}`
+                      : `Copilot Session failed: ${error}`,
               );
         }
         if (current.findings?.length) return { ...snapshot(current), status: "gate" };

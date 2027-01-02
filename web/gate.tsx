@@ -139,6 +139,7 @@ export function Gate({
   onError?: (error: Error) => void;
 }) {
   const reconcile = batch.phase === "reconcile";
+  const publication = batch.publication;
   const items = batch.items.filter(
     (item) => !reconcile || (item.include && !batch.posted.some((p) => p.id === item.id)),
   );
@@ -190,6 +191,29 @@ export function Gate({
               : "Review Draft"}
       </h3>
       {hunks.error && <p role="alert">{hunks.error.message}</p>}
+      {publication && (
+        <>
+          <p>
+            Reviewed commit: <code>{publication.revision}</code>
+          </p>
+          <p>
+            {publication.remote === publication.revision ? (
+              "No push."
+            ) : (
+              <>
+                Push from <code>{publication.remote ?? "new branch"}</code> to the reviewed commit.
+              </>
+            )}{" "}
+            {publication.live ? `Reuse ${publication.live.url} and edit only changed fields.` : "Create the Task PR."}
+          </p>
+          <p>
+            {publication.mode === "first-time"
+              ? "First time: after confirmation, approval also allows later reviewed pushes and title, description or demo link edits on this exact PR in this Run."
+              : "Every time: approve only this publication. Future changes require fresh approval."}{" "}
+            Skipping grants no permission. Comments, reviews and merges need separate decisions.
+          </p>
+        </>
+      )}
       {split && <p>File in this order. Send back changes for revision, or deselect all to skip.</p>}
       {!reconcile && (
         <p>
@@ -240,6 +264,13 @@ export function Gate({
                 <h4>Review body</h4>
               </>
             )}
+            {publication?.live && (
+              <>
+                <h4>Live title and description</h4>
+                <DraftText text={`${publication.live.title}\n\n${publication.live.body}`} />
+              </>
+            )}
+            {publication && <h4>Proposed PR</h4>}
             <DraftText text={item.content} />
             {item.review?.comments.map((comment, index) => (
               <div key={index}>

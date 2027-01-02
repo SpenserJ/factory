@@ -93,6 +93,7 @@ export function move(
       selections: revising ? step.selections : undefined,
       model,
       gate,
+      ownPr: step.ownPr,
       review,
       draftReview,
       reviewRole,
