@@ -29,7 +29,8 @@ import { clearedMap, devRequests, splitMapping } from "./split.ts";
 import { backoff, schedule } from "./scheduler.ts";
 import { collectFailures, dispatch, enqueue, inspectPr, mergeState, squash, watchedPr } from "./merge.ts";
 import { MissingPullInputsError } from "./run-inputs.ts";
-import { collectFeedback, discussion } from "./feedback.ts";
+import { collectFeedback, discussion, postReplies, replyGate } from "./feedback.ts";
+import { decide } from "./posts.ts";
 import { move, route } from "./recovery.ts";
 import { applyEvent, discardFailure, isObsolete, recordEvent } from "./wait-routing.ts";
 import { replace } from "./replace.ts";
@@ -137,14 +138,17 @@ export function createTasks(
         ? { ...run.poll, nextCheck: Math.min(run.poll.nextCheck, ...current.pending.map((p) => p.due)) }
         : run.poll;
     let events: Awaited<ReturnType<typeof discussion>> | undefined;
+    let replies: Batch | undefined;
     void schedule(polling, previous, current.intervalSeconds, async () => {
       if (!merge) return blockers(defined(issue), polling, map ? "map" : "open");
       const state = await inspectPr(current, polling);
       if (
         (state === "open" || typeof state === "object") &&
         current.reactions?.some((r) => r.event === "review-feedback")
-      )
+      ) {
         events = await discussion(defined(current.pr), polling);
+        if (!current.active && !current.decision) replies = await replyGate(run, events, polling);
+      }
       return state;
     })
       .then(async (poll) => {
@@ -167,6 +171,17 @@ export function createTasks(
               "stale",
               "Queued checks no longer fail on the current head.",
             );
+        }
+        if (replies) {
+          saveRun({
+            ...waiting,
+            hold,
+            status: "gate",
+            generation: run.generation + 1,
+            poll: undefined,
+            batch: replies,
+          });
+          return;
         }
         if (inspection && hold.mergeGate && !hold.active && !hold.pending?.length && !hold.decision) {
           const { blockers, readiness } = observed;
@@ -448,6 +463,20 @@ export function createTasks(
       if (workspace && [...archiving].some((root) => contains(root, workspace)))
         throw Error("Workspace is being archived");
       starting.set(record, workspace);
+      if ("status" in record && record.batch?.replies && decision) {
+        // Keep crash recovery durable without alerting the human while a write is still in flight.
+        let checkpoint: Run | undefined;
+        try {
+          const waiting = await postReplies(record, decide(record.batch, decision), signal, (next) => {
+            persist(next);
+            checkpoint = next;
+          });
+          return saveRun(waiting);
+        } catch (error) {
+          if (checkpoint) saveRun(checkpoint);
+          throw error;
+        }
+      }
       if ("status" in record && record.hold?.intervention) {
         const step = defined(record.steps.find((s) => s.name === record.step));
         const next: Run = {

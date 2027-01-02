@@ -36,7 +36,11 @@ async function github(args: string[], signal: AbortSignal) {
   return response;
 }
 
-export async function mergeState(pr: string | undefined, signal: AbortSignal) {
+export async function mergeState(
+  pr: string | undefined,
+  signal: AbortSignal,
+  expected?: Pick<Run, "id" | "publicationReceipt">,
+) {
   if (!pr) return "missing";
   const [repo, number] = pr.split("#");
   const pull = await github([`repos/${repo}/pulls/${number}`], signal);
@@ -47,6 +51,20 @@ export async function mergeState(pr: string | undefined, signal: AbortSignal) {
   if (pull.state === "closed") return "closed";
   if (pull.state !== "open") return "unknown";
   if (pull.head?.repo?.full_name?.toLowerCase() !== repo) return "unverifiable";
+  if (expected) {
+    const receipt = expected.publicationReceipt;
+    if (
+      !receipt ||
+      producedPr(receipt.url) !== pr ||
+      pull.head.ref !== `factory/${expected.id}` ||
+      pull.head.sha !== receipt.revision ||
+      pull.base.ref !== receipt.base ||
+      pull.title !== receipt.title ||
+      pull.body === undefined ||
+      (pull.body ?? "").replaceAll("\r\n", "\n") !== receipt.body
+    )
+      return "unknown";
+  }
   return "open";
 }
 

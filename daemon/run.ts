@@ -42,7 +42,7 @@ import { replace } from "./replace.ts";
 import { pendingQuestions } from "./questions.ts";
 import { runInputs } from "./run-inputs.ts";
 import { archiveAttempt, recoveryPrompt, routeOutcome } from "./recovery.ts";
-import { inspectPr, mergeState } from "./merge.ts";
+import { inspectPr, mergeState, producedPr } from "./merge.ts";
 import { discardFailure, isObsolete, priorReruns } from "./wait-routing.ts";
 import { schedule } from "./scheduler.ts";
 import { mapRef, planningPost, planningRules, validatePlanning } from "./wayfinder.ts";
@@ -318,7 +318,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
       if (reaction.event === "ci-failed")
         message += ` Use request_return for a declared outcome with the current head SHA, reason and actionable evidence. Inspect failed job logs and the diff. Route code failures to implementation. For likely transient failures only, request a daemon rerun via complete_step with rerun=true and explain why in decisions. Only one per workflow and SHA. Ask if already retried or the workflow is unknown. Workflow: ${JSON.stringify(reaction.workflow ?? null)}. Prior rerun decisions: ${JSON.stringify(reruns)}.`;
       else
-        message += ` Use complete_step with plans, one per listed ID. Give a decision and reviewer-facing responsePlan even for disagreements. Put private instructions only in requests, one per required outcome. Use [] for reply-only; set noReply=true only for an explicit dismissal and explain why. Never claim unpublished work is live. Do not draft replies. Declared outcomes: ${JSON.stringify(triage.routes)}.`;
+        message += ` Use complete_step with plans, one per listed ID. Give a decision and ready-to-send reviewer-facing Markdown in responsePlan even for disagreements. Put private instructions only in requests, one per required outcome. Use [] for reply-only; set noReply=true only for an explicit dismissal and explain why. Never claim unpublished work is live. Do not write DRAFT.json or post. Declared outcomes: ${JSON.stringify(triage.routes)}.`;
     }
     const barePr = !triage && !batch && draftsPr(original) && original.trim() === "/pr";
     const requiredGate = gate ?? ((retry && revision && !batch) || barePr ? "posts" : undefined);
@@ -930,6 +930,15 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
               publish(snapshot(current));
             });
             publicationReceipt = { ...receipt, granted: receipt.granted || !!publicationReceipt?.granted };
+            for (const feedback of routing?.feedback ?? []) {
+              if (feedback.pr !== producedPr(receipt.url)) continue;
+              for (const item of feedback.items) {
+                if (item.state !== "awaiting-publication" || !item.requests.every((request) => request.delivered))
+                  continue;
+                item.state = "ready-for-response";
+                item.confirmedRevision = receipt.revision;
+              }
+            }
             prUrl = receipt.url;
             const posted = [{ id: defined(batch.items[0]).id, url: prUrl }];
             const header = stringify({ status: "done", produced: [prUrl], posted, missing: [] });

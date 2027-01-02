@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "vitest";
 import { waitFor } from "./wait-for.ts";
 import { browserContext } from "./browser.ts";
+import { readinessFixture } from "./wait-fixture.ts";
 import { dev, fixture } from "./fixture.ts";
 import { defined, type Run } from "../shared/index.ts";
 
@@ -12,7 +13,7 @@ const video = "https://example.org/demo.mp4";
 const asset = "https://github.com/user-attachments/assets/12345678-1234-1234-1234-123456789012";
 const clip = "![pr-media/clip.webm]()";
 
-async function setup(t: TestContext, approval?: string) {
+async function setup(t: TestContext, approval?: string, feedback = false) {
   const { adopt, cli, configure, home, read, request, env } = fixture(t);
   const { workspace, sha } = adopt();
   const cwd = join(workspace, "example/app");
@@ -53,11 +54,24 @@ if (args.includes("https://uploads.github.com/user-attachments/assets?repository
   console.log(JSON.stringify({url:"${asset}"}));
   process.exit(0);
 }
-if (!args.includes("--paginate") && !args.includes("--method")) process.exit(1);
 const repo = {full_name:"example/app"};
 const ref = fs.readFileSync(process.env.HOME+"/branch","utf8");
 const head = process.env.HOME+"/remote/refs/heads/"+ref;
 const pr = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file)) : null;
+if (args.includes("--include")) {
+  if (args.includes("graphql")) {
+    process.stdout.write(fs.readFileSync(process.env.HOME+(args.includes("checks=next")?"/second":"/first")));
+  } else if (args.includes("repos/example/app/pulls/12")) {
+    pr.head.sha = fs.readFileSync(head,"utf8").trim();
+    console.log("HTTP/2.0 200 OK\\n\\n"+JSON.stringify({...pr,merged:false}));
+  } else process.exit(1);
+  process.exit(0);
+}
+if (args.includes("--paginate") && args[3].includes("/12/")) {
+  console.log(args[3].endsWith("issues/12/comments") ? '[[{"id":1},{"id":2}]]' : '[[]]');
+  process.exit(0);
+}
+if (!args.includes("--paginate") && !args.includes("--method")) process.exit(1);
 if (args.includes("--paginate")) {
   const query = new URLSearchParams(args.at(-1).split("?")[1]);
   if (query.get("state") !== "all" || query.get("head") !== "example:"+ref || !args.includes("--slurp")) process.exit(1);
@@ -109,7 +123,24 @@ if (args.includes("--paginate")) {
         { kind: "step", name: "address-review", prompt: "/address-review" },
         { kind: "step", name: "open-pr", prompt: "/pr" },
         { kind: "gate", name: "Publish", action: "own-pr", approval },
-        { kind: "step", name: "monitor", prompt: "/review" },
+        feedback
+          ? {
+              kind: "wait",
+              condition: "merged",
+              reactions: [
+                {
+                  event: "review-feedback",
+                  returnLimit: 1,
+                  triage: {
+                    kind: "step",
+                    name: "diagnose",
+                    prompt: "/diagnose",
+                    routes: { description: { target: "open-pr", description: "Edit PR text" } },
+                  },
+                },
+              ],
+            }
+          : { kind: "step", name: "monitor", prompt: "/review" },
       ],
     },
   });
@@ -124,6 +155,21 @@ if (args.includes("--paginate")) {
   put("findings", []);
   put("block-review", true);
   put("decisions", "None");
+  if (feedback) {
+    readinessFixture((name) => join(home, name), "https://github.com/example/app/pull/12")(sha, true, false);
+    put("resume", true);
+    put("report", {
+      plans: [
+        {
+          id: "comment:1",
+          decision: "Accept",
+          responsePlan: "Updated the description.",
+          requests: [{ outcome: "description", instructions: "Correct the description" }],
+        },
+        { id: "comment:2", decision: "Disagree", responsePlan: "The default is intentional.", requests: [] },
+      ],
+    });
+  }
   function draft(body: string) {
     put("pr-draft", {
       items: [
@@ -177,8 +223,60 @@ if (args.includes("--paginate")) {
     });
     return settled();
   }
-  return { cli, sha, home, id, draft, settled, revisit, writes, pr, approve, git, branch, file };
+  return { cli, sha, home, id, draft, settled, revisit, writes, pr, approve, git, branch, file, request };
 }
+
+for (const skip of [false, true])
+  test(`fresh reply approval after ${skip ? "skipped" : "first-time authorized"} PR edit`, async (t) => {
+    const { cli, home, id, request, draft, settled, approve, pr, writes } = await setup(
+      t,
+      skip ? "every-time" : "first-time",
+      true,
+    );
+    draft("Corrected");
+    await approve();
+    if (skip) {
+      await waitFor(
+        async () => {
+          const { batch } = await settled();
+          assert.ok(batch?.publication && batch.phase === "preview");
+        },
+        { timeout: 10000 },
+      );
+      await approve(false);
+    }
+    await waitFor(async () => assert.ok((await settled()).batch?.replies), { timeout: 10000 });
+    const gate = await settled();
+    assert.equal(pr().body, skip ? "Original" : "Corrected");
+    assert.deepEqual(
+      gate.batch?.items.map((i) => i.id),
+      skip ? ["comment:2"] : ["comment:1", "comment:2"],
+    );
+    const page = await (await browserContext(t)).newPage();
+    page.setDefaultTimeout(6000);
+    await page.goto((await cli("open", "--print")).stdout.trim());
+    await page
+      .getByText(/Review GitHub replies/)
+      .first()
+      .waitFor();
+    if (skip) {
+      await page.getByLabel("Include").first().uncheck();
+      await page.getByRole("button", { name: "Skip posting" }).click();
+    } else {
+      writeFileSync(join(home, "pr"), JSON.stringify({ ...pr(), title: "Changed externally" }));
+      await request("POST", `/gate/${id}`, {
+        generation: gate.generation,
+        action: "approve",
+        items: [
+          { id: "comment:1", include: true },
+          { id: "comment:2", include: false },
+        ],
+      });
+    }
+    await waitFor(async () => assert.ok((await settled()).poll), { timeout: 10000 });
+    assert.equal((await settled()).routing?.feedback?.[0]?.items[1]?.state, "skipped");
+    assert.deepEqual(writes(), ["push", "POST head base title body", ...(skip ? [] : ["PATCH body"])]);
+  });
 
 test("revisit a reviewed PR to skip, then approve, a missing demo without pushing again", async (t) => {
   const { cli, sha, draft, settled, revisit, writes, pr, home } = await setup(t);
