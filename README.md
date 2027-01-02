@@ -232,7 +232,7 @@ Use `pnpm factory serve` for foreground operation. Otherwise the CLI starts the 
 
 The dashboard has no login. Anyone on this machine can view and control Tasks. CLI-only operations such as stopping the daemon still require a local token.
 
-For a trusted LAN only, put the machine's LAN IPv4 address (for example, `192.168.200.198`) in `~/.factory/lan-ip` or `$FACTORY_HOME/lan-ip` and restart the daemon. This binds to `0.0.0.0` and gives everyone on that `/24` subnet the same dashboard access over unencrypted HTTP. Run `pnpm factory open --lan` to print the address. Remove `lan-ip` and restart to restore loopback-only listening.
+For a trusted LAN only, put the IPv4 network (for example, `192.168.1.0/24`) in `~/.factory/lan-subnet` or `$FACTORY_HOME/lan-subnet` and restart the daemon. This binds to `0.0.0.0` and gives everyone on that `/24` subnet the same dashboard access over unencrypted HTTP. Run `pnpm factory open --lan` to print the current URL. After switching between Ethernet and Wi-Fi, run it again without restarting. All matching interfaces work, even when both are connected. Remove `lan-subnet` and restart to restore loopback-only listening.
 
 ## Queue a Peer review
 

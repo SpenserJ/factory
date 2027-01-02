@@ -1,7 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
-import { isIPv4 } from "node:net";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
@@ -22,6 +21,7 @@ import { attachmentBytes } from "./attachments.ts";
 import { home, host, loadConfig, origin, port, tokenPath } from "@factory/shared/local";
 import { cancelled, show } from "./run.ts";
 import { createGates } from "./gates.ts";
+import { dashboardLan } from "./lan.ts";
 import { createTasks, failedMove } from "./tasks.ts";
 import { replace } from "./replace.ts";
 import { createTriggers } from "./triggers.ts";
@@ -33,12 +33,8 @@ const active = new Map<
   { runId: string; answer(id: string, body: unknown): boolean; stop(cancel?: boolean): Promise<Run> }
 >();
 const shutdown = new AbortController();
-const lanPath = join(home, "lan-ip");
-const lanIp = existsSync(lanPath) ? readFileSync(lanPath, "utf8").trim() : undefined;
-if (lanIp !== undefined && (!isIPv4(lanIp) || lanIp.startsWith("127.") || lanIp === "0.0.0.0"))
-  throw Error(`Expected a LAN IPv4 address in ${lanPath}`);
-const lanHost = lanIp && `${lanIp}:${port}`;
-const subnet = lanIp?.slice(0, lanIp.lastIndexOf(".") + 1);
+const lanPath = join(home, "lan-subnet");
+const lan = existsSync(lanPath) ? dashboardLan(readFileSync(lanPath, "utf8").trim(), port) : undefined;
 const listeners = new Set<ServerResponse>();
 const alertListeners = new Set<ServerResponse>();
 const ui = process.env.FACTORY_UI;
@@ -113,15 +109,16 @@ const server = createServer(async (req, res) => {
   const { headers, method, url = "" } = req;
   const { localAddress, remoteAddress } = req.socket;
   const local = localAddress === "127.0.0.1" && remoteAddress === "127.0.0.1" && headers.host === host;
-  const lan = subnet && localAddress === lanIp && remoteAddress?.startsWith(subnet) && headers.host === lanHost;
-  if ((!local && !lan) || (headers.origin !== undefined && headers.origin !== `http://${headers.host}`))
-    return send(403, "Forbidden");
+  if (!local && !lan?.accepts(localAddress, remoteAddress, headers.host)) return send(403, "Forbidden");
+  if (headers.origin !== undefined && headers.origin !== `http://${headers.host}`) return send(403, "Forbidden");
   const cli = local && headers.authorization === `Bearer ${token}`;
   try {
     if (cli && method === "POST" && (url === "/open" || url === "/open/lan")) {
-      const remote = url === "/open/lan";
-      if (remote && !lanHost) return send(409, `Set ${lanPath} and restart the daemon to enable LAN access`);
-      return send(200, `http://${remote ? lanHost : host}/`);
+      if (url === "/open") return send(200, `${origin}/`);
+      if (!lan) return send(409, `Set ${lanPath} and restart the daemon to enable LAN access`);
+      const address = lan.address();
+      if (!address) return send(409, `No active interface on the subnet configured in ${lanPath}`);
+      return send(200, `http://${address}:${port}/`);
     }
     if (cli && method === "POST" && url === "/stop") {
       res.once("finish", stop);
@@ -320,7 +317,7 @@ const server = createServer(async (req, res) => {
   }
 });
 
-server.listen(port, lanIp ? "0.0.0.0" : "127.0.0.1", () => {
+server.listen(port, lan ? "0.0.0.0" : "127.0.0.1", () => {
   tasks.restore();
   triggers.restore();
   if (process.connected) process.disconnect();
@@ -328,5 +325,5 @@ server.listen(port, lanIp ? "0.0.0.0" : "127.0.0.1", () => {
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
   console.log(`Listening on ${origin}`);
-  if (lanHost) console.log(`LAN dashboard on http://${lanHost}`);
+  if (lan) console.log("Run factory open --lan for the current LAN dashboard address");
 });
