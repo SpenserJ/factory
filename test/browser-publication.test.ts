@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import test, { type TestContext } from "node:test";
+import { test, type TestContext } from "vitest";
+import { waitFor } from "./wait-for.ts";
 import { browserContext } from "./browser.ts";
 import { dev, fixture } from "./fixture.ts";
 import { defined, type Run } from "../shared/index.ts";
@@ -15,6 +16,7 @@ async function setup(t: TestContext, approval?: string) {
   const cwd = join(workspace, "example/app");
   const git = (...args: string[]) => execFileSync("git", args, { cwd, env, encoding: "utf8" }).trim();
   git("init", "--bare", "-q", join(home, "remote"));
+  git("push", "-q", join(home, "remote"), "HEAD:refs/heads/main");
   git("remote", "add", "origin", "https://github.com/example/app.git");
   const executable = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
   writeFileSync(
@@ -46,7 +48,14 @@ if (args.includes("--paginate")) {
     fs.unlinkSync(file+"-interrupt");
     process.exit(1);
   }
-  if (pr) pr.head.sha = fs.readFileSync(head,"utf8").trim();
+  if (pr) {
+    pr.head.sha = fs.readFileSync(head,"utf8").trim();
+    if (fs.existsSync(file+"-lag") && pr.head.sha !== "${sha}") {
+      pr.head.sha = "${sha}";
+      fs.unlinkSync(file+"-lag");
+    }
+    if (fs.existsSync(file+"-close") && pr.head.sha !== "${sha}") pr.state = "closed";
+  }
   const pages = [pr ? [pr] : []];
   if (fs.existsSync(file+"-duplicate")) pages.push([{...pr,number:13}]);
   console.log(JSON.stringify(pages));
@@ -56,6 +65,10 @@ if (args.includes("--paginate")) {
   if (method === "POST" && !args.includes("repos/example/app/pulls")) process.exit(1);
   const fields = args.filter((arg,i)=>args[i-1]==="-f");
   fs.appendFileSync(process.env.HOME+"/writes",method+" "+fields.map(f=>f.split("=")[0]).join(" ")+"\\n");
+  if (fs.existsSync(file+"-reject")) {
+    console.error("gh: Validation Failed (HTTP 422)");
+    process.exit(1);
+  }
   const data = pr ?? {number:12,state:"open",merged_at:null,head:{ref,repo},base:{repo,ref:"main"}};
   for(const field of fields) {
     const key = field.split("=")[0];
@@ -110,7 +123,7 @@ if (args.includes("--paginate")) {
   writeFileSync(join(workspace, "finish"), "");
   async function settled(): Promise<Run> {
     let run: Run | undefined;
-    await t.waitFor(
+    await waitFor(
       async () => {
         run = await read("show", id);
         assert.notEqual(defined(run).status, "running");
@@ -151,7 +164,7 @@ if (args.includes("--paginate")) {
 }
 
 test("revisit a reviewed PR to skip, then approve, a missing demo without pushing again", async (t) => {
-  const { cli, sha, draft, settled, revisit, writes, pr } = await setup(t);
+  const { cli, sha, draft, settled, revisit, writes, pr, home } = await setup(t);
   const page = await (await browserContext(t)).newPage();
   page.setDefaultTimeout(6000);
   await page.goto((await cli("open", "--print")).stdout.trim());
@@ -159,7 +172,7 @@ test("revisit a reviewed PR to skip, then approve, a missing demo without pushin
   await page.getByText(/Every time: approve only/).waitFor();
   const approve = page.getByRole("button", { name: "Approve (1)" });
   await approve.click();
-  await t.waitFor(() => assert.equal(pr().body, "Original"), { timeout: 6000 });
+  await waitFor(() => assert.equal(pr().body, "Original"), { timeout: 6000 });
   const first = await settled();
   assert.equal(first.status, "blocked", first.error);
   draft(`Original\n\n${video}`);
@@ -169,11 +182,13 @@ test("revisit a reviewed PR to skip, then approve, a missing demo without pushin
   await page.getByText(video, { exact: false }).first().waitFor();
   await page.getByLabel("Include").first().uncheck();
   await page.getByRole("button", { name: "Skip posting" }).click();
-  await t.waitFor(async () => assert.equal((await settled()).status, "blocked"));
+  await waitFor(async () => assert.equal((await settled()).status, "blocked"));
   assert.equal(pr().body, "Original");
   assert.equal((await revisit()).batch?.phase, "preview");
   await approve.click();
-  await t.waitFor(() => assert.equal(pr().body, `Original\n\n${video}`), { timeout: 6000 });
+  await waitFor(() => assert.equal(pr().body, `Original\n\n${video}`), { timeout: 6000 });
+  await settled();
+  writeFileSync(join(home, "pr"), JSON.stringify({ ...pr(), body: `Original\r\n\r\n${video}` }));
   const done = await revisit();
   assert.equal(done.status, "blocked", done.error);
   assert.equal(done.prUrl, first.prUrl);
@@ -191,7 +206,7 @@ test("first-time permission survives restart only after confirmed publication an
   await page.goto((await cli("open", "--print")).stdout.trim());
   await page.getByText(/First time: after confirmation.*this exact PR in this Run/).waitFor();
   await page.getByRole("button", { name: "Approve (1)" }).click();
-  await t.waitFor(() => assert.equal(pr().body, "Original"), { timeout: 6000 });
+  await waitFor(() => assert.equal(pr().body, "Original"), { timeout: 6000 });
   await page.close();
   const published = await settled();
   assert.ok(published.publicationReceipt?.granted, published.error);
@@ -201,10 +216,60 @@ test("first-time permission survives restart only after confirmed publication an
   assert.equal(pr().body, video);
   git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-m", "fix");
   assert.match((await revisit()).error ?? "", /Local revision changed/);
+  writeFileSync(join(home, "pr-lag"), "");
   assert.equal((await revisit("my-code-review")).status, "blocked");
+  assert.equal(existsSync(join(home, "pr-lag")), false);
   writeFileSync(join(home, "pr"), JSON.stringify({ ...pr(), number: 99 }));
   assert.match((await revisit()).error ?? "", /identity/);
   assert.deepEqual(writes(), ["push", "POST head base title body", "PATCH body", "push"]);
+});
+
+test("a missing base stops publication before push", async (t) => {
+  const { git, home, approve, writes } = await setup(t);
+  git("--git-dir", join(home, "remote"), "update-ref", "-d", "refs/heads/main");
+  assert.match((await approve()).error ?? "", /Missing remote base branch/);
+  assert.deepEqual(writes(), []);
+});
+
+test("a rejected create allows a corrected Draft without another push", async (t) => {
+  const { home, approve, draft, revisit, writes } = await setup(t);
+  const rejection = join(home, "pr-reject");
+  writeFileSync(rejection, "");
+  assert.match((await approve()).error ?? "", /HTTP 422/);
+  unlinkSync(rejection);
+  draft("Corrected");
+  assert.equal((await revisit()).batch?.phase, "preview");
+  assert.equal((await approve()).prUrl, "https://github.com/example/app/pull/12");
+  assert.deepEqual(writes(), ["push", "POST head base title body", "POST head base title body"]);
+});
+
+test("a rejected edit preserves the confirmed push for a fresh Draft", async (t) => {
+  const { git, home, approve, draft, revisit, writes, pr } = await setup(t);
+  await approve();
+  git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-m", "fix");
+  draft("Rejected");
+  assert.equal((await revisit("my-code-review")).batch?.phase, "preview");
+  const rejection = join(home, "pr-reject");
+  writeFileSync(rejection, "");
+  assert.match((await approve()).error ?? "", /HTTP 422/);
+  unlinkSync(rejection);
+  draft(video);
+  assert.equal((await revisit()).batch?.phase, "preview");
+  assert.equal((await approve()).status, "blocked");
+  assert.equal(pr().body, video);
+  assert.deepEqual(writes(), ["push", "POST head base title body", "push", "PATCH body", "PATCH body"]);
+});
+
+test("closure between push and edit stops publication but permits revisiting the Draft", async (t) => {
+  const { git, home, approve, draft, revisit, writes } = await setup(t);
+  await approve();
+  git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-m", "fix");
+  draft(video);
+  assert.equal((await revisit("my-code-review")).batch?.phase, "preview");
+  writeFileSync(join(home, "pr-close"), "");
+  assert.match((await approve()).error ?? "", /closed or merged/);
+  assert.equal((await revisit()).batch?.phase, "unpublished");
+  assert.deepEqual(writes(), ["push", "POST head base title body", "push"]);
 });
 
 test("a changed remote after approval preview prevents all daemon writes", async (t) => {

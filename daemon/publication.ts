@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
 import { promisify, isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { defined, type Batch, type Kickoff, type Run, type RunStep } from "@factory/shared";
@@ -32,7 +33,22 @@ export async function cleanRevision(task: Kickoff, signal: AbortSignal) {
   return sha.parse(await git(task, signal, "rev-parse", "--verify", "HEAD"));
 }
 
-async function inspect(task: Kickoff, base: string, revision: string, signal: AbortSignal) {
+class ClosedPr extends Error {}
+
+async function inspect(
+  task: Kickoff,
+  base: string,
+  revision: string,
+  signal: AbortSignal,
+  plan?: Batch["publication"],
+  retries = 4,
+): Promise<{
+  live: NonNullable<Batch["publication"]>["live"];
+  remote: string | null;
+  origin: string;
+  ref: string;
+  number: number | undefined;
+}> {
   const repo = defined(task.primaryRepo);
   const head = `factory/${task.id}`;
   const ref = `refs/heads/${head}`;
@@ -62,11 +78,31 @@ async function inspect(task: Kickoff, base: string, revision: string, signal: Ab
   )
     throw Error(`Ambiguous or changed PR identity for ${repo}:${head} to ${base}`);
   if (pr && (pr.state !== "open" || pr.merged_at !== null))
-    throw Error(
+    throw new ClosedPr(
       `PR #${pr.number} closed or merged. Publication stopped. Check unpublished revision ${revision} and Draft.`,
     );
-  const line = await git(task, signal, "ls-remote", "--refs", origin, ref);
+  const baseRef = `refs/heads/${base}`;
+  const refs = (await git(task, signal, "ls-remote", "--refs", origin, ref, baseRef)).split("\n");
+  if (!refs.some((entry) => entry.endsWith(`\t${baseRef}`))) throw Error(`Missing remote base branch: ${base}`);
+  const line = refs.find((entry) => entry.endsWith(`\t${ref}`));
   const remote = line ? sha.parse(line.split("\t")[0]) : null;
+  const live = pr && {
+    url: `https://github.com/${repo}/pull/${pr.number}`,
+    title: pr.title,
+    body: (pr.body ?? "").replaceAll("\r\n", "\n"),
+  };
+  if (
+    retries &&
+    plan?.pushing &&
+    remote === revision &&
+    pr &&
+    pr.head.sha !== remote &&
+    pr.head.sha === plan.remote &&
+    isDeepStrictEqual(live, plan.live)
+  ) {
+    await delay(500, undefined, { signal });
+    return inspect(task, base, revision, signal, plan, retries - 1);
+  }
   if ((remote && line !== `${remote}\t${ref}`) || (pr && pr.head.sha !== remote))
     throw Error("Cannot confirm remote head against GitHub");
   if (remote && remote !== revision) {
@@ -78,7 +114,6 @@ async function inspect(task: Kickoff, base: string, revision: string, signal: Ab
   }
   if ((await cleanRevision(task, signal)) !== revision)
     throw Error("Local revision changed. Repeat both reviews before publishing.");
-  const live = pr && { url: `https://github.com/${repo}/pull/${pr.number}`, title: pr.title, body: pr.body ?? "" };
   return { live, remote, origin, ref, number: pr?.number };
 }
 
@@ -113,7 +148,18 @@ export async function publishPr(task: Kickoff, batch: Batch, signal: AbortSignal
   const plan = defined(batch.publication);
   const { base, title, body } = prProposal(task, batch, true);
   const { revision, remote, live } = plan;
-  const read = () => inspect(task, base, revision, signal);
+  const read = async () => {
+    try {
+      return await inspect(task, base, revision, signal, plan);
+    } catch (error) {
+      if (error instanceof ClosedPr) {
+        plan.pushing = false;
+        plan.writing = false;
+        save();
+      }
+      throw error;
+    }
+  };
   let now = await read();
   if (plan.number && now.number !== plan.number) throw Error("PR identity changed after publication");
   const matches = () =>
@@ -137,10 +183,11 @@ export async function publishPr(task: Kickoff, batch: Batch, signal: AbortSignal
     now = await read();
     if (now.remote !== revision || !isDeepStrictEqual(now.live, live))
       throw Error("Cannot confirm push and PR identity");
-  } else if (remote !== revision && !plan.pushing) {
+  } else if (remote !== revision && !plan.pushing && !plan.pushed) {
     throw Error("Remote changed before push");
   }
   if (remote !== revision) {
+    plan.pushing = false;
     plan.pushed = true;
     save();
   }
@@ -161,7 +208,18 @@ export async function publishPr(task: Kickoff, batch: Batch, signal: AbortSignal
         signal,
         timeout: 60000,
       },
-    );
+    ).catch((error: unknown) => {
+      if (
+        error instanceof Error &&
+        "stderr" in error &&
+        typeof error.stderr === "string" &&
+        /^gh: .+ \(HTTP 4\d\d\)$/m.test(error.stderr)
+      ) {
+        plan.writing = false;
+        save();
+      }
+      throw error;
+    });
     plan.number = z.object({ number: z.int().positive() }).parse(JSON.parse(stdout)).number;
     save();
     now = await read();

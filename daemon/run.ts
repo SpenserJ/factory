@@ -149,7 +149,7 @@ export async function prepare(
     ? `${planningRules}\nOnly a factory posting Step may publish its approved items.\n`
     : kickoff.checkout
       ? `Never merge. Never change ticket status or perform Pipeline bookkeeping; declared bookkeeping belongs to the factory.
-Only a factory posting Step may publish its approved items. This Run uses the own-pr Gate for ${kickoff.primaryRepo}. Commit implementation changes locally on factory/${kickoff.id} before review. Sessions must not push, open or edit the Task PR. Only the daemon publishes it after review and authorization.
+Only a factory posting Step may publish its approved items. This Run uses the own-pr Gate for ${kickoff.primaryRepo}. Commit implementation changes locally on factory/${kickoff.id} before review. Sessions must not push, open or edit the Produced PR. Only the daemon publishes it after review and authorization.
 `
       : `${development}You may push only the Task's own feature branch: factory/${kickoff.id} in ${kickoff.primaryRepo ?? "the primary repository"}, even in an adopted Workspace. Verify the remote and branch first. Never push another ref. If unsure, stop and ask.
 For an explicitly authorized non-posting PR action, also set prUrl in complete_step to the opened or reused PR URL. Never set it for unrelated links or proposed posts.
@@ -251,7 +251,7 @@ For an explicitly authorized non-posting PR action, also set prUrl in complete_s
       batch?.phase === "revising"
         ? `Revise only the missing Draft items. This is a non-posting Session. Do not publish. Write DRAFT.json with exactly these IDs, incorporating the notes into the content and omitting the note fields. Then call complete_step with status done:\n${JSON.stringify(batch.items)}`
         : batch?.publication
-          ? "Publish the reviewed Task PR."
+          ? "Publish the reviewed Produced PR."
           : batch
             ? postingPrompt(batch) +
               (splitMap ? `\n${splitPost(batch)}` : kickoff.wayfinder ? `\n${planningPost(kickoff, batch)}` : "")
@@ -679,7 +679,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
         kickoff.checkout &&
         (submission.prUrl || (!step.ownPr && batch?.items.some((item) => item.target.kind === "github-pr")))
       )
-        throw Error("Only the configured own-pr Gate may publish the Task PR");
+        throw Error("Only the configured own-pr Gate may publish the Produced PR");
       if (batch && step.ownPr) {
         prProposal(kickoff, batch, true);
       } else if (batch && (draftsPr(step.originalPrompt) || (postsPr && step.batch))) {
@@ -809,7 +809,12 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
           } else if (current.batch?.publication && remaining(current.batch).length) {
             const batch = current.batch;
             current.status = "running";
-            const receipt = await publishPr(kickoff, batch, sessionSignal, () => publish(snapshot(current)));
+            const receipt = await publishPr(kickoff, batch, sessionSignal, () => {
+              // A confirmed push survives a rejected metadata edit and a fresh Draft.
+              if (batch.publication?.pushed && publicationReceipt)
+                publicationReceipt = { ...publicationReceipt, revision: batch.publication.revision };
+              publish(snapshot(current));
+            });
             publicationReceipt = { ...receipt, granted: receipt.granted || !!publicationReceipt?.granted };
             prUrl = receipt.url;
             const posted = [{ id: defined(batch.items[0]).id, url: prUrl }];
@@ -857,8 +862,8 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
                   name,
                   folder: current.folder,
                   log: join(runDir, `${runId}.${name}.jsonl`),
-                  originalPrompt: "Publish the reviewed Task PR.",
-                  prompt: "Publish the reviewed Task PR.",
+                  originalPrompt: "Publish the reviewed Produced PR.",
+                  prompt: "Publish the reviewed Produced PR.",
                   status: "pending",
                   attempts: [],
                   batch: { ...batch, phase: "posting", items: batch.items.map((item) => ({ ...item, include: true })) },

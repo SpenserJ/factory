@@ -13,6 +13,7 @@ An issue or PR that identifies a Task's work or provides context for it. Its own
 
 **Produced PR**:
 The PR a Run delivers for its implementation issue.
+_Avoid_: Task PR
 
 **Related PR**:
 A PR supplied for context, distinct from the Review target and the Produced PR.
@@ -61,6 +62,9 @@ _Avoid_: checkpoint, approval, wait
 **Posting Gate**:
 A Gate where the human decides which proposed posts to publish, if any. Skipping all posts lets the Pipeline continue without publishing.
 _Avoid_: merge Gate, Question
+
+**Own-PR Gate**:
+A Posting Gate for reviewed pushes and the Produced PR. Every-time approval covers one changed publication; first-time approval also covers later reviewed changes to the same PR in the same Run once publication is confirmed.
 
 **Wait**:
 A point in a Pipeline where progress pauses for an outside condition, such as a PR merging or becoming ready for a merge Gate. A human bypass applies only to the current visit and does not mean the condition was met.

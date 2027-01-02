@@ -204,7 +204,9 @@ export function Gate({
                 Push from <code>{publication.remote ?? "new branch"}</code> to the reviewed commit.
               </>
             )}{" "}
-            {publication.live ? `Reuse ${publication.live.url} and edit only changed fields.` : "Create the Task PR."}
+            {publication.live
+              ? `Reuse ${publication.live.url} and edit only changed fields.`
+              : "Create the Produced PR."}
           </p>
           <p>
             {publication.mode === "first-time"

@@ -153,7 +153,7 @@ The URL appears in the posting Handoff's `produced` list and as `prUrl` in `fact
 
 ### Publish reviewed commits on manual revisits
 
-To opt in after the independent dev reviews and `address-review`, use this pair instead of a generic posting Gate:
+To opt in after the independent dev reviews and `address-review`, use this pair instead of a generic Posting Gate. In this Run, only the daemon may push or publish the Produced PR, including after a Reaction ([ADR-0005](docs/adr/0005-gate-reviewed-publication.md)).
 
 ```json
 [
@@ -166,7 +166,7 @@ Commit locally on `factory/<task-id>` before review. Both reviewers must start a
 
 `every-time` is the default. To add a missing video, manually revisit `open-pr` with its link. Compare the live and proposed descriptions, then approve the edit or skip it. An unchanged revision needs no push. An unchanged publication needs no approval. With `first-time`, the first confirmed approval also covers later reviewed pushes and title, description or demo link edits on this exact PR in this Run. Skipping grants nothing. Comments, reviews and merges still require independent decisions.
 
-For unattended Session publication instead, remove the Gate and explicitly request opening and updating separately in the Step prompt, for example `/pr Open the Task PR if absent. Update its title and description if already open.` Removing the Gate alone does not authorize a bare `/pr`. Existing Gates keep their original behavior.
+For unattended Session publication instead, remove the Gate and explicitly request opening and updating separately in the Step prompt, for example `/pr Open the Produced PR if absent. Update its title and description if already open.` Removing the Gate alone does not authorize a bare `/pr`. Existing Gates keep their original behavior.
 
 ## Triage Tasks
 
