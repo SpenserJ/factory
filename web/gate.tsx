@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
+  defined,
   placement,
   reviewReply,
   splitApproval,
@@ -48,7 +49,7 @@ export function FindingsGate({
     <div className="question">
       <h3>Review Findings</h3>
       {findings.map((f, i) => {
-        const choice = choices[i]!;
+        const choice = defined(choices[i]);
         const edit = (change: Partial<typeof choice>) =>
           setChoices((old) => old.map((c, j) => (j === i ? { ...c, ...change } : c)));
         return (
@@ -197,7 +198,7 @@ export function Gate({
         </p>
       )}
       {items.map((item, i) => {
-        const choice = choices[i]!;
+        const choice = defined(choices[i]);
         const edit = (change: Partial<typeof choice>) =>
           setChoices((old) => old.map((c, j) => (j === i ? { ...c, ...change } : c)));
         return (

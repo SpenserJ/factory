@@ -527,9 +527,9 @@ CHROME_CHANNEL=chrome TEST_CONCURRENCY=4 pnpm test  # Tests
 
 **Lint and format** runs Biome on JavaScript and TypeScript files (including JSX, TSX and module variants). `pnpm lint` checks the whole repository. `pnpm lint:fix` formats files and applies safe fixes. Resolve remaining diagnostics manually and rerun the check.
 
-CI checks whole files changed since the PR merge base. To reproduce it locally, fetch the target branch and run `pnpm lint --changed --since=origin/main --no-errors-on-unmatched`, replacing `origin/main` with the target branch. Git-ignored files, `generated/` and `*.generated.*` are excluded.
+CI runs `pnpm lint` and `pnpm check` across the repository. Biome errors and warnings both fail lint. Git-ignored files, `generated/` and `*.generated.*` are excluded from Biome.
 
-To opt into pre-commit checks, run `git config --local core.hooksPath .githooks` if you don't already use a custom hooks directory. This applies to all worktrees of this clone. The hook checks committed changes against `origin/HEAD` (`--changed`) and then staged files (`--staged`). To opt out, run `git config --local --unset core.hooksPath`.
+To opt into pre-commit checks, run `git config --local core.hooksPath .githooks` if you don't already use a custom hooks directory. This applies to all worktrees of this clone. The hook applies and stages safe Biome fixes on staged JavaScript and TypeScript files, preserving unstaged edits. Remaining warnings or errors block the commit. It then runs `pnpm check` on the working tree, even for documentation-only commits. To opt out, run `git config --local --unset core.hooksPath`.
 
 The checks run independently. `pnpm test` builds the UI in test mode, then runs Vitest alongside CLI, API and browser integration tests with `node:test`. The **Tests** job uses Google Chrome preinstalled on GitHub's Ubuntu runner and sets `TEST_CONCURRENCY=4` to run up to four `node:test` files at once. This setting does not affect Vitest. Locally, omit it to use Node's default parallelism. Without Chrome, run `pnpm exec playwright install --with-deps chromium` and omit `CHROME_CHANNEL`.
 

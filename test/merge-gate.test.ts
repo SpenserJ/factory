@@ -3,6 +3,7 @@ import { rmSync, writeFileSync } from "node:fs";
 import test from "node:test";
 import { daemonRequest, dev } from "./fixture.ts";
 import { mergeWait, gate, head, readyWait } from "./wait-fixture.ts";
+import { defined } from "../shared/defined.ts";
 
 test("polled feedback withdraws a ready Merge Gate until the reaction completes", async (t) => {
   const { queue, until, time, path, approve, calls } = readyWait(t);
@@ -57,8 +58,8 @@ test("an optional failure on a clean PR holds Merge and dispatches its reaction 
   const blocked = await until(id, (r) => r.poll?.result === "blocked");
   assert.deepEqual(blocked.poll?.blockers, ["lint: ERROR", "test: FAILURE"]);
   assert.equal(blocked.step, "repair.1");
-  assert.match(blocked.steps[1]!.prompt, /fix-ci\/SKILL.md/);
-  assert.ok(blocked.steps[1]!.prompt.includes(JSON.stringify([`${head}:lint`, `${head}:test`])));
+  assert.match(defined(blocked.steps[1]).prompt, /fix-ci\/SKILL.md/);
+  assert.ok(defined(blocked.steps[1]).prompt.includes(JSON.stringify([`${head}:lint`, `${head}:test`])));
   await emit(id, "check:123", "ci-failed");
   await until(id, (r) => r.poll?.result === "blocked");
   readiness();
@@ -106,7 +107,7 @@ test("merge errors need human action and Retry never reuses approval", async (t)
   writeFileSync(path("reject"), "");
   const { id } = await queue("app#1");
   await assert.rejects(approve(await until(id, (r) => r.status === "gate")), /merge denied/);
-  assert.match((await until(id, (r) => r.status === "failed")).error!, /merge denied/);
+  assert.match(defined((await until(id, (r) => r.status === "failed")).error), /merge denied/);
   await cli("retry", id);
   const again = await until(id, (r) => r.status === "gate");
   state("merged");
@@ -142,5 +143,5 @@ test("a CI notification repolls a ready Merge Gate without withdrawing it", asyn
   readiness(head, false, true);
   await emit(id, "check:2", "ci-failed");
   const repair = await until(id, (r) => r.step === "repair.1");
-  assert.ok(repair.steps[1]!.prompt.includes(`${head}:test`));
+  assert.ok(defined(repair.steps[1]).prompt.includes(`${head}:test`));
 });

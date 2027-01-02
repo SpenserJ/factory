@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
+  defined,
   pendingGate,
   sourcePath,
   type RequestRecord,
@@ -70,7 +71,10 @@ export function taskContext(task: RequestRecord | Run): TaskContext {
     }
   }
   if (task.wayfinder === "ticket") {
-    sources.push({ role: "Decision", key: task.params.ticket! }, { role: "Map", key: task.params.map! });
+    sources.push(
+      { role: "Decision", key: defined(task.params.ticket) },
+      { role: "Map", key: defined(task.params.map) },
+    );
     return context;
   }
   if (task.wayfinder === "chart") {

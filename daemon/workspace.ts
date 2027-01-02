@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import type { Batch, Kickoff, RequestRecord, Run } from "@factory/shared";
 import { loadConfig } from "@factory/shared/local";
 import { z } from "zod";
+import { defined } from "@factory/shared";
 
 const execute = promisify(execFile);
 
@@ -29,7 +30,7 @@ export async function verifyReviewReceipt(batch: Batch, signal: AbortSignal) {
   const match = /^https:\/\/github\.com\/([\w-]+\/[\w.-]+)\/pull\/([1-9]\d*)#pullrequestreview-([1-9]\d*)$/i.exec(
     receipt.url,
   );
-  if (!match || `${match[1]!.toLowerCase()}#${match[2]}` !== item.target.locator)
+  if (!match || `${defined(match[1]).toLowerCase()}#${match[2]}` !== item.target.locator)
     throw Error("Expected the submitted review permalink on the reviewed PR");
   const [viewer, review] = await Promise.all([
     github("user", signal),
@@ -55,9 +56,9 @@ export async function verifyTaskPr(
   if (typeof url !== "string") throw Error("Expected a PR URL");
   const match = /^https:\/\/github\.com\/([\w-]+\/[\w.-]+)\/pull\/([1-9]\d*)\/?$/.exec(url);
   const repo = task.primaryRepo;
-  if (!repo || !match || match[1]!.toLowerCase() !== repo || task.reviewTarget || task.wayfinder)
+  if (!repo || !match || defined(match[1]).toLowerCase() !== repo || task.reviewTarget || task.wayfinder)
     throw Error("Expected a GitHub pull request URL for the Task's primary repository");
-  const pr = await pull(repo, match[2]!, signal);
+  const pr = await pull(repo, defined(match[2]), signal);
   const open = pr?.state === "open" && pr.merged === false;
   const merged = pr?.state === "closed" && pr.merged === true;
   if (
@@ -91,7 +92,7 @@ export async function checkPulls(
 ) {
   for (const pr of pulls) {
     const [repo, number] = pr.split("#");
-    const data = await pull(repo!, number!, signal).catch((error) => {
+    const data = await pull(defined(repo), defined(number), signal).catch((error) => {
       throw new PullVerificationError(`Cannot verify ${pr}: ${error.message}`, { cause: error });
     });
     const result = pullIdentity.safeParse(data);
@@ -99,7 +100,7 @@ export async function checkPulls(
       ? "missing or invalid number, base or head"
       : String(result.data.number) !== number
         ? "wrong PR number"
-        : !sameRepository(result.data, repo!)
+        : !sameRepository(result.data, defined(repo))
           ? "base or head repository mismatch"
           : undefined;
     if (reason) throw new PullVerificationError(`Refusing fork or unverifiable PR: ${pr} (${reason})`);

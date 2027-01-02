@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { dev, fixture } from "./fixture.ts";
 import { preview, type Run } from "../shared/index.ts";
+import { defined } from "../shared/defined.ts";
 
 test("move interrupts a Question, skips without Handoffs, and resumes completed work after restart", async (t) => {
   const { cli, read, request, configure, adopt } = fixture(t);
@@ -44,8 +45,8 @@ test("move interrupts a Question, skips without Handoffs, and resumes completed 
     ["skipped", "skipped", "blocked", "pending"],
   );
   assert.equal(blocked.steps[0]?.attempts[0]?.sessionId, question.sessionId);
-  assert.match(blocked.steps[2]!.prompt, /Skipped Steps.*implement, check/);
-  assert.doesNotMatch(blocked.steps[2]!.prompt, /\/HANDOFF.md/);
+  assert.match(defined(blocked.steps[2]).prompt, /Skipped Steps.*implement, check/);
+  assert.doesNotMatch(defined(blocked.steps[2]).prompt, /\/HANDOFF.md/);
   renameSync(join(workspace, "block-review"), join(workspace, "resume"));
   writeFileSync(join(workspace, "finish"), "failed");
   await move(blocked, "review", "resume");
@@ -64,11 +65,11 @@ test("move interrupts a Question, skips without Handoffs, and resumes completed 
   await move(await show(), "implement", "resume");
   await t.waitFor(async () => assert.equal((await show()).status, "blocked"));
   const after = await show();
-  assert.equal(after.steps[0]!.sessionId, before.steps[0]!.sessionId);
-  assert.notEqual(after.steps[1]!.sessionId, before.steps[1]!.sessionId);
-  assert.equal(after.steps[2]!.attempts.at(-1)?.handoff, before.steps[2]!.handoff);
-  assert.ok(!after.steps[2]!.prompt.includes(before.steps[0]!.folder));
-  assert.match(after.steps[2]!.prompt, /inspect the edits/);
+  assert.equal(defined(after.steps[0]).sessionId, defined(before.steps[0]).sessionId);
+  assert.notEqual(defined(after.steps[1]).sessionId, defined(before.steps[1]).sessionId);
+  assert.equal(defined(after.steps[2]).attempts.at(-1)?.handoff, defined(before.steps[2]).handoff);
+  assert.ok(!defined(after.steps[2]).prompt.includes(defined(before.steps[0]).folder));
+  assert.match(defined(after.steps[2]).prompt, /inspect the edits/);
   assert.equal(after.runId, question.runId);
 });
 
@@ -92,7 +93,7 @@ test("unsupported explicit resume remains failed at the destination until a fres
   const failed = await show();
   assert.equal(failed.sessionId, "");
   assert.equal(failed.attempts?.[0]?.sessionId, run.sessionId);
-  assert.match(failed.steps[0]!.prompt, /keep edits/);
+  assert.match(defined(failed.steps[0]).prompt, /keep edits/);
   writeFileSync(join(workspace, "finish"), "");
   await restart(failed, "fresh");
   await t.waitFor(async () => assert.equal((await show()).status, "done"));

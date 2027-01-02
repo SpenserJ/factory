@@ -1,9 +1,10 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type TestContext } from "node:test";
+import type { TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Run } from "../shared/index.ts";
 import { dev, fixture } from "./fixture.ts";
+import { defined } from "../shared/defined.ts";
 
 export const wait = { kind: "wait", condition: "issue-unblocked" };
 export const epoch = 1800000000000;
@@ -81,7 +82,7 @@ test ! -f fail
     };
     writeFileSync(
       path("response"),
-      "HTTP/2.0 200 OK\r\n\r\n" + JSON.stringify({ data: { repository: { issue: { blockedBy } } } }),
+      `HTTP/2.0 200 OK\r\n\r\n${JSON.stringify({ data: { repository: { issue: { blockedBy } } } })}`,
     );
   }
   const calls = () => (existsSync(path("calls")) ? readFileSync(path("calls"), "utf8").trim().split("\n") : []);
@@ -142,7 +143,7 @@ export const head = "a".repeat(40);
 export function readyWait(t: TestContext) {
   const context = mergeWait(t);
   const { configure, wait, path, request, state } = context;
-  wait.reactions[1]!.step.prompt = "/fix-ci";
+  defined(wait.reactions[1]).step.prompt = "/fix-ci";
   configure({ dev: { ...dev, items: [...dev.items, { ...wait, condition: "ready-to-merge" }, gate] } });
   state("merged");
   renameSync(path("response"), path("merged"));
@@ -200,7 +201,7 @@ function readinessFixture(path: (name: string) => string, pr: string) {
         reviewThreads,
         commits: { nodes: [{ commit: { oid: sha, statusCheckRollup: { contexts } } }] },
       };
-      writeFileSync(path(name), "HTTP/2.0 200 OK\n\n" + JSON.stringify({ data: { repository: { pullRequest } } }));
+      writeFileSync(path(name), `HTTP/2.0 200 OK\n\n${JSON.stringify({ data: { repository: { pullRequest } } })}`);
     }
   };
 }

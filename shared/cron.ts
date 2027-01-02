@@ -1,4 +1,5 @@
 import { Temporal } from "@js-temporal/polyfill";
+import { defined } from "./defined.ts";
 
 function field(text: string, min: number, max: number, names: string[] = []) {
   const values = new Set<number>();
@@ -12,7 +13,7 @@ function field(text: string, min: number, max: number, names: string[] = []) {
     const match = /^(\*|\w+)(?:-(\w+))?(?:\/(\d+))?$/.exec(part);
     if (!match) throw Error(`Invalid cron field: ${text}`);
     const [, first, last, stride] = match;
-    const start = first === "*" ? min : value(first!);
+    const start = first === "*" ? min : value(defined(first));
     const end = last ? value(last) : first === "*" || stride ? max : start;
     const step = Number(stride ?? 1);
     if ((first === "*" && last) || end < start || !Number.isSafeInteger(step) || !step)
@@ -25,12 +26,12 @@ function field(text: string, min: number, max: number, names: string[] = []) {
 function parse(expression: string) {
   const parts = expression.trim().split(/\s+/);
   if (parts.length !== 5) throw Error("Expected five cron fields");
-  const minutes = field(parts[0]!, 0, 59);
-  const hours = field(parts[1]!, 0, 23);
-  const days = field(parts[2]!, 1, 31);
-  const months = field(parts[3]!, 1, 12, "JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split(" "));
-  const weekdays = field(parts[4]!, 0, 7, "SUN MON TUE WED THU FRI SAT".split(" ")).map((n) => n % 7);
-  const either = !parts[2]!.startsWith("*") && !parts[4]!.startsWith("*");
+  const minutes = field(defined(parts[0]), 0, 59);
+  const hours = field(defined(parts[1]), 0, 23);
+  const days = field(defined(parts[2]), 1, 31);
+  const months = field(defined(parts[3]), 1, 12, "JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split(" "));
+  const weekdays = field(defined(parts[4]), 0, 7, "SUN MON TUE WED THU FRI SAT".split(" ")).map((n) => n % 7);
+  const either = !defined(parts[2]).startsWith("*") && !defined(parts[4]).startsWith("*");
   if (!either && months.every((month) => days.every((day) => day > new Date(Date.UTC(2000, month, 0)).getUTCDate())))
     throw Error("Impossible cron date");
   return {
@@ -57,7 +58,7 @@ function occurrence(date: Temporal.PlainDate, minutes: number, zone: string) {
   // In a gap, "earlier" lands before the jump. Fire at the jump, not an hour after the requested time.
   return first.toPlainDateTime().equals(local)
     ? first.epochMilliseconds
-    : first.getTimeZoneTransition("next")!.epochMilliseconds;
+    : defined(first.getTimeZoneTransition("next")).epochMilliseconds;
 }
 
 export function cronMatch(expression: string, zone: string, now: number, direction: "next" | "latest") {
@@ -71,7 +72,7 @@ export function cronMatch(expression: string, zone: string, now: number, directi
     let high = minutes.length;
     while (low < high) {
       const mid = Math.floor((low + high) / 2);
-      if (occurrence(date, minutes[mid]!, zone) <= now) low = mid + 1;
+      if (occurrence(date, defined(minutes[mid]), zone) <= now) low = mid + 1;
       else high = mid;
     }
     const minute = minutes[forward ? low : low - 1];

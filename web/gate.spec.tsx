@@ -7,6 +7,7 @@ import { findings } from "../shared/index.ts";
 import { first, second } from "../test/findings.ts";
 import { client } from "./client.ts";
 import { FindingsGate, Gate } from "./gate.tsx";
+import { defined } from "@factory/shared";
 
 afterEach(() => {
   cleanup();
@@ -133,7 +134,7 @@ test("split previews show labels and require Send back for changes except Skip a
   await user.click(second.getByRole("checkbox"));
   expect(screen.getByRole("button", { name: "Approve (1)" })).toHaveProperty("disabled", true);
   expect(screen.getByText("1 of 2 selected.")).toBeDefined();
-  await user.click(screen.getAllByRole("checkbox")[0]!);
+  await user.click(defined(screen.getAllByRole("checkbox")[0]));
   expect(screen.getByRole("button", { name: "Skip posting" })).toHaveProperty("disabled", false);
 });
 

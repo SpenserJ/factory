@@ -4,6 +4,7 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { parseConfig, restoreRun, type Run } from "../shared/index.ts";
 import { dev, fixture } from "./fixture.ts";
+import { defined } from "../shared/defined.ts";
 
 const check = {
   kind: "step",
@@ -133,7 +134,7 @@ test("a later monitor returns through independent reviews and requires another p
   assert.equal(second.batch?.phase, "preview");
   assert.equal(second.routing?.bySource.check?.remaining, 0);
   for (const step of second.steps.slice(1, 3)) {
-    assert.equal(step.sessionId, step.attempts[0]!.sessionId);
+    assert.equal(step.sessionId, defined(step.attempts[0]).sessionId);
     assert.doesNotMatch(step.prompt, /fix rounding|implement\/HANDOFF/);
   }
   await skip(second);
@@ -151,21 +152,22 @@ test("return replays each Step in its own Session, with fresh opt-out and normal
   const { until } = await queue();
   const run = await until("done");
   const [implement, lint, review, final] = run.steps;
-  assert.equal(implement!.sessionId, implement!.attempts[0]!.sessionId);
-  assert.equal(review!.sessionId, review!.attempts[0]!.sessionId);
-  assert.notEqual(lint!.sessionId, lint!.attempts[0]!.sessionId);
-  assert.match(implement!.prompt, /Brief: Fix/);
+  assert.ok(implement && lint && review && final);
+  assert.equal(implement.sessionId, defined(implement.attempts[0]).sessionId);
+  assert.equal(review.sessionId, defined(review.attempts[0]).sessionId);
+  assert.notEqual(lint.sessionId, defined(lint.attempts[0]).sessionId);
+  assert.match(implement.prompt, /Brief: Fix/);
   assert.equal(run.routing?.returns[0]?.evidence, evidence);
-  assert.ok(review!.attempts[0]!.handoff?.includes(evidence));
-  assert.match(implement!.prompt, /Fix rounding.*totals.test.ts:42.*totals.ts:18/s);
-  assert.doesNotMatch(lint!.prompt, /Fix rounding|totals\.ts:18/);
-  assert.equal(final!.attempts.length, 0);
-  assert.equal(run.routing!.bySource.check?.remaining, 0);
-  assert.equal(run.routing!.bySource.monitor?.remaining, 1);
+  assert.ok(defined(review.attempts[0]).handoff?.includes(evidence));
+  assert.match(implement.prompt, /Fix rounding.*totals.test.ts:42.*totals.ts:18/s);
+  assert.doesNotMatch(lint.prompt, /Fix rounding|totals\.ts:18/);
+  assert.equal(final.attempts.length, 0);
+  assert.equal(run.routing.bySource.check?.remaining, 0);
+  assert.equal(run.routing.bySource.monitor?.remaining, 1);
   const tools = (folder: string, name: string) =>
     JSON.parse(readFileSync(join(workspace, folder, name, "HANDOFF.md.received"), "utf8")).tools;
-  assert.equal(tools(implement!.folder, "implement").length, 1);
-  for (const folder of [review!.folder, review!.attempts[0]!.folder!]) {
+  assert.equal(tools(implement.folder, "implement").length, 1);
+  for (const folder of [review.folder, defined(review.attempts[0]?.folder)]) {
     const tool = tools(folder, "check")[1];
     assert.match(tool.description, /one reason.*several observations.*Markdown list/i);
     assert.deepEqual(tool.inputSchema.properties.outcome.oneOf, [
@@ -184,7 +186,7 @@ for (const file of ["DRAFT.json", "FINDINGS.json"])
     put("return-file", file);
     const { until } = await queue();
     const failed = await until("failed");
-    assert.match(failed.error!, /A return cannot include/);
+    assert.match(defined(failed.error), /A return cannot include/);
     assert.equal(failed.routing?.bySource.check?.remaining, 1);
   });
 
@@ -214,9 +216,9 @@ test("a failed return kickoff has its own output and can retry without spending 
   put("resume");
   put("finish");
   const failed = await until("failed");
-  assert.match(failed.error!, /Cannot start implement/);
-  const step = failed.steps[0]!;
-  const previous = step.attempts[0]!;
+  assert.match(defined(failed.error), /Cannot start implement/);
+  const step = defined(failed.steps[0]);
+  const previous = defined(step.attempts[0]);
   assert.ok(previous.folder);
   assert.notEqual(step.log, previous.log);
   assert.equal(existsSync(join(workspace, previous.folder, step.name, "FAILED.md")), false);
@@ -226,7 +228,7 @@ test("a failed return kickoff has its own output and can retry without spending 
   await cli("retry", id);
   const done = await until("done");
   assert.equal(done.routing?.returns.length, 1);
-  assert.equal(done.steps[0]!.sessionId, previous.sessionId);
+  assert.equal(defined(done.steps[0]).sessionId, previous.sessionId);
 });
 
 for (const fresh of [false, true]) {
@@ -234,7 +236,7 @@ for (const fresh of [false, true]) {
     const { queue, cli, put, configure, request } = setup(t);
     const { until, id } = await queue();
     const failed = await until("failed");
-    assert.match(failed.error!, /Cannot resume/);
+    assert.match(defined(failed.error), /Cannot resume/);
     await cli("stop");
     configure({});
     put("resume");
@@ -247,11 +249,11 @@ for (const fresh of [false, true]) {
       });
     else await cli("retry", id);
     const done = await until("done");
-    const step = done.steps[0]!;
-    assert.equal(step.sessionId === step.attempts[0]!.sessionId, !fresh);
+    const step = defined(done.steps[0]);
+    assert.equal(step.sessionId === defined(step.attempts[0]).sessionId, !fresh);
     assert.match(step.prompt, /fix rounding/);
     if (fresh) assert.match(step.prompt, /own historical Handoff/);
-    assert.equal(done.routing!.returns.length, 1);
+    assert.equal(defined(done.routing).returns.length, 1);
   });
 }
 
@@ -260,11 +262,11 @@ test("undeclared outcomes exhaust repairs and failed execution never routes", as
   put("outcome-check", feedback.replace("changes", "typo"));
   const { until, id } = await queue();
   const blocked = await until("failed");
-  assert.match(blocked.error!, /Undeclared outcome/);
+  assert.match(defined(blocked.error), /Undeclared outcome/);
   put("finish", "failed");
   put("outcome-check", feedback);
   await cli("retry", id);
-  assert.equal((await until("failed")).routing!.bySource.check?.remaining, 1);
+  assert.equal(defined((await until("failed")).routing).bySource.check?.remaining, 1);
 });
 
 test("a manual rewind keeps addressed evidence after a later invalid revision", async (t) => {
@@ -273,7 +275,7 @@ test("a manual rewind keeps addressed evidence after a later invalid revision", 
   put("outcome-monitor", retest.replace('"r2"', "42"));
   const { until, id } = await queue();
   const paused = await until("failed");
-  assert.match(paused.error!, /revision/);
+  assert.match(defined(paused.error), /revision/);
   await request("POST", `/recover/${id}`, {
     action: "move",
     runId: paused.runId,
@@ -285,12 +287,13 @@ test("a manual rewind keeps addressed evidence after a later invalid revision", 
   });
   const done = await until("done");
   const [destination, source] = done.steps;
+  assert.ok(destination && source);
   assert.equal(done.routing?.returns.length, 1);
-  assert.match(destination!.prompt, /test failed.*r1.*fix rounding/);
-  assert.match(destination!.prompt, /check again/);
-  assert.notEqual(destination!.sessionId, destination!.attempts.at(-1)!.sessionId);
-  assert.doesNotMatch(source!.prompt, /fix rounding/);
-  assert.equal(source!.sessionId, source!.attempts.at(-1)!.sessionId);
+  assert.match(destination.prompt, /test failed.*r1.*fix rounding/);
+  assert.match(destination.prompt, /check again/);
+  assert.notEqual(destination.sessionId, defined(destination.attempts.at(-1)).sessionId);
+  assert.doesNotMatch(source.prompt, /fix rounding/);
+  assert.equal(source.sessionId, defined(source.attempts.at(-1)).sessionId);
 });
 
 test("a manual rewind preserves the remaining allowance and configured route", async (t) => {
@@ -299,7 +302,7 @@ test("a manual rewind preserves the remaining allowance and configured route", a
   put("outcome-check", JSON.stringify({ outcome: "changes", reason: "incomplete" }));
   const { until, id } = await queue();
   const paused = await until("failed");
-  assert.match(paused.error!, /revision.*evidence/s);
+  assert.match(defined(paused.error), /revision.*evidence/s);
   put("outcome-check", feedback);
   await request("POST", `/recover/${id}`, {
     action: "move",
@@ -378,7 +381,7 @@ test("sources returning to implement spend independent limits; monitor outcomes 
   const again = await until("blocked");
   assert.equal(again.routing?.returns.length, 3);
   assert.deepEqual(again.routing?.bySource, paused.routing.bySource);
-  assert.match(again.steps[1]!.prompt, /use cents/);
+  assert.match(defined(again.steps[1]).prompt, /use cents/);
   await assert.rejects(
     request("POST", `/recover/${id}`, {
       action: "extra",

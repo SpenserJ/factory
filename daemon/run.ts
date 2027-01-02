@@ -3,6 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeF
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
 import {
+  defined,
   findings,
   formatReply,
   parseHandoff,
@@ -168,7 +169,7 @@ For an explicitly authorized non-posting PR action, also set prUrl in complete_s
   const restoring = moving && previous?.steps.some((s) => s.accepted);
   const inserting = previous?.status === "wait" && reaction && hold;
   if (inserting) {
-    const rule = hold.reactions!.find((r) => r.event === reaction.event)!;
+    const rule = defined(hold.reactions?.find((r) => r.event === reaction.event));
     start = hold.after++;
     plan.splice(start, 0, { ...rule.step, name: reaction.name });
     for (const later of remainingHolds) later.after++;
@@ -200,7 +201,7 @@ For an explicitly authorized non-posting PR action, also set prUrl in complete_s
     prUrl = await taskPrReceipt(kickoff, posting, signal, decision?.action === "reconcile");
   if (posting && decision?.action === "reconcile") await verifyReviewReceipt(posting, signal);
   if (posting && previous?.batch?.phase === "preview") {
-    const source = plan[start]!;
+    const source = defined(plan[start]);
     plan.splice(++start, 0, {
       ...source,
       name: `${source.name}.post`,
@@ -307,7 +308,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
     // Send-back feedback must survive a failed or blocked revision attempt, so it is kept on the Step.
     const feedback =
       retry && revision && review
-        ? `Answer each note in complete_step and rewrite the complete FINDINGS.json in the new output directory. Preserve earlier versions and IDs. Read ${retry.folder}/${name}/FINDINGS.json.\nPrevious Handoff:\n${retry.handoff}\nHuman notes:\n${refining ? reviewReply(retry.selections!) : JSON.stringify(selection?.items)}`
+        ? `Answer each note in complete_step and rewrite the complete FINDINGS.json in the new output directory. Preserve earlier versions and IDs. Read ${retry.folder}/${name}/FINDINGS.json.\nPrevious Handoff:\n${retry.handoff}\nHuman notes:\n${refining ? reviewReply(defined(retry.selections)) : JSON.stringify(selection?.items)}`
         : retry && revision && !batch
           ? `Revise DRAFT.json in the new output directory and submit with complete_step. Preserve earlier versions. Human selections and notes:\n${JSON.stringify(selection?.items)}\nPrevious Handoff:\n${retry.handoff}`
           : (retry || moving) && !batch
@@ -343,8 +344,8 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
     });
   }
   let current = restoring
-    ? steps.find((s) => s.accepted)!
-    : (steps.slice(start).find((s) => s.status !== "done") ?? steps[start]!);
+    ? defined(steps.find((s) => s.accepted))
+    : (steps.slice(start).find((s) => s.status !== "done") ?? defined(steps[start]));
   const controller = new AbortController();
   let cancelling = false;
   const sessionSignal = AbortSignal.any([signal, controller.signal]);
@@ -398,7 +399,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
     if (previous?.rewindFloor !== undefined) step.prompt += recoveryPrompt(previous, step, earlier, resume);
     if (step.reviewRole !== "review") {
       for (const prior of earlier) {
-        if (prior.status !== "done" || step.skipHandoffs?.includes(prior.name.split(".")[0]!)) continue;
+        if (prior.status !== "done" || step.skipHandoffs?.includes(defined(prior.name.split(".")[0]))) continue;
         const path = directory(prior);
         step.prompt += existsSync(join(workspace, path, "HANDOFF.md"))
           ? `\nRead ${path}/HANDOFF.md (optional: ${path}/TRANSCRIPT.md)`
@@ -408,7 +409,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
     if (splitMap && step.name === "split") step.prompt += `\nCleared map: ${splitMap}`;
     const review = step.batch && remaining(step.batch).find((item) => item.review);
     await checkPulls(kickoff.pulls, sessionSignal, review);
-    if (step.draftReview) step.prompt += `\n${reviewPromptForDraft(steps[steps.indexOf(step) - 1]!)}`;
+    if (step.draftReview) step.prompt += `\n${reviewPromptForDraft(defined(steps[steps.indexOf(step) - 1]))}`;
     const transcript: { role: string; text: string }[] = [];
     let clock: ReturnType<typeof activityClock> | undefined;
     const attempt = generation;
@@ -473,7 +474,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
       workspace,
       (event) => {
         clock?.update(event.update);
-        appendFileSync(step.log, JSON.stringify(event) + "\n");
+        appendFileSync(step.log, `${JSON.stringify(event)}\n`);
         const text = outputText(event);
         const { update } = event;
         const tool = update.sessionUpdate === "tool_call" ? update.title : undefined;
@@ -637,10 +638,10 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
       }
       const batch =
         step.draftReview && status === "done"
-          ? reviewBatch(kickoff, steps[steps.indexOf(step) - 1]!, dir)
+          ? reviewBatch(kickoff, defined(steps[steps.indexOf(step) - 1]), dir)
           : readBatch(step, dir, status, submission, splitMap);
       if (status === "done" && reaction && responds(step.name, step.originalPrompt))
-        validateFeedback(reaction.ids, decisions, hold.pr!, batch);
+        validateFeedback(reaction.ids, decisions, defined(hold.pr), batch);
       let url: string | undefined;
       if (batch && (draftsPr(step.originalPrompt) || (postsPr && step.batch))) {
         url = await taskPrReceipt(kickoff, batch, sessionSignal);
@@ -663,8 +664,8 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
   function held(step: RunStep): Run {
     return {
       ...snapshot(step),
-      hold: { ...hold!, active: undefined },
-      status: hold!.kind,
+      hold: { ...defined(hold), active: undefined },
+      status: defined(hold).kind,
       handoff: undefined,
       poll: deferredPoll,
     };
@@ -744,14 +745,15 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
             const pair = steps.slice(i, i + 2);
             await Promise.all(pair.map(review));
             if (cancelling) return cancelled(snapshot(current));
-            current = pair.find((s) => s.status === "failed") ?? pair.find((s) => s.status !== "done") ?? pair[1]!;
+            current =
+              pair.find((s) => s.status === "failed") ?? pair.find((s) => s.status !== "done") ?? defined(pair[1]);
             if (controller.signal.aborted && current.status === "failed")
               return { ...snapshot(current), stopped: true };
             i++;
           } else if (i === start && allConfirmed) {
             const dir = join(workspace, directory(current));
             mkdirSync(dir, { recursive: true });
-            const posted = posting!.posted;
+            const posted = posting.posted;
             const produced = posted.map((p) => p.url);
             const header = stringify({ status: "done", produced, posted, missing: [] });
             const reason =
@@ -762,7 +764,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
                   : "No posts remaining after human confirmation.";
             current.handoff = `---\n${header}---\n## Produced\n${produced.join("\n") || "None"}\n## Decisions and why\n${reason}\n## Open items\nNone\n`;
             writeFileSync(join(dir, "HANDOFF.md"), current.handoff, { flag: "wx" });
-            current.batch = { ...posting!, phase: "complete" };
+            current.batch = { ...posting, phase: "complete" };
             current.status = "done";
           } else {
             const request = await runSession(current, i === start ? first : undefined);
@@ -777,7 +779,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
             publish(snapshot(current));
             await verifySplit(current.batch, splitMap, dir, sessionSignal);
             const mapping = `${directory(current)}/POSTED.json`;
-            const { header, body } = readHandoff(current.handoff!);
+            const { header, body } = readHandoff(defined(current.handoff));
             header.produced.push(mapping);
             current.handoff = `---\n${stringify(header)}---\n${body}`;
             writeFileSync(join(dir, "HANDOFF.md"), current.handoff);

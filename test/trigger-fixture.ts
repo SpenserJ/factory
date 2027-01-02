@@ -5,6 +5,7 @@ import type { TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import type { Activation } from "../shared/index.ts";
 import { dev, fixture } from "./fixture.ts";
+import { defined } from "../shared/defined.ts";
 
 export const review = {
   ...dev,
@@ -43,9 +44,9 @@ export function setup(t: TestContext) {
   Object.assign(env, { FACTORY_TEST_TRIGGERS: "1" });
   async function get(...args: string[]) {
     if (args.length === 1 && (args[0] === "list" || args[0] === "triggers")) return read(args[0]);
-    if (args.length === 2 && args[0] === "show") return read("show", args[1]!);
+    if (args.length === 2 && args[0] === "show") return read("show", defined(args[1]));
     if (args.length === 3 && args[0] === "triggers" && existsSync(join(home, "token")))
-      return request("POST", `/triggers/${encodeURIComponent(args[2]!)}/${args[1]}`);
+      return request("POST", `/triggers/${encodeURIComponent(defined(args[2]))}/${args[1]}`);
     return JSON.parse((await cli(...args)).stdout);
   }
   async function until<T>(read: () => Promise<T>, ready: (value: T) => boolean) {

@@ -6,6 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { parseConfig, resolveRequest, type RequestRecord, type Run } from "../shared/index.ts";
 import { dev, fixture } from "./fixture.ts";
 import { splitBatch } from "../daemon/split.ts";
+import { defined } from "../shared/defined.ts";
 
 const repo = "example/app";
 const issue = (n: number) => `https://github.com/${repo}/issues/${n}`;
@@ -86,9 +87,9 @@ esac
   await gate(chart, [{ id: "map", include: true }]);
   const split = await until("preview");
   assert.equal(split.step, "split");
-  assert.ok(split.steps.at(-1)!.prompt.includes(`Cleared map: ${issue(1)}`));
+  assert.ok(defined(split.steps.at(-1)).prompt.includes(`Cleared map: ${issue(1)}`));
   assert.deepEqual(
-    split.batch!.items.map((i) => i.id),
+    defined(split.batch).items.map((i) => i.id),
     ["a", "b"],
   );
   const a = { id: "a", include: true };
@@ -127,7 +128,7 @@ test("map children and queue failures delay chart triggers until one successful 
     ],
   });
   await gate(split, [a, b]);
-  assert.match((await until("retry")).error!, /Split verification failed: .*child of/);
+  assert.match(defined((await until("retry")).error), /Split verification failed: .*child of/);
   response("empty", "blockedBy", []);
   const file = join(home, "config.json");
   const config = JSON.parse(readFileSync(file, "utf8"));
@@ -138,7 +139,7 @@ test("map children and queue failures delay chart triggers until one successful 
   writeFileSync(file, JSON.stringify(config));
   await cli("retry", id);
   const failed = await until("retry");
-  assert.match(failed.error!, /Cannot queue split/);
+  assert.match(defined(failed.error), /Cannot queue split/);
   assert.equal(failed.activations, undefined);
   assert.equal((await read("list")).length, 1);
   config.pipelines.dev = pipeline;
@@ -146,7 +147,7 @@ test("map children and queue failures delay chart triggers until one successful 
   await cli("retry", id);
   const done = await until("complete");
   assert.equal(done.activations?.length, 1);
-  assert.match(done.handoff!, /without reposting/);
+  assert.match(defined(done.handoff), /without reposting/);
   const tasks: RequestRecord[] = await read("list");
   assert.deepEqual(
     tasks
@@ -177,18 +178,21 @@ test("a cleared chart reconciles a partial split, verifies native blockers and r
   const partial = await until("reconcile");
   assert.equal((await read("list")).length, 1);
   await gate(partial, [{ id: "b", include: false, url: issue(3) }], "reconcile");
-  assert.match((await until("retry")).error!, /Missing native blocker/);
+  assert.match(defined((await until("retry")).error), /Missing native blocker/);
   assert.equal((await read("list")).length, 1);
   response("edges", "blockedBy", [{ id: "I2", state: "CLOSED", repository: { nameWithOwner: repo }, number: 2 }]);
   await cli("queue", "--paused", "dev", issue(2));
   await cli("retry", id);
   const done = await until("complete");
   assert.equal(done.status, "done");
-  assert.match(done.handoff!, /POSTED.json/);
-  assert.deepEqual(JSON.parse(readFileSync(join(workspace, done.folder!, "split.post", "POSTED.json"), "utf8")), {
-    a: { ref: `${repo}#2`, url: issue(2) },
-    b: { ref: `${repo}#3`, url: issue(3) },
-  });
+  assert.match(defined(done.handoff), /POSTED.json/);
+  assert.deepEqual(
+    JSON.parse(readFileSync(join(workspace, defined(done.folder), "split.post", "POSTED.json"), "utf8")),
+    {
+      a: { ref: `${repo}#2`, url: issue(2) },
+      b: { ref: `${repo}#3`, url: issue(3) },
+    },
+  );
   await cli("stop");
   const tasks: RequestRecord[] = await read("list");
   assert.deepEqual(
@@ -283,7 +287,7 @@ esac
   }
   async function approve(run: Run, skip: string[], status = 201) {
     const { origin } = new URL((await cli("open", "--print")).stdout.trim());
-    const items = run.batch!.items.map(({ id }) => ({ id, include: !skip.includes(id) }));
+    const items = defined(run.batch).items.map(({ id }) => ({ id, include: !skip.includes(id) }));
     const res = await fetch(`${origin}/gate/${run.id}`, {
       method: "POST",
       headers: { authorization: `Bearer ${readFileSync(join(home, "token"), "utf8")}` },
@@ -328,7 +332,7 @@ esac
   assert.equal(waiting.status, "wait");
   const tasks = await list();
   assert.equal(tasks.length, 2);
-  const child = tasks.find((r) => r.pipeline === "ticket")!;
+  const child = defined(tasks.find((r) => r.pipeline === "ticket"));
   assert.equal(child.workspace, undefined);
   assert.deepEqual(child.params, { map: "example/app#1", ticket: "example/app#2" });
   await assert.rejects(cli("queue", "ticket", issue(1), issue(2)), /Already paused/);
@@ -340,10 +344,10 @@ esac
     item("child-c", "github-issue", "https://github.com/Example/App"),
   ]);
   assert.match(ticket.inputs.prompt, /^\/wayfinder example\/app#1 example\/app#2/);
-  assert.ok(!ticket.steps[0]!.prompt.includes(chart.runId));
+  assert.ok(!defined(ticket.steps[0]).prompt.includes(chart.runId));
   assert.deepEqual(
     JSON.parse(readFileSync(join(home, "catalog"), "utf8")).map(
-      (w: { entries: { role: string }[] }) => w.entries[0]!.role,
+      (w: { entries: { role: string }[] }) => defined(w.entries[0]).role,
     ),
     ["context", "context"],
   );

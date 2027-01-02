@@ -6,6 +6,7 @@ import test from "node:test";
 import type { Run } from "../shared/index.ts";
 import { dev } from "./fixture.ts";
 import { wait, epoch, setup, mergeWait } from "./wait-fixture.ts";
+import { defined } from "../shared/defined.ts";
 
 test("only confirmed native closure starts the waiting Run, never a paused request", async (t) => {
   const { workspace, cli, calls, time, queue, reply, until, path } = setup(t);
@@ -15,7 +16,7 @@ test("only confirmed native closure starts the waiting Run, never a paused reque
   const blocked = await until(id, (run) => run.poll?.result === "blocked");
   assert.equal(blocked.poll?.nextCheck, epoch + 60000);
   assert.deepEqual(blocked.poll?.blockers, ["example/lib#2"]);
-  assert.match(calls()[0]!, /blockedBy.*owner=example.*repo=app.*number=1/);
+  assert.match(defined(calls()[0]), /blockedBy.*owner=example.*repo=app.*number=1/);
   reply("UNKNOWN");
   time(60);
   assert.equal((await until(id, (run) => run.poll?.result === "unknown")).poll?.blockers, undefined);
@@ -76,12 +77,12 @@ test("restart preserves the Review target, Step cursor, override and following b
   const after = await until(id, (run) => run.status === "gate");
   assert.equal(after.reviewTarget, "example/app#42");
   assert.equal(after.runId, before.runId);
-  assert.equal(after.steps![0]!.sessionId, before.sessionId);
+  assert.equal(defined(after.steps[0]).sessionId, before.sessionId);
   assert.deepEqual(
-    after.steps!.map((s) => s.status),
+    after.steps.map((s) => s.status),
     ["done", "done", "pending"],
   );
-  assert.equal(after.steps![1]!.attempts.length, 0);
+  assert.equal(defined(after.steps[1]).attempts.length, 0);
   assert.equal(calls().length, 3);
 });
 
@@ -111,7 +112,7 @@ test("Check now replaces a stalled poll and bypass lasts for one visit only", as
   await assert.rejects(recover(waiting, { ...move, note: " " }), /Confirm Wait/);
   await recover(waiting, move);
   const blocked = await until(id, (r) => r.status === "blocked");
-  assert.match(blocked.steps[1]!.prompt, /condition NOT verified.*manual check/);
+  assert.match(defined(blocked.steps[1]).prompt, /condition NOT verified.*manual check/);
   await recover(blocked, { ...move, destination: "implement", note: "", bypass: false });
   const back = await until(id, (r) => r.poll?.result === "blocked");
   assert.equal(back.steps[1]?.status, "pending");
@@ -165,7 +166,7 @@ test("partial reads cannot clear a terminal Wait and rate resets survive restart
   const blockedBy = { totalCount: 1, pageInfo: { hasNextPage: false }, nodes: [] };
   writeFileSync(
     path("response"),
-    "HTTP/2.0 200 OK\n\n" + JSON.stringify({ data: { repository: { issue: { blockedBy } } } }),
+    `HTTP/2.0 200 OK\n\n${JSON.stringify({ data: { repository: { issue: { blockedBy } } } })}`,
   );
   const { id } = await queue("app#1");
   const before = await until(id, (run) => run.poll?.result === "unknown");
@@ -181,7 +182,7 @@ test("partial reads cannot clear a terminal Wait and rate resets survive restart
   time(601);
   const done = await until(id, (run) => run.status === "done");
   assert.equal(done.sessionId, before.sessionId);
-  assert.equal(done.handoff, before.steps![0]!.handoff);
+  assert.equal(done.handoff, defined(before.steps[0]).handoff);
   assert.equal(calls().length, 3);
 });
 
@@ -238,7 +239,7 @@ test("Jira resumes only after every blocker is Done and leaves paused requests a
   time(300);
   const done = await until(id, (run) => run.status === "done");
   assert.equal(done.runId, runId);
-  assert.match(done.steps![0]!.handoff!, /No changes needed/);
+  assert.match(defined(done.steps[0]?.handoff), /No changes needed/);
   const list = JSON.parse((await cli("list")).stdout);
   assert.equal(list.length, 2);
   assert.equal(list[1].id, paused.id);
@@ -260,7 +261,7 @@ test("a changed Wait PR blocks resume after restart until fresh verification suc
   reply();
   time(60);
   const held = await until(id, (r) => r.poll?.result === "error");
-  assert.match(held.poll!.error!, /example\/app#42.*wrong PR number/);
+  assert.match(defined(held.poll?.error), /example\/app#42.*wrong PR number/);
   assert.equal(held.sessionId, "");
   assert.equal(held.poll?.nextCheck, epoch + 180000);
   writeFileSync(path("gh"), gh);
@@ -277,7 +278,7 @@ test("a failed resume backs off and retries until the Run can start", async (t) 
   reply();
   time(60);
   const first = await until(id, (run) => run.poll?.result === "error");
-  assert.match(first.poll!.error!, /Cannot resume/);
+  assert.match(defined(first.poll?.error), /Cannot resume/);
   assert.equal(first.poll?.nextCheck, epoch + 180000);
   time(180);
   assert.equal((await until(id, (run) => run.poll?.failures === 2)).poll?.nextCheck, epoch + 420000);

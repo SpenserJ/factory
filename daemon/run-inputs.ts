@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import {
+  defined,
   recoverInputs,
   resolveRequest,
   type Kickoff,
@@ -100,7 +101,7 @@ export async function runInputs(
     const spec = join(workspace, ".workflows/workspace.json");
     const [owner, short] = name.toLowerCase().split("/");
     if (!existsSync(spec) || JSON.parse(readFileSync(spec, "utf8")).defaultOwner !== owner) return;
-    const bare = join(workspace, short!);
+    const bare = join(workspace, defined(short));
     if (existsSync(join(bare, ".git"))) return bare;
   }
   const primary = repoName && checkout(repoName);

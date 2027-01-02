@@ -5,6 +5,7 @@ import test from "node:test";
 import type { Activation } from "../shared/index.ts";
 import { dev } from "./fixture.ts";
 import { review, rule, pipelines, pull, setup, waiting, epoch, searches } from "./trigger-fixture.ts";
+import { defined } from "../shared/defined.ts";
 
 test("two successes share a due scan after restart, oldest wins and keeps its target defaults", async (t) => {
   const { start, inspect, scans, cli, get, configure, respond, time } = searches(t);
@@ -26,14 +27,14 @@ test("two successes share a due scan after restart, oldest wins and keeps its ta
     (items) => items.some((a) => a.poll?.nextCheck === epoch + 120000) && items.some((a) => a.result === "accepted"),
   );
   assert.equal(scans(), 3);
-  const accepted = list.find((a) => a.sourceRun === first.runId)!;
+  const accepted = defined(list.find((a) => a.sourceRun === first.runId));
   assert.equal(accepted.selection, 2);
-  assert.deepEqual((await get("show", accepted.task!)).params, {
+  assert.deepEqual((await get("show", defined(accepted.task))).params, {
     change: "other/lib#2",
     scope: "full",
     style: "brief",
   });
-  const pending = list.find((a) => a.sourceRun === second.runId)!;
+  const pending = defined(list.find((a) => a.sourceRun === second.runId));
   assert.equal(pending.result, "pending");
   assert.equal(pending.rule.target.inputs.scope, "new");
   assert.equal((await get("triggers", "cancel", pending.id)).result, "cancelled");
@@ -58,7 +59,7 @@ test("a waiting Trigger does not acquire a new optional default after restart", 
   respond([[pull(1)]]);
   time(60);
   const [accepted] = await inspect(([a]) => a?.result === "accepted");
-  const run = await get("show", accepted!.task!);
+  const run = await get("show", defined(accepted?.task));
   assert.equal(run.params.style, undefined);
   assert.doesNotMatch(run.inputs.brief, /long/);
 });
@@ -172,7 +173,7 @@ test("permanent failures require retry; disabling and removing cancel without re
   await start();
   const [failed] = await inspect(([a]) => a?.result === "failed");
   unlinkSync(file("failure"));
-  await get("triggers", "retry", failed!.id);
+  await get("triggers", "retry", defined(failed).id);
   await inspect(([a]) => a?.poll?.result === "empty");
   enable({ next: { ...waiting, enabled: false } });
   await inspect(([a]) => a?.result === "cancelled");

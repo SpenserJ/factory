@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
+  defined,
   formatReply,
   type Answers,
   type Question,
@@ -59,7 +60,7 @@ export function Exchange({ events, tools }: { events: SessionEvent[]; tools?: (i
   return (
     <div className="exchange">
       {groups.map((group) => {
-        const { id, kind, text, plainFrom } = group[0]!;
+        const { id, kind, text, plainFrom } = defined(group[0]);
         if (plainFrom !== undefined) return null;
         if (kind === "tool")
           return (

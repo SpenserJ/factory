@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { dev, fixture } from "./fixture.ts";
 import { bindCompletion, completionTools } from "../daemon/completion.ts";
+import { defined } from "../shared/defined.ts";
 
 test("a reused Session cannot submit with its superseded binding", async (t) => {
   const accepted: string[] = [];
@@ -20,7 +21,7 @@ test("a reused Session cannot submit with its superseded binding", async (t) => 
     server.attach("same-session");
     const env = Object.fromEntries(server.config.env.map(({ name, value }) => [name, value]));
     return async (args: unknown) => {
-      const response = await fetch(env.FACTORY_MCP!, {
+      const response = await fetch(defined(env.FACTORY_MCP), {
         method: "POST",
         headers: { authorization: `Bearer ${env.FACTORY_GRANT}` },
         body: JSON.stringify({
@@ -70,7 +71,7 @@ test("a routed Draft revision neither advertises nor accepts returns", async (t)
     { name: "request_return", arguments: { outcome: "changes", reason: "Bug", revision: "r1", evidence: "Failure" } },
     () => t.signal.throwIfAborted(),
   );
-  assert.match(result.content[0]!.text, /Tool not available/);
+  assert.match(defined(result.content[0]).text, /Tool not available/);
 });
 
 test("a reaction-only Wait stays paused without creating a Workspace", async (t) => {

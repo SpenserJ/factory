@@ -2,6 +2,7 @@ import { z } from "zod";
 import { validateCron } from "./cron.ts";
 import { text } from "./questions.ts";
 import { wayfinderPipelines } from "./wayfinder.ts";
+import { defined } from "./defined.ts";
 
 const name = z
   .string()
@@ -94,7 +95,7 @@ type Pipeline = z.infer<typeof pipeline>;
 type Config = z.infer<typeof schema>;
 
 function keys(p: Pipeline) {
-  return p.key ?? Object.keys(p.params).filter((k) => p.params[k]!.required);
+  return p.key ?? Object.keys(p.params).filter((k) => p.params[k]?.required);
 }
 
 const reference = /\{\{\s*(?:\.([\w-]+)|template "([\w-]+)" \.)\s*\}\}/g;
@@ -150,9 +151,9 @@ export function parseConfig(raw: unknown) {
     const key = keys(p);
     if (!key.length || new Set(key).size !== key.length || key.some((k) => !Object.hasOwn(p.params, k)))
       throw Error(`${id}: invalid key ${key.join(", ")}`);
-    const targets = key.filter((k) => p.params[k]!.type === "pr");
+    const targets = key.filter((k) => p.params[k]?.type === "pr");
     if (targets.length > 1) throw Error(`${id}: multiple PRs in key: ${targets.join(", ")}`);
-    if (targets.length && !p.params[targets[0]!]!.required)
+    if (targets[0] !== undefined && !p.params[targets[0]]?.required)
       throw Error(`${id}: review target ${targets[0]} must be required`);
     const earlier = new Set<string>();
     const serial = new Set<string>();
@@ -185,7 +186,7 @@ export function parseConfig(raw: unknown) {
       if (item.kind === "wait") {
         if (item.condition === "issue-unblocked") {
           const candidates = Object.keys(p.params).filter(
-            (k) => p.params[k]!.type === "work-item" && p.params[k]!.required,
+            (k) => p.params[k]?.type === "work-item" && p.params[k].required,
           );
           if (!item.issue && candidates.length === 1) item.issue = candidates[0];
           if (!item.issue || !candidates.includes(item.issue))
@@ -321,7 +322,11 @@ function canonicalUrl(value: string) {
 
 function repoPath(value: string, owner?: string) {
   const remote = /^(?:https:\/\/github\.com\/|git@github\.com:)([\w-]+\/[\w.-]+?)\/?$/i.exec(value);
-  const repo = remote ? remote[1]!.replace(/\.git$/, "") : owner && !value.includes("/") ? `${owner}/${value}` : value;
+  const repo = remote
+    ? defined(remote[1]).replace(/\.git$/, "")
+    : owner && !value.includes("/")
+      ? `${owner}/${value}`
+      : value;
   if (!/^[\w-]+\/(?!\.{1,2}$)[\w.-]+$/.test(repo)) throw Error(`Invalid repo: ${value}`);
   return repo;
 }
@@ -331,7 +336,7 @@ function canonical(type: z.infer<typeof param>["type"], value: string, owner?: s
   if (type === "url" && /^https?:\/\/\S+$/i.test(value)) return canonicalUrl(value);
   if (type === "work-item") {
     const jira = /^(?:https:\/\/[^/]+\/browse\/)?([A-Z][A-Z0-9_]*-[1-9]\d*)\/?$/.exec(value);
-    if (jira) return jira[1]!;
+    if (jira) return defined(jira[1]);
   }
   if (type === "work-item" || type === "pr") {
     const match =
@@ -339,7 +344,7 @@ function canonical(type: z.infer<typeof param>["type"], value: string, owner?: s
         ? /^https:\/\/github\.com\/([\w-]+\/[\w.-]+)\/pull\/([1-9]\d*)\/?$/i.exec(value)
         : (/^https:\/\/github\.com\/([\w-]+\/[\w.-]+)\/issues\/([1-9]\d*)\/?$/i.exec(value) ??
           /^((?:[\w-]+\/)?[\w.-]+)#([1-9]\d*)$/.exec(value));
-    if (match) return `${canonical("repo", match[1]!, owner)}#${match[2]}`;
+    if (match) return `${canonical("repo", defined(match[1]), owner)}#${match[2]}`;
   }
   if (type === "repo" || type === "project") return repoPath(value, owner).toLowerCase();
   throw Error(`Invalid ${type}: ${value}`);
@@ -371,17 +376,17 @@ export function resolveRequest(config: Config, pipeline: string, args: string[],
     keys(p)
       .sort()
       .filter((k) => params[k])
-      .map((k) => [k, params[k]!]),
+      .map((k) => [k, defined(params[k])]),
   );
   if (!Object.keys(key).length) throw Error(`Supply a key: ${keys(p).join(", ")}`);
   const render = (template: string): string => {
     return template.replace(reference, (_, field, snippet) => {
-      if (snippet) return render(config.snippets[snippet]!);
-      if (Object.hasOwn(p.vars, field)) return render(p.vars[field]!);
+      if (snippet) return render(defined(config.snippets[snippet]));
+      if (Object.hasOwn(p.vars, field)) return render(defined(p.vars[field]));
       return values[field] ?? "";
     });
   };
-  const review = Object.keys(key).find((k) => p.params[k]!.type === "pr");
+  const review = Object.keys(key).find((k) => p.params[k]?.type === "pr");
   const reviewTarget = review && key[review];
   const repos = p.repos.map((repo, index) => workspaceRepo(render(repo), index, config.defaultOwner, reviewTarget));
   const pulls = new Set(entries.flatMap(([k, param]) => (param.type === "pr" && params[k] ? [params[k]] : [])));
@@ -389,10 +394,10 @@ export function resolveRequest(config: Config, pipeline: string, args: string[],
   const wayfinder: "chart" | "ticket" | undefined =
     pipeline === "chart" || pipeline === "ticket" ? pipeline : undefined;
   if (wayfinder === "ticket") {
-    const [repo, number] = params.map!.split("#");
-    if (!number || !params.ticket!.includes("#") || params.map === params.ticket)
+    const [repo, number] = defined(params.map).split("#");
+    if (!number || !defined(params.ticket).includes("#") || params.map === params.ticket)
       throw Error("Expected distinct GitHub map and ticket issues");
-    repos.push(repo!);
+    repos.push(defined(repo));
   }
   for (const item of p.items) if (item.kind === "wait" && item.pr) pulls.add(canonical("pr", render(item.pr)));
   let after = 0;

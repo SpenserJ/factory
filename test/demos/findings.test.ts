@@ -152,6 +152,6 @@ test("drop all Findings and continue without posting", async (t) => {
   const run = await show();
   assert.equal(run.status, "done");
   assert.equal(run.steps.length, 1);
-  assert.ok(!existsSync(join(workspace, run.folder!, run.step, "DRAFT.json")));
+  assert.ok(!existsSync(join(workspace, run.folder, run.step, "DRAFT.json")));
   await shot("complete-without-post");
 });

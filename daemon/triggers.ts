@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { unwatchFile, watchFile } from "node:fs";
 import { isDeepStrictEqual, promisify } from "node:util";
-import { triggerRequest, type Activation, type Run } from "@factory/shared";
+import { defined, triggerRequest, type Activation, type Run } from "@factory/shared";
 import { configPath, loadConfig } from "@factory/shared/local";
 import { z } from "zod";
 import type { createTasks } from "./tasks.ts";
@@ -141,12 +141,12 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
 
   let order = 0;
   function snapshot(config: ReturnType<typeof loadConfig>, trigger: string) {
-    const rule = config.triggers[trigger]!;
+    const rule = defined(config.triggers[trigger]);
     const { target } = rule;
     const inputs = triggerRequest(config, rule, 1).params;
     delete inputs["issue" in target ? target.issue : target.pr];
     for (const [key, value] of Object.entries(inputs))
-      if (config.pipelines[target.pipeline]!.params[key]?.type === "pr")
+      if (defined(config.pipelines[target.pipeline]).params[key]?.type === "pr")
         inputs[key] = `https://github.com/${value.replace("#", "/pull/")}`;
     return {
       id: randomUUID(),
@@ -234,14 +234,14 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
             label,
             readIssueData(() => listIssues(label)),
           );
-        return listings.get(label)!;
+        return defined(listings.get(label));
       },
       includes: (a: Activation) => (a.order ?? 0) <= throughOrder,
       candidates: () => (listing ??= list()),
       reviewed(number: number, fresh: boolean) {
         if (fresh) return reviewed(number);
         if (!reviews.has(number)) reviews.set(number, reviewed(number));
-        return reviews.get(number)!;
+        return defined(reviews.get(number));
       },
     };
   }
@@ -483,7 +483,7 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
           if (a.result === "pending") {
             fail(a, error, a.rule.intervalSeconds);
             if (a.rule.selection && a.nextCheck)
-              a.poll = { result: "error", failures: a.failures!, nextCheck: a.nextCheck };
+              a.poll = { result: "error", failures: defined(a.failures), nextCheck: a.nextCheck };
           }
         }
         save();
@@ -521,7 +521,7 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
       }
       a.result = batchResult(a.items);
       if (a.rule.selection && a.result === "skipped" && !a.items[0]?.claim) {
-        stale.add(a.selection!);
+        stale.add(defined(a.selection));
         delete a.items;
         delete a.selection;
         a.result = "pending";
@@ -732,7 +732,7 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
     resolving.add(item.id);
     if (item.result === "pending") {
       fail(item, Error("Release requested"));
-      a.result = batchResult(a.items!);
+      a.result = batchResult(defined(a.items));
       persist(run, a);
     }
     try {
@@ -773,7 +773,7 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
       reset(item);
       if (action !== "confirm" || cancelled()) item.result = "skipped";
       if (!cancelled()) {
-        a.result = batchResult(a.items!);
+        a.result = batchResult(defined(a.items));
         if (item.id === a.id) delete a.error;
       }
       persist(run, a);
@@ -781,9 +781,9 @@ export function createTriggers(tasks: ReturnType<typeof createTasks>, signal: Ab
     } catch (error) {
       if (claim.state === "releasing") claim.state = error instanceof RateLimited ? "verified" : "uncertain";
       fail(item, Error(message(error)));
-      if (!cancelled()) a.result = batchResult(a.items!);
+      if (!cancelled()) a.result = batchResult(defined(a.items));
       persist(run, a);
-      return item.error!;
+      return defined(item.error);
     } finally {
       resolving.delete(item.id);
       if (!run) refresh();

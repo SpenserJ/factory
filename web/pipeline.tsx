@@ -2,7 +2,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Exchange } from "./questions.tsx";
 import { useRef, useState, type ReactNode } from "react";
 import { Markdown, Patch } from "./markdown.tsx";
-import { handoffSummary, parseHandoff, reviewPair, type Run, type RunStep } from "@factory/shared";
+import { defined, handoffSummary, parseHandoff, reviewPair, type Run, type RunStep } from "@factory/shared";
 import { currentOutput, outputQuery, type Output } from "./output.ts";
 import { AttemptHistory } from "./recovery.tsx";
 
@@ -72,7 +72,7 @@ function Diffs({ data, patches }: { data: Output; patches: RegExpMatchArray[] })
         </div>
       ))}
       {patches.map((match, i) => (
-        <Patch key={i} text={match[1]!} />
+        <Patch key={i} text={defined(match[1])} />
       ))}
     </>
   );

@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
+  defined,
   draft,
   pendingGate,
   remaining,
@@ -45,7 +46,7 @@ export function prProposal(task: Kickoff, batch: Batch) {
     fields[3] === fields[2]
   )
     throw Error(prPrompt(task));
-  return { action: fields[1]!, base: fields[3]! };
+  return { action: defined(fields[1]), base: defined(fields[3]) };
 }
 
 export async function taskPrReceipt(task: Kickoff, batch: Batch, signal: AbortSignal, reconciling = false) {
@@ -80,7 +81,7 @@ export function preventReplay(batch: Batch, retired: RunStep[]) {
 }
 
 function kept(source: RunStep) {
-  return source.findings!.filter((f) => source.selections?.some((s) => s.id === f.id && s.action === "keep"));
+  return defined(source.findings).filter((f) => source.selections?.some((s) => s.id === f.id && s.action === "keep"));
 }
 
 export function reviewPromptForDraft(source: RunStep) {
@@ -106,7 +107,7 @@ export function reviewBatch(task: Kickoff, source: RunStep, dir: string): Batch 
     items: [
       {
         id: "review",
-        target: { kind: "github-pr-review", locator: task.reviewTarget! },
+        target: { kind: "github-pr-review", locator: defined(task.reviewTarget) },
         commit: task.startingSha,
         review: { event, comments },
         content: paragraphs.join("\n\n"),
@@ -124,7 +125,7 @@ export function decide(batch: Batch, decision: Decision): Batch {
   if (decision.items.length !== pending.length) throw Error("Expected one decision per item");
   const posted = [...batch.posted];
   const items = pending.map((item, index) => {
-    const edit = decision.items[index]!;
+    const edit = defined(decision.items[index]);
     if (edit.id !== item.id) throw Error("Draft changed");
     if (edit.event && (!item.review || reconcile)) throw Error("Unexpected review event");
     if (reconcile) {
@@ -206,7 +207,7 @@ export function readBatch(
   if (ids.size || (status === "done") !== (!missing.length && !uncertain.length))
     throw Error("Account for every approved item. Use done only when all posts are confirmed.");
   for (const { id, url } of posted) {
-    const { kind, locator } = batch.items.find((item) => item.id === id)!.target;
+    const { kind, locator } = defined(batch.items.find((item) => item.id === id)).target;
     if (kind !== "github-issue-comment" && kind !== "github-pr-comment" && kind !== "github-pr-review-comment")
       continue;
     const ref = locator

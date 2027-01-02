@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { text } from "./questions.ts";
 import { location } from "./findings.ts";
+import { defined } from "./defined.ts";
 
 const repo = /^(?:https:\/\/github\.com\/)?[\w-]+\/[\w.-]+\/?$/;
 const githubRef = /^[\w-]+\/[\w.-]+#[1-9]\d*$/;
@@ -107,7 +108,9 @@ export const decision = z.strictObject({
 export type Decision = z.infer<typeof decision>;
 export function splitApproval(batch: Batch, choices: Decision["items"]) {
   if (!batch.items[0]?.blockedBy) return;
-  const changed = choices.some((choice, i) => choice.note?.trim() || choice.include !== batch.items[i]!.include);
+  const changed = choices.some(
+    (choice, i) => choice.note?.trim() || choice.include !== defined(batch.items[i]).include,
+  );
   return changed && choices.some((choice) => choice.include) ? "send-back" : "approve";
 }
 export function pendingGate(batch: Batch | undefined) {

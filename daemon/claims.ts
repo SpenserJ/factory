@@ -62,5 +62,5 @@ export function eligibleIssue(candidate: Issue, repo: string, label: string) {
 }
 
 export function soleAssignee(candidate: Issue, login: string) {
-  return candidate.assignees.length === 1 && candidate.assignees[0]!.login === login;
+  return candidate.assignees.length === 1 && candidate.assignees[0]?.login === login;
 }

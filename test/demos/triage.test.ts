@@ -4,6 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { dev, fixture } from "../fixture.ts";
 import { record } from "./record.ts";
+import { defined } from "../../shared/defined.ts";
 
 test("mixed Pipelines keep drafts, link earlier Handoffs and show recorded Step diffs", async (t) => {
   const { cli, configure, adopt } = fixture(t);
@@ -30,7 +31,7 @@ test("mixed Pipelines keep drafts, link earlier Handoffs and show recorded Step 
       writeFileSync(join(workspace, "finish"), "");
       writeFileSync(join(workspace, "ask-implement"), "");
     } else if (mode !== undefined) writeFileSync(join(workspace, "finish"), mode);
-    await cli("queue", pipeline!, `app#${index + 1}`, "--workspace", workspace);
+    await cli("queue", defined(pipeline), `app#${index + 1}`, "--workspace", workspace);
   }
   await cli("queue", "--paused", "dev", "app#6", "--workspace", adopt().workspace);
   const { page, click, shot } = await record(t, "triage");

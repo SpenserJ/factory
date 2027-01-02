@@ -5,6 +5,7 @@ import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { client, refresh } from "./client.ts";
 import { Tasks } from "./tasks.tsx";
+import { defined } from "@factory/shared";
 
 afterEach(() => {
   cleanup();
@@ -157,7 +158,7 @@ test("Task flow shows each Step's inputs, status and separate output", async () 
   expect(dialog.getByRole("button", { name: "implement: done", pressed: true })).toBeDefined();
   await user.click(dialog.getByRole("button", { name: "review: done" }));
   await user.click(dialog.getByRole("button", { name: "Input" }));
-  const pane = within(dialog.getByRole("navigation", { name: "Step details" }).closest("section")!);
+  const pane = within(defined(dialog.getByRole("navigation", { name: "Step details" }).closest("section")));
   for (const value of [
     "Fix example/app#6",
     "sonnet",
@@ -208,7 +209,7 @@ test("Task detail previews a move during a Question and hides recovery after suc
   await user.click(button("Confirm move"));
   await screen.findByText("Run 1: done");
   expect(posts).toEqual(["/recover/dev"]);
-  expect(JSON.parse(submit.mock.calls[0]![0]!)).toEqual({
+  expect(JSON.parse(defined(submit.mock.calls[0]?.[0]))).toEqual({
     runId: run.runId,
     updatedAt: run.updatedAt,
     action: "move",
@@ -262,7 +263,7 @@ test("an exhausted Step offers one extra visit and shows the other Step's remain
   await user.type(dialog.getByLabelText("Optional guidance"), "retry");
   await user.click(dialog.getByRole("button", { name: "Allow one extra visit" }));
   expect(posts).toEqual(["/recover/dev"]);
-  expect(JSON.parse(submit.mock.calls[0]![0]!)).toEqual({
+  expect(JSON.parse(defined(submit.mock.calls[0]?.[0]))).toEqual({
     action: "extra",
     runId: run.runId,
     updatedAt: run.updatedAt,
@@ -431,10 +432,10 @@ test("disabled Triggers resolve uncertain Claims by item and report a stale rele
     [review],
     undefined,
     () => {
-      if (posts.length === 1) items[0]!.claim.state = "rejected";
-      if (posts.length === 2) items[1]!.claim.state = "verified";
+      if (posts.length === 1) defined(items[0]).claim.state = "rejected";
+      if (posts.length === 2) defined(items[1]).claim.state = "verified";
       if (posts.length === 3) {
-        items[1]!.task = "accepted";
+        defined(items[1]).task = "accepted";
         return Response.json("Claim unavailable", { status: 409 });
       }
       return Response.json({});
@@ -448,7 +449,7 @@ test("disabled Triggers resolve uncertain Claims by item and report a stale rele
   );
   await user.click(screen.getByText("Triggers and Activations"));
   await user.click(await screen.findByText(/cancelled .*uncertain ownership/));
-  await user.click(screen.getAllByRole("button", { name: "Reject ownership" })[0]!);
+  await user.click(defined(screen.getAllByRole("button", { name: "Reject ownership" })[0]));
   await screen.findByText("Claim: rejected (me)");
   await user.click(screen.getByRole("button", { name: "Confirm ownership" }));
   await user.click(await screen.findByRole("button", { name: "Release Claim" }));
@@ -494,8 +495,8 @@ test("Full path groups only verified reviews and retains only unchanged Step att
   expect(screen.queryByRole("list", { name: "Pipeline" })).toBeNull();
   expect(screen.getAllByRole("button", { name: "Full path" })).toHaveLength(1);
   await user.click(button("Context"));
-  await user.click(screen.getAllByRole("button", { name: "Full path" })[0]!);
-  const path = () => within(screen.getAllByRole("list", { name: "Pipeline" })[0]!);
+  await user.click(defined(screen.getAllByRole("button", { name: "Full path" })[0]));
+  const path = () => within(defined(screen.getAllByRole("list", { name: "Pipeline" })[0]));
   expect(path().getByText("Parallel reviews")).toBeDefined();
   await user.click(button("code-review: failed"));
   await user.click(button("my-code-review: done"));
@@ -510,7 +511,7 @@ test("Full path groups only verified reviews and retains only unchanged Step att
   await user.click(button(/^All ·/));
   expect(path().getByText("code-review")).toBeDefined();
   run.generation++;
-  run.steps[2]!.attempts.push({ status: "failed" });
+  defined(run.steps[2]).attempts.push({ status: "failed" });
   await refresh();
   await waitFor(() => expect(path().queryByText("code-review")).toBeNull());
   expect(path().getByText("my-code-review")).toBeDefined();
@@ -607,8 +608,8 @@ test("Session output preserves event order, hides tools and rejects mismatched e
     path === "/runs/dev" ? next.promise : fetch(path, init),
   );
   detail.generation = ++run.generation;
-  detail.steps[0]!.sessionEvents[2]!.text = "Updated";
-  run.steps[1]!.status = "done";
+  defined(detail.steps[0]?.sessionEvents[2]).text = "Updated";
+  defined(run.steps[1]).status = "done";
   await refresh();
   await screen.findByRole("button", { name: "check: done" });
   expect(screen.getByText("Read files")).toBeDefined();
@@ -1155,7 +1156,7 @@ test.each([true, false])(
     const tasks = [post, wait, merge];
     const decisions: unknown[] = [];
     const { user, posts } = await queue(tasks, undefined, (body) => {
-      decisions.push(JSON.parse(body!));
+      decisions.push(JSON.parse(defined(body)));
       tasks.shift();
       return Response.json("Gate no longer pending", { status: 409 });
     });
@@ -1599,7 +1600,7 @@ test("a replacement Run or Question cannot reuse a preview or send its answers",
   ]) {
     await user.type(screen.getByRole("textbox"), "Pending note");
     await user.click(screen.getByRole("button", { name: "Preview reply" }));
-    tasks[0] = { ...tasks[0]!, ...change };
+    tasks[0] = { ...defined(tasks[0]), ...change };
     await refresh();
     expect(await screen.findByRole("textbox")).toHaveProperty("value", "");
     expect(screen.queryByRole("button", { name: "Send reply" })).toBeNull();

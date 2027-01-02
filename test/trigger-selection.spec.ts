@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { simulated } from "./fixture.ts";
 import { epoch, pipelines, pull, rule } from "./trigger-fixture.ts";
+import { defined } from "../shared/defined.ts";
 
 const github = vi.fn<(path: string) => unknown[]>();
 vi.mock("node:child_process", async (original) => ({
@@ -12,7 +13,7 @@ vi.mock("node:child_process", async (original) => ({
   execFile: Object.assign(vi.fn(), {
     [promisify.custom]: async (command: string, args: string[]) => {
       if (command !== "gh" || args[0] !== "api") throw Error(`Unexpected command: ${command}`);
-      const pages = github(args.at(-1)!);
+      const pages = github(defined(args.at(-1)));
       return { stdout: pages.map((page) => `HTTP/2.0 200 OK\r\n\r\n${JSON.stringify(page)}`).join("\n") };
     },
   }),
@@ -59,7 +60,7 @@ async function selection(take: number | "all") {
   triggers.list();
   async function tick() {
     vi.setSystemTime(Date.now() + 60000);
-    const batch = triggers.list().activations.at(-1)!;
+    const batch = defined(triggers.list().activations.at(-1));
     await vi.waitFor(() => expect(batch.result).not.toBe("pending"), { interval: 1 });
     return batch;
   }

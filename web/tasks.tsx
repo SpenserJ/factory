@@ -201,7 +201,8 @@ function keepFocus(this: HTMLDialogElement, event: KeyboardEvent) {
       'button:enabled,input:enabled,textarea:enabled,select:enabled,a[href],summary,[tabindex="0"]',
     ),
   ).filter((el) => el.getClientRects().length);
-  const index = stops.findIndex((el) => el === document.activeElement);
+  const active = document.activeElement;
+  const index = active instanceof HTMLElement ? stops.indexOf(active) : -1;
   if (index < 0 || (event.shiftKey ? index === 0 : index === stops.length - 1)) {
     event.preventDefault();
     stops.at(event.shiftKey ? -1 : 0)?.focus();
