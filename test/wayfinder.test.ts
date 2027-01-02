@@ -1,7 +1,8 @@
+import { waitFor } from "./wait-for.ts";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import test from "node:test";
+import { test, type TestContext } from "vitest";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseConfig, resolveRequest, type RequestRecord, type Run } from "../shared/index.ts";
 import { dev, fixture } from "./fixture.ts";
@@ -39,7 +40,7 @@ test("split rejects incomplete or cyclic dependencies and wrong destinations", (
   );
 });
 
-async function clearedChart(t: test.TestContext, items: object[]) {
+async function clearedChart(t: TestContext, items: object[]) {
   const { home, cli, request, read, suite } = fixture(t);
   const { root } = suite();
   const pipeline = { ...dev, items: [{ kind: "wait", condition: "issue-unblocked" }, ...dev.items] };
@@ -69,7 +70,7 @@ esac
   const { id, workspace }: Run = JSON.parse((await cli("queue", "chart", repo, "Ship")).stdout);
   const put = (file: string, value: object) => writeFileSync(join(workspace, file), JSON.stringify(value));
   async function until(phase: string) {
-    await t.waitFor(async () => {
+    await waitFor(async () => {
       const run = await read("show", id);
       assert.notEqual(run.status, "running");
       assert.equal(run.batch?.phase, phase);

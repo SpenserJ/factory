@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { TestContext } from "node:test";
+import type { TestContext } from "vitest";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Run } from "../shared/index.ts";
 import { dev, fixture } from "./fixture.ts";
@@ -10,7 +10,7 @@ export const wait = { kind: "wait", condition: "issue-unblocked" };
 export const epoch = 1800000000000;
 
 export function setup(t: TestContext) {
-  const { read, home, adopt, configure, cli, setTime, request } = fixture(t);
+  const { read, home, adopt, configure, cli, setTime, request, expectDaemonDiagnostic } = fixture(t);
   const { workspace } = adopt();
   const path = (name: string) => join(home, name);
   function time(seconds: number) {
@@ -98,7 +98,7 @@ test ! -f fail
   }
   configure({ dev: { ...dev, items: [wait, ...dev.items] } });
   writeFileSync(join(workspace, "finish"), "");
-  return { home, workspace, cli, configure, path, time, calls, queue, reply, until, request };
+  return { home, workspace, cli, configure, path, time, calls, queue, reply, until, request, expectDaemonDiagnostic };
 }
 
 export function mergeWait(t: TestContext) {

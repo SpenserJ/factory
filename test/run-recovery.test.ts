@@ -1,8 +1,9 @@
+import { waitFor } from "./wait-for.ts";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { setTimeout as wait } from "node:timers/promises";
 import { join } from "node:path";
-import test from "node:test";
+import { test } from "vitest";
 import { dev, fixture } from "./fixture.ts";
 import { preview, type Run } from "../shared/index.ts";
 import { defined } from "../shared/defined.ts";
@@ -34,11 +35,11 @@ test("move interrupts a Question, skips without Handoffs, and resumes completed 
       note: "inspect the edits",
       bypass: false,
     });
-  await t.waitFor(async () => assert.ok((await show()).questions));
+  await waitFor(async () => assert.ok((await show()).questions));
   const question = await show();
   await move(question, "review");
   await assert.rejects(move(question, "implement"), /changed/);
-  await t.waitFor(async () => assert.equal((await show()).status, "blocked"));
+  await waitFor(async () => assert.equal((await show()).status, "blocked"));
   const blocked = await show();
   assert.deepEqual(
     blocked.steps.map((s) => s.status),
@@ -50,20 +51,20 @@ test("move interrupts a Question, skips without Handoffs, and resumes completed 
   renameSync(join(workspace, "block-review"), join(workspace, "resume"));
   writeFileSync(join(workspace, "finish"), "failed");
   await move(blocked, "review", "resume");
-  await t.waitFor(async () => assert.equal((await show()).status, "failed"));
+  await waitFor(async () => assert.equal((await show()).status, "failed"));
   assert.equal((await show()).sessionId, blocked.sessionId);
   assert.equal(preview(await show(), "review").resume, false);
   writeFileSync(join(workspace, "finish"), "");
   renameSync(join(workspace, "ask-implement"), join(workspace, "manual-edit"));
   writeFileSync(join(workspace, "block-review"), "");
   await move(await show(), "implement");
-  await t.waitFor(async () => assert.equal((await show()).status, "blocked"));
+  await waitFor(async () => assert.equal((await show()).status, "blocked"));
   const before = await show();
   assert.equal(preview(before, "implement").resume, true);
   await cli("stop");
   configure({});
   await move(await show(), "implement", "resume");
-  await t.waitFor(async () => assert.equal((await show()).status, "blocked"));
+  await waitFor(async () => assert.equal((await show()).status, "blocked"));
   const after = await show();
   assert.equal(defined(after.steps[0]).sessionId, defined(before.steps[0]).sessionId);
   assert.notEqual(defined(after.steps[1]).sessionId, defined(before.steps[1]).sessionId);
@@ -89,14 +90,14 @@ test("unsupported explicit resume remains failed at the destination until a fres
       bypass: false,
     });
   await restart(await show(), "resume");
-  await t.waitFor(async () => assert.match((await show()).error ?? "", /Cannot resume Session/));
+  await waitFor(async () => assert.match((await show()).error ?? "", /Cannot resume Session/));
   const failed = await show();
   assert.equal(failed.sessionId, "");
   assert.equal(failed.attempts?.[0]?.sessionId, run.sessionId);
   assert.match(defined(failed.steps[0]).prompt, /keep edits/);
   writeFileSync(join(workspace, "finish"), "");
   await restart(failed, "fresh");
-  await t.waitFor(async () => assert.equal((await show()).status, "done"));
+  await waitFor(async () => assert.equal((await show()).status, "done"));
   await assert.rejects(restart(await show(), "fresh"), /changed/);
 });
 
@@ -132,7 +133,7 @@ test("older Runs reject ambiguous rewinds and a paused requeue owns recovery", a
   writeFileSync(join(workspace, "finish"), "");
   writeFileSync(join(workspace, "block-review"), "");
   const { id } = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout);
-  await t.waitFor(async () => assert.equal((await read("show", id)).status, "blocked"));
+  await waitFor(async () => assert.equal((await read("show", id)).status, "blocked"));
   await cli("stop");
   const path = join(home, "runs", `${id}.json`);
   const saved = JSON.parse(readFileSync(path, "utf8"));
@@ -152,7 +153,7 @@ test("older Runs reject ambiguous rewinds and a paused requeue owns recovery", a
   await assert.rejects(move(older, "implement"), /Earlier Gates and Waits/);
   writeFileSync(join(workspace, "reject"), "");
   await move(older, "review");
-  await t.waitFor(async () => assert.equal((await read("show", id)).status, "failed"));
+  await waitFor(async () => assert.equal((await read("show", id)).status, "failed"));
   const failed = await read("show", id);
   assert.match(failed.error, /Session refused/);
   await cli("queue", "--paused", "dev", "app#1");
@@ -251,7 +252,7 @@ test("restart skips malformed and older Runs without rewriting them or hiding va
 });
 
 test("starting a paused requeue preserves the skipped Run and its Workspace outputs", async (t) => {
-  const { cli, adopt, home } = fixture(t);
+  const { cli, adopt, home, expectDaemonDiagnostic } = fixture(t);
   const { workspace } = adopt();
   const first = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout);
   await cli("cancel", first.id);
@@ -260,6 +261,7 @@ test("starting a paused requeue preserves the skipped Run and its Workspace outp
   await cli("stop");
   const path = join(home, "runs", `${first.id}.json`);
   writeFileSync(path, older);
+  expectDaemonDiagnostic(/^Warning: Skipping invalid or incompatible Run:/);
   const brief = join(workspace, `.factory/runs/${first.id}/BRIEF.md`);
   writeFileSync(brief, "original");
   const next = JSON.parse((await cli("start", first.id)).stdout);

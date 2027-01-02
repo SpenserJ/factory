@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import test from "node:test";
+import { test } from "vitest";
 import { fixture } from "./fixture.ts";
 
 test("concurrent queue reserves one canonical key across restart until removed", async (t) => {

@@ -1,6 +1,7 @@
+import { waitFor } from "./wait-for.ts";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import test from "node:test";
+import { test } from "vitest";
 import { rule, pull, waiting, epoch, implementation, leaf, searches } from "./trigger-fixture.ts";
 import { defined } from "../shared/defined.ts";
 
@@ -116,7 +117,7 @@ test("every other hour fires without CLI traffic and a slow scan gets one fresh 
   assert.equal((await get("triggers")).schedules.next.nextCheck, epoch + tick * 1000);
   writeFileSync(file("hold-list"), "");
   time(tick);
-  await t.waitFor(() => assert.ok(existsSync(file("reads")) && scans() === 1));
+  await waitFor(() => assert.ok(existsSync(file("reads")) && scans() === 1));
   time(4 * tick);
   assert.equal((await get("triggers")).activations.length, 1);
   assert.equal(scans(), 1);

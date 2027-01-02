@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { globSync, mkdirSync, mkdtempSync } from "node:fs";
 
 const features = process.argv.slice(2);
@@ -9,4 +10,8 @@ for (const file of selected)
 mkdirSync("pr-media", { recursive: true });
 process.env.FACTORY_DEMO_DIR = mkdtempSync("pr-media/demo-");
 console.log(`Recording to ${process.env.FACTORY_DEMO_DIR}`);
-for (const file of selected) await import(`./demos/${file}`);
+execFileSync(
+  "vitest",
+  ["run", "--mode", "demos", "--no-file-parallelism", ...selected.map((file) => `test/demos/${file}`)],
+  { stdio: "inherit" },
+);

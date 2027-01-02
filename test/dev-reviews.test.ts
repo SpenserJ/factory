@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import test, { type TestContext } from "node:test";
+import { test, type TestContext } from "vitest";
 import { setTimeout as wait } from "node:timers/promises";
 import type { Run } from "../shared/index.ts";
 import { dev, fixture } from "./fixture.ts";

@@ -1,7 +1,8 @@
+import { waitFor } from "../wait-for.ts";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import test, { type TestContext } from "node:test";
+import { test, type TestContext } from "vitest";
 import { dev, fixture } from "../fixture.ts";
 import { record } from "./record.ts";
 
@@ -65,7 +66,7 @@ test("grant one extra visit and inspect its history", async (t) => {
   put("outcome-monitor", retest);
   await dialog.getByLabel("Optional guidance").fill("use cents");
   await click(dialog.getByRole("button", { name: "Allow one extra visit" }));
-  await t.waitFor(async () => assert.equal((await show()).routing.returns.length, 3), { timeout: 10000 });
+  await waitFor(async () => assert.equal((await show()).routing.returns.length, 3), { timeout: 10000 });
   await dialog.waitFor({ state: "hidden" });
   await click(page.getByText("Run 1: blocked"));
   await dialog
@@ -77,7 +78,7 @@ test("grant one extra visit and inspect its history", async (t) => {
   await history.getByText(/Return 3 from monitor at r2: missing assertion.*check totals use cents/).waitFor();
   await shot("history");
   await click(dialog.getByRole("button", { name: "Cancel Run" }));
-  await t.waitFor(async () => assert.equal((await show()).status, "cancelled"), { timeout: 10000 });
+  await waitFor(async () => assert.equal((await show()).status, "cancelled"), { timeout: 10000 });
 });
 
 test("recover a failed resume with a fresh Session", async (t) => {
@@ -92,7 +93,7 @@ test("recover a failed resume with a fresh Session", async (t) => {
   await shot("failed-resume");
   put("resume");
   await click(dialog.getByRole("button", { name: "Start fresh" }));
-  await t.waitFor(async () => assert.equal((await show()).status, "done"), { timeout: 10000 });
+  await waitFor(async () => assert.equal((await show()).status, "done"), { timeout: 10000 });
   await dialog.waitFor({ state: "hidden" });
   await click(page.getByText("Run 1: done"));
   await dialog.getByText("Run 1: done").waitFor();

@@ -16,10 +16,8 @@
     "check": "tsc --noEmit",
     "lint": "biome check --error-on-warnings",
     "lint:fix": "pnpm lint --write",
-    "test": "pnpm build:test && pnpm run '/^test:(unit|process)$/'",
-    "test:unit": "sh test/offline vitest run",
-    "test:process": "NODE_COMPILE_CACHE=\"$PWD/node_modules/.cache/node\" FACTORY_UI=test sh test/offline node --test ${TEST_CONCURRENCY:+--test-concurrency=$TEST_CONCURRENCY} test/*.test.ts",
-    "test:demos": "pnpm build:test && NODE_COMPILE_CACHE=\"$PWD/node_modules/.cache/node\" FACTORY_UI=test sh test/offline node --test ${TEST_CONCURRENCY:+--test-concurrency=$TEST_CONCURRENCY} test/demos/*.test.ts"
+    "test": "pnpm build:test && NODE_COMPILE_CACHE=\"$PWD/node_modules/.cache/node\" FACTORY_UI=test sh test/offline vitest run",
+    "test:demos": "pnpm test --mode demos"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",

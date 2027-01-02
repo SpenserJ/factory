@@ -6,7 +6,7 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { randomUUID } from "node:crypto";
 import { simulate } from "./copilot.mjs";
-import { promisify } from "node:util";
+import { format, promisify } from "node:util";
 import { join } from "node:path";
 import { github } from "./trigger-github.mjs";
 import { workspaces } from "./workspaces.mjs";
@@ -49,6 +49,7 @@ childProcess.spawn = (command, args, options) => {
   return child;
 };
 if (!workerData?.reuse) {
+  console.error = (...args) => parentPort.postMessage(format(...args));
   syncBuiltinESMExports();
   await import("../daemon/main.ts");
 } else {
@@ -67,6 +68,9 @@ if (!workerData?.reuse) {
   const now = Date.now;
   const sleep = timers.setTimeout;
   parentPort.on("message", async ({ env, clock }) => {
+    const diagnostics = [];
+    console.error = (...args) => diagnostics.push(format(...args));
+    console.warn = (...args) => diagnostics.push(`Warning: ${format(...args)}`);
     generation++;
     for (const key of Object.keys(process.env)) if (!(key in env)) delete process.env[key];
     Object.assign(process.env, env);
@@ -80,7 +84,7 @@ if (!workerData?.reuse) {
       parentPort.ref();
       process.removeAllListeners("SIGINT");
       process.removeAllListeners("SIGTERM");
-      parentPort.postMessage("stopped");
+      parentPort.postMessage(diagnostics);
     });
     parentPort.unref();
   });

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import { test } from "vitest";
 import { fixture } from "../fixture.ts";
 import { record } from "./record.ts";
 

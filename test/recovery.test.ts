@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import { test } from "vitest";
 import { daemonRequest, fixture } from "./fixture.ts";
 
 test("a delayed Stop Step cannot interrupt a fresh retry", async (t) => {

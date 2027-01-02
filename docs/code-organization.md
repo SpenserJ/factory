@@ -5,7 +5,7 @@ In review, ask where a contributor would look for the next change and what else 
 - **Name the work.** Use the [glossary](../GLOSSARY.md) and the surrounding domain. `wayfinderPipelines` tells a reader which definitions to expect; `getDefaults` does not.
 - **Split by what changes together.** Extract a responsibility when it can change independently behind a small interface. Keep related details together if a reader would always open both files to understand one change.
 - **Start with the owner.** Put command handling in `cli/`, Run execution in `daemon/`, and dashboard behavior in `web/`. Put contracts and logic used across those boundaries in `shared/`.
-- **Follow nearby tests.** Use `test/*.test.ts` for Node scenarios (including `test/browser*.test.ts` for browser tests) and `*.spec.ts` or `*.spec.tsx` for Vitest. Use `test/demos/` for [recorded PR demos](agents/pr-demos.md).
+- **Follow nearby tests.** Vitest runs `test/*.test.ts` for integration scenarios (including `test/browser*.test.ts` for browser tests) and `*.spec.ts` or `*.spec.tsx` for focused checks. Use `test/demos/` for opt-in [recorded PR demos](agents/pr-demos.md).
 - **Keep helpers private.** Start in the file that uses them. If a sibling needs a helper, import it directly within the package. Expand the package interface only when another package needs that capability. Test through the existing caller when possible.
 
 ## Example: changing Wayfinder
