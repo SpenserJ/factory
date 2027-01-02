@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { setTimeout as wait } from "node:timers/promises";
 import { join } from "node:path";
-import test from "node:test";
+import { test } from "vitest";
 import { fixture } from "./fixture.ts";
 
 test("an idle turn waits for a reply without completing the Step", async (t) => {

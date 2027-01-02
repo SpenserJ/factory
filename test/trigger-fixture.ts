@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { TestContext } from "node:test";
+import type { TestContext } from "vitest";
 import { setTimeout as wait } from "node:timers/promises";
 import type { Activation } from "../shared/index.ts";
 import { dev, fixture } from "./fixture.ts";
@@ -33,7 +33,7 @@ export const pull = (number: number) => ({
 });
 
 export function setup(t: TestContext) {
-  const { read, request, cli, home, configure, suite, adopt, setTime, env } = fixture(t);
+  const { read, request, cli, home, configure, suite, adopt, setTime, env, expectDaemonDiagnostic } = fixture(t);
   suite();
   const { workspace } = adopt();
   const enable = (rules: object) => configure(pipelines, {}, undefined, rules);
@@ -72,7 +72,22 @@ export function setup(t: TestContext) {
   const time = (seconds: number) => {
     setTime(epoch + seconds * 1000);
   };
-  return { get, cli, home, enable, finish, respond, activations, start, done, until, configure, read, time };
+  return {
+    get,
+    cli,
+    home,
+    enable,
+    finish,
+    respond,
+    activations,
+    start,
+    done,
+    until,
+    configure,
+    read,
+    time,
+    expectDaemonDiagnostic,
+  };
 }
 
 export const waiting = { ...rule, selection: "wait-for-one" };

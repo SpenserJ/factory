@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
-import test from "node:test";
+import { test } from "vitest";
 import { dev, fixture } from "./fixture.ts";
 
 test("queue separates options from string parameters and passes everything after -- literally", async (t) => {

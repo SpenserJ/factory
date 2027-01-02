@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import { test } from "vitest";
 import { preview } from "../fixture.ts";
 import { pausedTask } from "./record.ts";
 

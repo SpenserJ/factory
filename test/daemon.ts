@@ -18,6 +18,8 @@ export async function withDaemon<T>(use: (daemon: Daemon) => Promise<T>, pipelin
       stdout: true,
       execArgv: [],
     });
+    const errors: string[] = [];
+    worker.on("message", (error) => errors.push(error));
     const exit = once(worker, "exit").then(([code]) => code);
     try {
       try {
@@ -41,6 +43,7 @@ export async function withDaemon<T>(use: (daemon: Daemon) => Promise<T>, pipelin
           }),
         ]);
         expect(code).toBe(0);
+        expect(errors).toEqual([]);
       } catch (error) {
         if (result.status === "rejected") {
           throw new AggregateError([result.reason, error], "Test and daemon shutdown failed");

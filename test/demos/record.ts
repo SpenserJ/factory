@@ -1,6 +1,6 @@
 import { renameSync } from "node:fs";
 import { join } from "node:path";
-import type { TestContext } from "node:test";
+import type { TestContext } from "vitest";
 import { setTimeout as wait } from "node:timers/promises";
 import type { Locator } from "playwright";
 import { browserContext } from "../browser.ts";
@@ -65,7 +65,11 @@ export async function record(t: TestContext, name: string, size = { width: 1280,
   const output = process.env.FACTORY_DEMO_DIR;
   const context = await browserContext(t, { viewport: size, recordVideo: output ? { dir: output, size } : undefined });
   const page = await context.newPage();
-  if (output) t.after(async () => renameSync(await defined(page.video()).path(), join(output, `${name}.webm`)));
+  if (output)
+    t.onTestFinished(async () => {
+      await context.close();
+      renameSync(await defined(page.video()).path(), join(output, `${name}.webm`));
+    });
   page.setDefaultTimeout(15000);
   if (output) await page.addInitScript(presentation);
   async function click(target: Locator, position?: { x: number; y: number }) {

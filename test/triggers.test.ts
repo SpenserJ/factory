@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import test from "node:test";
+import { test } from "vitest";
 import type { Activation } from "../shared/index.ts";
 import { dev } from "./fixture.ts";
 import { rule, pipelines, pull, setup, waiting } from "./trigger-fixture.ts";
@@ -11,7 +11,8 @@ const url = (number: number) => `https://github.com/other/lib/pull/${number}`;
 const opinion = (state: string, login = "me") => ({ state, user: { login } });
 
 test("queue rejects a Trigger targeting a Pipeline without a keyed PR", async (t) => {
-  const { configure, cli } = setup(t);
+  const { configure, cli, expectDaemonDiagnostic } = setup(t);
+  expectDaemonDiagnostic(/review: selected PR must be a keyed pr input/);
   configure({ dev, review: { ...pipelines.review, key: ["scope"] } }, {}, undefined, { next: rule });
   await assert.rejects(cli("queue", "--paused", "dev", "app#1"), /keyed pr/);
 });

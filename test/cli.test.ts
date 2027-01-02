@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import test from "node:test";
+import { test } from "vitest";
 import { fixture, preview } from "./fixture.ts";
 
 test("preview help leaves startup to serve and first open seeds only once", { timeout: 30000 }, async (t) => {

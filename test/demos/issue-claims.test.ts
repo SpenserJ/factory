@@ -1,7 +1,8 @@
+import { waitFor } from "../wait-for.ts";
 import assert from "node:assert/strict";
 import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import test from "node:test";
+import { test } from "vitest";
 import { setTimeout as wait } from "node:timers/promises";
 import { dev, fixture } from "../fixture.ts";
 import { record } from "./record.ts";
@@ -127,7 +128,7 @@ test("a successful Run claims an eligible issue and queues its dev Task", async 
 test("wait-for-one claims an issue after it becomes eligible", async (t) => {
   const demo = await sourceTask(t, "issue-wait", []);
   const { page, shot, setIssues, read } = demo;
-  await t.waitFor(async () => {
+  await waitFor(async () => {
     const [activation] = (await read("triggers")).activations;
     assert.equal(activation?.poll?.result, "empty");
   });

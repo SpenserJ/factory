@@ -1,7 +1,8 @@
+import { waitFor } from "./wait-for.ts";
 import assert from "node:assert/strict";
 import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import test from "node:test";
+import { test } from "vitest";
 import type { Activation } from "../shared/index.ts";
 import { dev } from "./fixture.ts";
 import { review, rule, pipelines, pull, setup, waiting, epoch, searches } from "./trigger-fixture.ts";
@@ -70,7 +71,7 @@ test("cancelling during a shared read leaves the later completion eligible for t
   writeFileSync(file("hold-list"), "");
   const first = await start();
   await done(first.id);
-  await t.waitFor(() => assert.equal(scans(), 1));
+  await waitFor(() => assert.equal(scans(), 1));
   const second = await start();
   await done(second.id);
   const pending = await inspect((list) => list.length === 2);
@@ -99,7 +100,7 @@ test("a blocker Wait resumes independently while search honors retry guidance an
   assert.equal(initial?.poll?.nextCheck, epoch + 30000);
   assert.ok(initial?.error);
   const blocked = await get("queue", "blocked", "app#2", "--workspace", source.workspace);
-  await t.waitFor(async () => assert.equal((await read("show", blocked.id)).poll?.result, "unknown"));
+  await waitFor(async () => assert.equal((await read("show", blocked.id)).poll?.result, "unknown"));
   assert.equal((await read("show", blocked.id)).sessionId, "");
   unlinkSync(file("unknown"));
   unlinkSync(file("failure"));
@@ -124,7 +125,7 @@ test("a temporary configuration error backs off and recovers without manual retr
   await inspect(([a]) => a?.poll?.result === "empty");
   enable({ next: { ...waiting, intervalSeconds: 0 } });
   time(60);
-  await t.waitFor(async () => {
+  await waitFor(async () => {
     const [a] = (await read("show", source.id)).activations;
     assert.equal(a.result, "pending");
     assert.equal(a.poll.result, "error");
@@ -132,26 +133,27 @@ test("a temporary configuration error backs off and recovers without manual retr
     assert.match(a.error, /configuration/);
   });
 
-  test("cancelling a waiting search leaves the competing blocker Wait alone", async (t) => {
-    const { start, configure, file, get, read, inspect } = searches(t);
-    const hold = { kind: "wait", condition: "issue-unblocked", intervalSeconds: 5 };
-    configure({ ...pipelines, blocked: { ...dev, items: [hold, ...dev.items] } }, {}, undefined, {
-      next: waiting,
-      once: rule,
-    });
-    writeFileSync(file("unknown"), "");
-    const source = await start();
-    const blocked = await get("queue", "blocked", "app#2", "--workspace", source.workspace);
-    const [a] = await inspect(([a, once]) => a?.poll?.result === "empty" && once?.result === "empty");
-    assert.ok(a);
-    await get("triggers", "cancel", a.id);
-    assert.equal((await read("triggers")).activations[0].result, "cancelled");
-    assert.equal((await read("show", blocked.id)).status, "wait");
-  });
   enable({ next: waiting });
   respond([[pull(1)]]);
   time(180);
   await inspect(([a]) => a?.result === "accepted");
+});
+
+test("cancelling a waiting search leaves the competing blocker Wait alone", async (t) => {
+  const { start, configure, file, get, read, inspect } = searches(t);
+  const hold = { kind: "wait", condition: "issue-unblocked", intervalSeconds: 5 };
+  configure({ ...pipelines, blocked: { ...dev, items: [hold, ...dev.items] } }, {}, undefined, {
+    next: waiting,
+    once: rule,
+  });
+  writeFileSync(file("unknown"), "");
+  const source = await start();
+  const blocked = await get("queue", "blocked", "app#2", "--workspace", source.workspace);
+  const [a] = await inspect(([a, once]) => a?.poll?.result === "empty" && once?.result === "empty");
+  assert.ok(a);
+  await get("triggers", "cancel", a.id);
+  assert.equal((await read("triggers")).activations[0].result, "cancelled");
+  assert.equal((await read("show", blocked.id)).status, "wait");
 });
 
 test("removing a failed Trigger preserves the failure reason and prevents retry", async (t) => {

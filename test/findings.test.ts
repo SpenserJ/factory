@@ -1,7 +1,8 @@
+import { waitFor } from "./wait-for.ts";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import test, { type TestContext } from "node:test";
+import { test, type TestContext } from "vitest";
 import { browserContext } from "./browser.ts";
 import type { Run } from "../shared/index.ts";
 import { first, pr, reviewPipeline, second } from "./findings.ts";
@@ -23,7 +24,7 @@ function setup(t: TestContext, following: object[] = []) {
     const show = (): Promise<Run> => read("show", id);
     async function until(ready: (run: Run) => boolean) {
       let run = await show();
-      await t.waitFor(
+      await waitFor(
         async () => {
           run = await show();
           assert.ok(ready(run), `Waiting for review, got ${run.status}: ${run.error ?? ""}`);

@@ -1,6 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import test from "node:test";
+import { test } from "vitest";
 import { pausedTask } from "./record.ts";
 
 test("stop and retry a simulated Step", async (t) => {

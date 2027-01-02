@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { dev, simulated } from "./fixture.ts";
+import { dev, simulated } from "./simulated.ts";
 
 mkdirSync(".factory-dev", { recursive: true, mode: 0o700 });
 const home = join(realpathSync("."), ".factory-dev");

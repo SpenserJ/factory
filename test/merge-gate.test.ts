@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { rmSync, writeFileSync } from "node:fs";
-import test from "node:test";
+import { test } from "vitest";
 import { daemonRequest, dev } from "./fixture.ts";
 import { mergeWait, gate, head, readyWait } from "./wait-fixture.ts";
 import { defined } from "../shared/defined.ts";
@@ -19,7 +19,8 @@ test("polled feedback withdraws a ready Merge Gate until the reaction completes"
 });
 
 test("readiness and merge action require each other, not an observation Wait", async (t) => {
-  const { configure, queue, wait } = mergeWait(t);
+  const { configure, queue, wait, expectDaemonDiagnostic } = mergeWait(t);
+  expectDaemonDiagnostic(/dev: ready-to-merge must be immediately followed by a merge Gate/);
   for (const items of [[gate], [wait, gate], [{ ...wait, condition: "ready-to-merge" }]]) {
     configure({ dev: { ...dev, items: [...dev.items, ...items] } });
     await assert.rejects(queue("app#1"), /immediately followed by a merge Gate/);

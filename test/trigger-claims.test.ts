@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import test from "node:test";
+import { test } from "vitest";
 import { dev } from "./fixture.ts";
 import { setup, epoch, implementation, leaf, searches } from "./trigger-fixture.ts";
 import { defined } from "../shared/defined.ts";

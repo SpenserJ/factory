@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { setTimeout as wait } from "node:timers/promises";
 import { join } from "node:path";
-import test from "node:test";
+import { test } from "vitest";
 import { dev, fixture } from "./fixture.ts";
 
 test("a reaction-only Wait stays paused without creating a Workspace", async (t) => {

@@ -1,7 +1,8 @@
+import { waitFor } from "./wait-for.ts";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import test from "node:test";
+import { test } from "vitest";
 import { fixture } from "./fixture.ts";
 
 test("missing MCP discovery fails explicitly; Retry accepts only identical repeats", async (t) => {
@@ -9,7 +10,7 @@ test("missing MCP discovery fails explicitly; Retry accepts only identical repea
   const { workspace } = adopt();
   writeFileSync(join(workspace, "skip-mcp"), "");
   const { id } = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout);
-  await t.waitFor(async () => assert.match((await read("show", id)).error, /Factory MCP setup failed/), {
+  await waitFor(async () => assert.match((await read("show", id)).error, /Factory MCP setup failed/), {
     timeout: 15000,
   });
   const failed = await read("show", id);
@@ -17,7 +18,7 @@ test("missing MCP discovery fails explicitly; Retry accepts only identical repea
   renameSync(join(workspace, "skip-mcp"), join(workspace, "finish"));
   writeFileSync(join(workspace, "finish"), "duplicates");
   await cli("retry", id);
-  await t.waitFor(async () => assert.equal((await read("show", id)).status, "done"));
+  await waitFor(async () => assert.equal((await read("show", id)).status, "done"));
   const done = await read("show", id);
   assert.equal(readFileSync(join(workspace, done.folder, done.step, "HANDOFF.md.repeated"), "utf8"), "complete_step");
 });

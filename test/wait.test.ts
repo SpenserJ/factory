@@ -1,8 +1,9 @@
+import { waitFor } from "./wait-for.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import test from "node:test";
+import { test } from "vitest";
 import type { Run } from "../shared/index.ts";
 import { dev } from "./fixture.ts";
 import { wait, epoch, setup, mergeWait } from "./wait-fixture.ts";
@@ -91,7 +92,7 @@ test("Check now replaces a stalled poll and bypass lasts for one visit only", as
   configure({ dev: { ...dev, items: [...dev.items, wait, { kind: "step", name: "review", prompt: "/review" }] } });
   writeFileSync(join(workspace, "block-review"), "");
   writeFileSync(path("delay"), "");
-  t.after(() => rmSync(path("delay"), { force: true }));
+  t.onTestFinished(() => rmSync(path("delay"), { force: true }));
   reply();
   renameSync(path("response"), path("late"));
   reply("OPEN");
@@ -102,7 +103,7 @@ test("Check now replaces a stalled poll and bypass lasts for one visit only", as
   await recover(first, { action: "check" });
   const waiting = await until(id, (r) => r.poll?.result === "blocked");
   rmSync(path("delay"));
-  await t.waitFor(() => assert.ok(existsSync(path("returned"))));
+  await waitFor(() => assert.ok(existsSync(path("returned"))));
   time(60);
   const refreshed = await until(id, (r) => r.poll?.nextCheck === epoch + 120000);
   assert.equal(refreshed.status, "wait");
@@ -187,7 +188,8 @@ test("partial reads cannot clear a terminal Wait and rate resets survive restart
 });
 
 test("validate the interval and poll the selected required Jira work-item", async (t) => {
-  const { configure, queue, calls, until, path } = setup(t);
+  const { configure, queue, calls, until, path, expectDaemonDiagnostic } = setup(t);
+  expectDaemonDiagnostic(/pipelines\.dev\.items\[0\]\.intervalSeconds/);
   for (const intervalSeconds of [0, -1, 1.5]) {
     configure({ dev: { ...dev, items: [{ ...wait, intervalSeconds }, ...dev.items] } });
     await assert.rejects(queue("app#1"), /intervalSeconds/);

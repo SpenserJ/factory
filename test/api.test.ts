@@ -3,7 +3,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { readFileSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import test from "node:test";
+import { test } from "vitest";
 import { fixture } from "./fixture.ts";
 
 test("missing GitHub fixtures fail closed instead of using a host CLI", (t) => {

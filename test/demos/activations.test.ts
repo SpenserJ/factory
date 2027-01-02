@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
-import test from "node:test";
+import { test } from "vitest";
 import { dev } from "../fixture.ts";
 import { pipelines, pull, rule, searches, waiting } from "../trigger-fixture.ts";
 import { record } from "./record.ts";

@@ -1,7 +1,8 @@
+import { waitFor } from "./wait-for.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import test, { type TestContext } from "node:test";
+import { test, type TestContext } from "vitest";
 import { parseConfig, restoreRun, type Run } from "../shared/index.ts";
 import { dev, fixture } from "./fixture.ts";
 import { defined } from "../shared/defined.ts";
@@ -84,7 +85,7 @@ function setup(t: TestContext, definition: object = pipeline) {
     const { id } = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout);
     const show = async (): Promise<Run> => read("show", id);
     const until = async (status: Run["status"]) => {
-      await t.waitFor(async () => assert.equal((await show()).status, status), { timeout: 10000 });
+      await waitFor(async () => assert.equal((await show()).status, status), { timeout: 10000 });
       return show();
     };
     return { id, show, until };
@@ -196,7 +197,7 @@ test("an acknowledged return survives interruption before end_turn and charges o
   put("finish", "duplicates");
   put("hold-return");
   const { until } = await queue();
-  await t.waitFor(() => assert.ok(existsSync(join(workspace, "accepted"))));
+  await waitFor(() => assert.ok(existsSync(join(workspace, "accepted"))));
   await cli("stop");
   unlinkSync(join(workspace, "hold-return"));
   const run = await until("done");

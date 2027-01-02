@@ -1,7 +1,8 @@
+import { waitFor } from "./wait-for.ts";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import test, { type TestContext } from "node:test";
+import { test, type TestContext } from "vitest";
 import { setTimeout as wait } from "node:timers/promises";
 import { daemonRequest, dev, fixture } from "./fixture.ts";
 import type { Run } from "../shared/index.ts";
@@ -174,7 +175,7 @@ test("restart consumes an acknowledged posting submission without another postin
   put("overwrite-prior-handoff", true);
   put("report", { status: "done", produced: [], posted: [first, second], missing: [] });
   await request("POST", `/gate/${id}`, { generation: preview.generation, action: "approve", items: choices });
-  await t.waitFor(() => assert.ok(existsSync(join(workspace, "accepted"))));
+  await waitFor(() => assert.ok(existsSync(join(workspace, "accepted"))));
   assert.equal(
     readFileSync(join(workspace, defined(preview.folder), preview.step, "HANDOFF.md"), "utf8"),
     preview.handoff,
