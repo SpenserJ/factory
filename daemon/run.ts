@@ -41,7 +41,7 @@ import { pendingQuestions } from "./questions.ts";
 import { runInputs } from "./run-inputs.ts";
 import { archiveAttempt, recoveryPrompt, routeOutcome } from "./recovery.ts";
 import { inspectPr, mergeState } from "./merge.ts";
-import { discardFailure, priorReruns } from "./wait-routing.ts";
+import { discardFailure, isObsolete, priorReruns } from "./wait-routing.ts";
 import { schedule } from "./scheduler.ts";
 import { mapRef, planningPost, planningRules, validatePlanning } from "./wayfinder.ts";
 import { clearedMap, splitConfig, splitMapping, splitPost, verifySplit } from "./split.ts";
@@ -167,6 +167,7 @@ For an explicitly authorized non-posting PR action, also set prUrl in complete_s
   const reruns = previous && triage && reaction ? priorReruns(previous, reaction) : [];
   let deferredPoll: Run["poll"];
   let obsolete: Run | undefined;
+  let endedWait: Run["hold"];
   const responds = (name: string, prompt: string) =>
     reaction?.event === "review-feedback" && name === reaction.name && /^\/factory-pr-respond(?:\s|$)/.test(prompt);
   const fixesCi = (name: string, prompt: string) =>
@@ -577,16 +578,11 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
       // Session initialization can outlast the check that authorized dispatch.
       if (watched && revisit) {
         const state = await inspectPr(watched, sessionSignal);
-        const trigger = revisit.trigger;
-        const ended = state === "clear" || state === "closed";
-        const changed =
-          trigger?.event === "ci-failed" &&
-          typeof state !== "string" &&
-          !trigger.ids.every((id) => state.ciFailures.includes(id));
+        const trigger = defined(revisit.trigger);
+        const changed = isObsolete(trigger, state);
         // No prompt was sent. Keep the prior visits and allowance, but retain the poll's new queue.
         if (
-          (ended || changed) &&
-          trigger &&
+          changed &&
           moving &&
           step.name === revisit.destination &&
           last?.hold &&
@@ -610,6 +606,10 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
           );
           return { status: "cancelled", batch: undefined };
         }
+        if (state === "clear" || state === "closed") {
+          endedWait = watched;
+          return { status: "cancelled", batch: undefined };
+        }
         if (typeof state === "string") throw Error(`Cannot replay ${step.name}: PR ${state}`);
         if (step.name === revisit.destination && changed)
           throw Error("CI failure changed before implementation. Recheck the PR before continuing.");
@@ -626,7 +626,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
           }
           if (state === "clear") return { status: "cancelled", batch: undefined };
           if (typeof state === "string") throw Error(`Cannot start reaction: PR ${state}`);
-          if (triage && !reaction.ids.every((id) => state.ciFailures.includes(id))) {
+          if (triage && isObsolete(reaction, state)) {
             hold.decision = {
               event: reaction.event,
               ids: reaction.ids,
@@ -878,6 +878,16 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
             sessionSignal.throwIfAborted();
             if (obsolete) return obsolete;
             if (request && current.status === "done") return routeOutcome(snapshot(current), request);
+          }
+          if (endedWait) {
+            return {
+              ...snapshot(current),
+              status: "wait",
+              hold: endedWait,
+              remainingHolds: remainingHolds.slice(remainingHolds.indexOf(endedWait) + 1),
+              poll: undefined,
+              batch: undefined,
+            };
           }
           if (splitMap && current.batch?.phase === "complete" && current.batch.posted.length) {
             const dir = join(workspace, directory(current));

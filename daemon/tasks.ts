@@ -31,7 +31,7 @@ import { collectFailures, dispatch, enqueue, inspectPr, mergeState, squash, watc
 import { MissingPullInputsError } from "./run-inputs.ts";
 import { collectFeedback, discussion } from "./feedback.ts";
 import { move, route } from "./recovery.ts";
-import { applyEvent, discardFailure, recordEvent } from "./wait-routing.ts";
+import { applyEvent, discardFailure, isObsolete, recordEvent } from "./wait-routing.ts";
 import { replace } from "./replace.ts";
 
 const file = join(home, "paused.json");
@@ -130,7 +130,10 @@ export function createTasks(
     checks.set(run.id, controller);
     const polling = AbortSignal.any([signal, controller.signal]);
     const previous =
-      (run.poll?.result === "open" || run.poll?.readiness) && !current.active && current.pending?.length
+      (run.poll?.result === "open" || run.poll?.readiness) &&
+      !current.active &&
+      !current.decision &&
+      current.pending?.length
         ? { ...run.poll, nextCheck: Math.min(run.poll.nextCheck, ...current.pending.map((p) => p.due)) }
         : run.poll;
     let events: Awaited<ReturnType<typeof discussion>> | undefined;
@@ -194,23 +197,29 @@ export function createTasks(
         try {
           const active = reaction?.hold.active;
           const direct = active && hold.reactions?.some((r) => r.event === active.event && "target" in r);
+          let snapshot: string | undefined;
+          if (active?.event === "review-feedback" && events) {
+            snapshot = `.factory/runs/${run.runId}/${direct ? `feedback-${randomUUID()}` : active.name}.json`;
+            replace(join(run.workspace, snapshot), JSON.stringify(events));
+          }
           const decision = hold.decision ?? (direct ? active : undefined);
           if (inspection && decision) {
             const barrier = direct ? { ...hold, pending: reaction?.hold.pending } : hold;
-            const next = await applyEvent({ ...waiting, hold: barrier }, decision, observed, polling, (reserved) =>
-              saveRun(reserved, "reserve"),
+            const next = await applyEvent(
+              { ...waiting, hold: barrier },
+              decision,
+              observed,
+              polling,
+              (reserved) => saveRun(reserved, "reserve"),
+              snapshot,
             );
             if (polling.aborted) return;
             if (next.status === "running") await kickoff(next, next.workspace, undefined, true);
-            else saveRun(next, "event");
+            else saveRun(next.hold?.decision ? { ...next, poll: { ...poll, result: "open" } } : next, "event");
             return;
           }
-          if (reaction) {
-            const active = reaction.hold.active;
-            if (active.event === "review-feedback" && events)
-              replace(join(run.workspace, `.factory/runs/${run.runId}/${active.name}.json`), JSON.stringify(events));
-            await kickoff(reaction);
-          } else await advance(run);
+          if (reaction) await kickoff(reaction);
+          else await advance(run);
         } catch (error) {
           if (polling.aborted) return;
           if (error instanceof MissingPullInputsError) {
@@ -536,10 +545,7 @@ export function createTasks(
         if (runs.get(run.id) !== run) throw Error("Run changed. Refresh and try again.");
         if (typeof state === "string" && state !== "clear" && state !== "closed")
           throw Error(`Cannot verify PR: ${state}`);
-        if (
-          typeof state === "string" ||
-          (batch.event === "ci-failed" && !batch.ids.every((id) => state.ciFailures.includes(id)))
-        ) {
+        if (isObsolete(batch, state)) {
           const waiting: Run = {
             ...run,
             status: "wait",

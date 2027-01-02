@@ -257,14 +257,10 @@ export async function firstAttempt(
 ) {
   const [repo] = pr.split("#");
   const run = await github([`repos/${repo}/actions/runs/${workflow.run}`], signal);
-  return (
-    run?.id === workflow.run &&
-    run.workflow_id === workflow.id &&
-    run.head_sha === sha &&
-    run.run_attempt === 1 &&
-    run.status === "completed" &&
-    ["failure", "timed_out"].includes(run.conclusion)
-  );
+  if (run?.id !== workflow.run || run.workflow_id !== workflow.id || run.head_sha !== sha || run.run_attempt !== 1)
+    return "unverified";
+  if (["queued", "in_progress", "waiting", "pending", "requested"].includes(run.status)) return "pending";
+  return run.status === "completed" && ["failure", "timed_out"].includes(run.conclusion) ? "failed" : "unverified";
 }
 
 export async function rerunFailed(pr: string, run: number, signal: AbortSignal) {

@@ -499,7 +499,7 @@ For a dev Pipeline with an earlier `implement` Step and a recorded open Task PR,
         "routes": { "code": { "target": "implement", "description": "Fix a reproducible code failure using the failing jobs and log evidence." } }
       }
     },
-    { "event": "review-feedback", "target": "implement", "returnLimit": 2 }
+    { "event": "review-feedback", "debounce": 60, "step": { "kind": "step", "name": "respond", "prompt": "/factory-pr-respond" } }
   ]
 }
 ```

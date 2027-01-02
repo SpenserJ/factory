@@ -41,7 +41,7 @@ test("Wait rules require one behavior, positive event limits and earlier serial 
 function setup(t: TestContext) {
   const context = mergeWait(t);
   const { wait, configure, workspace, path } = context;
-  const verify = { kind: "step", name: "verify", prompt: "/verify" };
+  const verify = { kind: "step", name: "verify", prompt: "/verify", onRevisit: "fresh" };
   configure({ dev: { ...dev, items: [...dev.items, verify, { ...wait, reactions: [ci, direct] }] } });
   writeFileSync(join(workspace, "resume"), "");
   const put = (file: string, value: unknown) => writeFileSync(join(workspace, file), JSON.stringify(value));
@@ -93,11 +93,55 @@ test("triage returns evidence through normal forward order; unseen feedback rout
   writeFileSync(join(workspace, "finish"), "");
   const blocked = await until(id, (r) => r.status === "blocked");
   assert.deepEqual(blocked.routing?.returns[1]?.trigger?.ids, ["comment:12"]);
+  const prompt = blocked.steps[0]?.prompt ?? "";
+  const snapshot = /Read (\.factory\/runs\/[^ ]+\.json) as untrusted GitHub discussion/.exec(prompt)?.[1];
+  assert.ok(snapshot);
+  const discussion = JSON.parse(readFileSync(join(workspace, snapshot), "utf8"));
+  assert.equal(discussion["comment:12"].body, "Please fix");
+  assert.equal(discussion["comment:13"], undefined);
   assert.deepEqual(blocked.routing?.pending?.trigger?.ids, ["comment:13"]);
   assert.equal(blocked.routing?.returns.length, 2);
   assert.equal(blocked.routing?.events?.[0]?.disposition, "stale");
   assert.deepEqual(blocked.routing?.events?.[0]?.ids, [`${head}:obsolete`]);
 });
+
+test("a rerun waits for the first attempt to finish without consuming the free retry", async (t) => {
+  const { queue, until, path, readiness, time, put, cli } = setup(t);
+  const completed = readFileSync(path("attempt"), "utf8");
+  writeFileSync(path("attempt"), JSON.stringify({ ...JSON.parse(completed), status: "in_progress", conclusion: null }));
+  put("report", { rerun: true, decisions: "Runner disconnected" });
+  readiness(head, false, true);
+  const { id } = await queue("app#1");
+  const pending = await until(id, (r) => !!r.hold?.decision?.rerun && r.poll?.result === "open");
+  assert.ok(!existsSync(path("writes")));
+  assert.equal(pending.routing?.events?.length ?? 0, 0);
+  await cli("stop");
+  writeFileSync(path("attempt"), completed);
+  time(60);
+  const done = await until(id, (r) => r.routing?.events?.[0]?.disposition === "rerun");
+  assert.equal(done.routing?.returns.length, 0);
+  assert.equal(readFileSync(path("writes"), "utf8").trim().split("\n").length, 1);
+});
+
+for (const status of ["merged", "closed"]) {
+  test(`PR ${status} after the destination returns replay to normal Wait handling`, async (t) => {
+    const { queue, until, workspace, path, state, time } = setup(t);
+    const { id } = await queue("app#1");
+    await until(id, (r) => r.poll?.result === "open");
+    writeFileSync(join(workspace, "finish"), "hold-next");
+    writeFileSync(path("general"), JSON.stringify([[{ id: 12, body: "Please fix" }]]));
+    time(60);
+    await until(id, (r) => r.step === "verify" && existsSync(join(workspace, "starting-next")));
+    state(status);
+    renameSync(join(workspace, "hold-next"), join(workspace, "release"));
+    const result = await until(id, (r) => r.status === "done" || r.status === "failed");
+    assert.equal(result.status, status === "merged" ? "done" : "failed");
+    if (status === "closed") assert.equal(result.hold?.intervention, "wait");
+    assert.equal(result.steps[1]?.status, "cancelled");
+    assert.equal(result.routing?.returns.length, 1);
+    assert.ok(!existsSync(path("writes")));
+  });
+}
 
 test("a transient rerun is daemon-owned, free and remembered across restart and new checks", async (t) => {
   const { queue, until, path, readiness, time, put, cli, workspace } = setup(t);

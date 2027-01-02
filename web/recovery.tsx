@@ -284,8 +284,8 @@ export function VisitHistory({ run }: { run: Run }) {
   return (
     <section aria-label="Visit history">
       <h3>Visits by Step</h3>
-      {routing.events?.map(({ pr, event, ids, disposition, reason }) => (
-        <p key={`${pr}:${ids.join(",")}:${disposition}`}>
+      {routing.events?.map(({ pr, event, ids, disposition, reason }, index) => (
+        <p key={`${pr}:${ids.join(",")}:${disposition}:${index}`}>
           {pr} {event} ({ids.join(", ")}): {disposition}. {reason}
         </p>
       ))}
