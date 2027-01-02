@@ -5,6 +5,8 @@ import { wayfinderPipelines } from "./wayfinder.ts";
 import { defined } from "./defined.ts";
 import { handoffFields } from "./fields.ts";
 
+export const parallelSourcePrefix = "parallel.";
+
 const name = z
   .string()
   .regex(/^[a-zA-Z][\w-]*$/)
@@ -521,7 +523,7 @@ export function resolveRequest(config: Config, pipeline: string, args: string[],
       });
   const bySource: Record<string, { limit: number; remaining: number }> = {};
   if (group?.kind === "parallel" && group.returnLimit)
-    bySource[`parallel.${index + 1}`] = { limit: group.returnLimit, remaining: group.returnLimit };
+    bySource[`${parallelSourcePrefix}${index + 1}`] = { limit: group.returnLimit, remaining: group.returnLimit };
   for (const barrier of [hold, ...remainingHolds]) {
     for (const rule of barrier?.reactions ?? []) {
       if ("returnLimit" in rule)

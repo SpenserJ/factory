@@ -337,7 +337,9 @@ export async function simulate(cwd, args, input, output, id, signal) {
       if (mcp.tools[0].inputSchema.properties.fields) {
         const file = `fields-${dir.split("/").at(-1)}`;
         while (!existsSync(file)) await wait(25);
-        report = { fields: JSON.parse(readFileSync(file, "utf8")) };
+        const fields = readFileSync(file, "utf8");
+        if (fields === "exit") return;
+        report = { fields: JSON.parse(fields) };
         unlinkSync(file);
       } else if (existsSync("dev-reviews") && ["/my-code-review", "/code-review"].includes(assignment)) {
         const name = assignment.slice(1);

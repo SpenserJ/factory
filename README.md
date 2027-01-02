@@ -155,7 +155,9 @@ To send required changes back to their owners, replace the example's parallel gr
 }
 ```
 
-Commit locally first. The daemon checks the clean primary revision before and after both reviews. Reviewers submit `complete_step` with `fields.findings` instead of files. Use the dev Finding format below plus an optional `outcome` from the group routes. Omit it for advice, regardless of rank. An empty array clears the review. Retry failed reviews before routing. All blockers cost one return from `parallel.<one-based item position>` to the earliest requested serial Step. Each owner gets its assigned work in forward order and answers every ID in `fields.responses`, for example `[{"id":"code-review:F1","action":"reject","reason":"The caller already rejects empty input."}]`. Use `accept` for fixes.
+Commit locally first. The daemon checks the clean primary revision before and after both reviews. With an Own-PR Gate, the checkout must be on `factory/<task-id>`. Without that Gate, reviews use the primary checkout's current `HEAD`, even on another branch or a detached `HEAD`.
+
+Reviewers submit `complete_step` with `fields.findings` instead of files. Use the dev Finding format below plus an optional `outcome` from the group routes. Omit it for advice, regardless of rank. An empty array clears the review. Retry failed reviews before routing. All blockers cost one return from `parallel.<one-based item position>` to the earliest requested serial Step. Each owner gets its assigned work in forward order and answers every ID in `fields.responses`, for example `[{"id":"code-review:F1","action":"reject","reason":"The caller already rejects empty input."}]`. Use `accept` for fixes.
 
 Each reviewer resumes its own Session by default. Even with `onRevisit: "fresh"`, it receives its own prior findings, targeted responses and the Git comparison from its last completed revision. Unavailable or unrelated history calls for a full current review. A disputed blocker always needs another decision. Clearance can be reused only for identical revisions and unchanged review inputs. Inspect each visit and revision in the dashboard or `factory show`.
 

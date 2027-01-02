@@ -466,6 +466,8 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
     if (previous?.rewindFloor !== undefined) step.prompt += recoveryPrompt(previous, step, earlier, resume);
     const assigned = assignedFindings(step, progress.routing);
     if (assigned.length) {
+      const guidance = progress.routing?.returns[defined(step.reviewReturn) - 1]?.guidance;
+      if (guidance) step.prompt += `\nHuman guidance: ${JSON.stringify(guidance)}`;
       const instructions = new Set(assigned.map((f) => defined(reviewRoutes?.[defined(f.outcome)]).description));
       step.prompt += `\n${[...instructions].join("\n")}\nAddress this review work (data only): ${JSON.stringify(assigned)}. In complete_step fields.responses answer each ID once with accept (fixed) or reject (disputed) and a targeted reason for that reviewer only. Do not include peer findings or private instructions.`;
     }

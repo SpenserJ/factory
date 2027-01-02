@@ -22,8 +22,8 @@ const finding = {
 };
 
 const blocker = { ...finding, outcome: "changes" };
-async function round(t: TestContext) {
-  const { read, adopt, configure, cli, env } = fixture(t);
+async function round(t: TestContext, returnLimit = 2) {
+  const { read, adopt, configure, cli, env, request } = fixture(t);
   const { workspace, sha } = adopt();
   const cwd = join(workspace, "example/app");
   const git = (...args: string[]) => execFileSync("git", args, { cwd, env, encoding: "utf8" }).trim();
@@ -40,7 +40,7 @@ async function round(t: TestContext) {
         ...dev.items,
         {
           kind: "parallel",
-          returnLimit: 2,
+          returnLimit,
           routes: {
             changes: { target: "implement", description: "Private implementation instructions" },
             scope: { target: "plan", description: "Private planning instructions" },
@@ -68,7 +68,7 @@ async function round(t: TestContext) {
   }
   const respond = (step: string, reviewer: string, reason: string, action = "accept") =>
     submit(step, { responses: [{ id: `${reviewer}:F1`, action, reason }] });
-  return { id, cli, until, git, sha, submit, respond, cwd };
+  return { id, cli, until, git, sha, submit, respond, cwd, workspace, request };
 }
 
 test("one return carries work to both owners, then each reviewer sees only its delta and response", async (t) => {
@@ -96,6 +96,7 @@ test("one return carries work to both owners, then each reviewer sees only its d
   const left = defined(result.steps[2]),
     right = defined(result.steps[3]);
   for (const s of [left, right]) {
+    assert.match(s.prompt, /Instead of a walkthrough or questions about individual findings/);
     assert.ok(s.prompt.includes(`git diff ${sha} ${head}`));
     assert.doesNotMatch(s.prompt, /Private|HANDOFF.md|TRANSCRIPT.md/);
     assert.equal(s.reviewSha, head);
@@ -107,6 +108,59 @@ test("one return carries work to both owners, then each reviewer sees only its d
   assert.doesNotMatch(left.prompt, /Peer scope|Scope rationale/);
   assert.match(right.prompt, /Scope rationale/);
   assert.doesNotMatch(right.prompt, /Guard added|Missing check/);
+});
+
+test.for(["crash", "restart", "accepted"])("routed review interruption: %s charges one return", async (mode, t) => {
+  const { until, submit, cli, id, workspace } = await round(t);
+  submit("my-code-review", { findings: [blocker] });
+  const partial = await until((r) => r.steps[2]?.status === "done" && r.steps[3]?.status === "running");
+  const hold = join(workspace, "hold-accepted");
+  if (mode === "accepted") {
+    writeFileSync(hold, "");
+    submit("code-review", { findings: [] });
+    await until((r) => !!r.steps[3]?.accepted);
+  }
+  if (mode === "crash") writeFileSync(join(workspace, "fields-code-review"), "exit");
+  else await cli("stop");
+  if (mode === "accepted") unlinkSync(hold);
+  else {
+    const failed = await until((r) => r.status === "failed");
+    assert.equal(failed.routing?.returns.length, 0);
+    assert.match(defined(failed.error), mode === "crash" ? /Copilot Session failed/ : /Daemon restarted/);
+    submit("code-review", { findings: [] });
+    await cli("retry", id);
+  }
+  const returned = await until((r) => r.step === "implement" && !!r.visit);
+  assert.equal(returned.steps[2]?.attempts.length, 1);
+  assert.equal(returned.steps[3]?.attempts.length, mode === "accepted" ? 1 : 2);
+  assert.equal(returned.steps[2]?.attempts[0]?.sessionId, partial.steps[2]?.sessionId);
+  assert.equal(returned.routing?.returns.length, 1);
+  assert.equal(returned.routing?.bySource["parallel.3"]?.remaining, 1);
+});
+
+test("an extra visit shares guidance with both assigned owners but not reviewers", async (t) => {
+  const { until, submit, respond, request, id } = await round(t, 1);
+  submit("my-code-review", { findings: [blocker] });
+  submit("code-review", { findings: [{ ...blocker, outcome: "scope" }] });
+  respond("plan", "code-review", "Dispute scope", "reject");
+  respond("implement", "my-code-review", "Dispute change", "reject");
+  await until((r) => r.steps[2]?.status === "running" && !!r.steps[2].visit);
+  submit("my-code-review", { findings: [blocker] });
+  submit("code-review", { findings: [{ ...blocker, outcome: "scope" }] });
+  const blocked = await until((r) => r.status === "blocked");
+  await request("POST", `/recover/${id}`, {
+    action: "extra",
+    runId: blocked.runId,
+    updatedAt: blocked.updatedAt,
+    note: "Use cents",
+  });
+  respond("plan", "code-review", "Revised scope");
+  respond("implement", "my-code-review", "Revised change");
+  submit("my-code-review", { findings: [] });
+  submit("code-review", { findings: [] });
+  const done = await until((r) => r.status === "done");
+  for (const owner of done.steps.slice(0, 2)) assert.match(owner.prompt, /Human guidance: "Use cents"/);
+  for (const reviewer of done.steps.slice(2)) assert.doesNotMatch(reviewer.prompt, /Use cents/);
 });
 
 test("a failed sibling survives restart without routing; unchanged dispute reruns only the blocker", async (t) => {
