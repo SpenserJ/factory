@@ -5,7 +5,7 @@ import test from "node:test";
 import { dev, fixture } from "./fixture.ts";
 
 test("queue separates options from string parameters and passes everything after -- literally", async (t) => {
-  const { cli, configure, adopt } = fixture(t);
+  const { cli, configure, adopt } = fixture(t, "process");
   const { workspace } = adopt();
   const string = { type: "string" };
   configure({ dev: { ...dev, params: { ...dev.params, value: string, first: string, second: string } } });
@@ -40,7 +40,7 @@ test("queue separates options from string parameters and passes everything after
 
 for (const xdg of ["custom", "", "relative"]) {
   test(`queue reads ${xdg === "custom" ? "XDG config" : `~/.config for ${xdg || "empty"} XDG_CONFIG_HOME`}`, async (t) => {
-    const { home, cli, env } = fixture(t);
+    const { home, cli, env } = fixture(t, "process");
     const root = join(home, xdg === "custom" ? "custom" : ".config");
     const dir = join(root, "factory");
     mkdirSync(dir, { recursive: true });
@@ -52,7 +52,7 @@ for (const xdg of ["custom", "", "relative"]) {
 }
 
 test("queue validates even unused pipelines and never prompts on pipes", async (t) => {
-  const { cli, configure } = fixture(t);
+  const { cli, configure } = fixture(t, "process");
   const queue = (...args: string[]) => cli("queue", "--paused", "dev", ...args);
   configure({ dev, other: { ...dev, items: [...dev.items, ...dev.items] } });
   await assert.rejects(queue("app#1"), /other.*duplicate.*implement/i);

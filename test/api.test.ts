@@ -7,7 +7,7 @@ import test from "node:test";
 import { fixture } from "./fixture.ts";
 
 test("foreground serve authenticates requests and revalidates input", { timeout: 10000 }, async (t) => {
-  const { env, cli, home } = fixture(t);
+  const { env, cli, home } = fixture(t, "process");
   const server = spawn(process.execPath, ["cli/main.ts", "serve"], { env });
   const [line] = await once(server.stdout, "data");
   const origin = String(line).trim().split(" ").at(-1);

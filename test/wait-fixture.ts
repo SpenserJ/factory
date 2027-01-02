@@ -9,15 +9,13 @@ export const wait = { kind: "wait", condition: "issue-unblocked" };
 export const epoch = 1800000000000;
 
 export function setup(t: TestContext) {
-  const { read, home, adopt, configure, cli, env, request } = fixture(t);
+  const { read, home, adopt, configure, cli, setTime, request } = fixture(t);
   const { workspace } = adopt();
   const path = (name: string) => join(home, name);
   function time(seconds: number) {
-    writeFileSync(path("new"), String(epoch + seconds * 1000));
-    renameSync(path("new"), path("now"));
+    setTime(epoch + seconds * 1000);
   }
   time(0);
-  Object.assign(env, { NODE_OPTIONS: `--import=${new URL("clock.mjs", import.meta.url)}` });
   writeFileSync(
     path("acli"),
     `#!/bin/sh

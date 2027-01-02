@@ -522,7 +522,7 @@ corepack enable
 pnpm install --frozen-lockfile
 pnpm check                                  # TypeScript
 pnpm lint                                   # Lint and format
-CHROME_CHANNEL=chrome TEST_CONCURRENCY=2 pnpm test  # Tests
+CHROME_CHANNEL=chrome TEST_CONCURRENCY=4 pnpm test  # Tests
 ```
 
 **Lint and format** runs Biome on JavaScript and TypeScript files (including JSX, TSX and module variants). `pnpm lint` checks the whole repository. `pnpm lint:fix` formats files and applies safe fixes. Resolve remaining diagnostics manually and rerun the check.
@@ -531,7 +531,7 @@ CI checks whole files changed since the PR merge base. To reproduce it locally, 
 
 To opt into pre-commit checks, run `git config --local core.hooksPath .githooks` if you don't already use a custom hooks directory. This applies to all worktrees of this clone. The hook checks committed changes against `origin/HEAD` (`--changed`) and then staged files (`--staged`). To opt out, run `git config --local --unset core.hooksPath`.
 
-The checks run independently. `pnpm test` builds the UI in test mode, runs Vitest, then runs CLI, API and browser integration tests with `node:test`. The **Tests** job uses Google Chrome preinstalled on GitHub's Ubuntu runner and sets `TEST_CONCURRENCY=2` to run up to two `node:test` files at once. This setting does not affect Vitest. Locally, omit it to use Node's default parallelism. Without Chrome, run `pnpm exec playwright install --with-deps chromium` and omit `CHROME_CHANNEL`.
+The checks run independently. `pnpm test` builds the UI in test mode, runs Vitest, then runs CLI, API and browser integration tests with `node:test`. The **Tests** job uses Google Chrome preinstalled on GitHub's Ubuntu runner and sets `TEST_CONCURRENCY=4` to run up to four `node:test` files at once. This setting does not affect Vitest. Locally, omit it to use Node's default parallelism. Without Chrome, run `pnpm exec playwright install --with-deps chromium` and omit `CHROME_CHANNEL`.
 
 Run `pnpm test:unit web/questions.spec.tsx` for Question replies or `pnpm test:unit web/gate.spec.tsx` for Posting Gate selection, approval counts, edits and Skip posting. These jsdom tests check rendered controls and outgoing requests without a build, daemon or browser. The Gate demos and daemon tests still check posting Session effects.
 

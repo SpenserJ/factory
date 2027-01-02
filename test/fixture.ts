@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { Worker } from "node:worker_threads";
+import { commands } from "../cli/commands.ts";
 import {
   chmodSync,
   copyFileSync,
@@ -56,11 +59,64 @@ export function daemonRequest(home: string, method: string, path: string, body?:
   });
 }
 
-export function fixture(t: TestContext) {
+export function fixture(t: TestContext, mode: "worker" | "process" = "worker") {
   const home = fixtureHome();
   const instance = simulated(home);
   const token = join(home, "token");
+  const clock = new BigInt64Array(new SharedArrayBuffer(8));
+  const setTime = (ms: number) => Atomics.store(clock, 0, BigInt(ms));
+  let running: Promise<void> | undefined;
+  let worker: Worker | undefined;
+  async function start() {
+    const daemon = new Worker(new URL("./worker.mjs", import.meta.url), {
+      env: instance.env,
+      workerData: clock,
+      stdout: true,
+      execArgv: [],
+    });
+    worker = daemon;
+    await Promise.race([
+      once(daemon.stdout, "data", { signal: AbortSignal.timeout(8000) }),
+      once(daemon, "exit").then(([code]) => {
+        throw Error(`Daemon exited during startup (${code})`);
+      }),
+    ]);
+  }
+  async function api(method: string, path: string, body?: object) {
+    if (path === "/stop" && !running) return;
+    running ??= start();
+    await running;
+    if (path !== "/stop") return request(method, path, body);
+    assert.ok(worker);
+    const [result, [code]] = await Promise.all([
+      request(method, path),
+      once(worker, "exit", { signal: AbortSignal.timeout(8000) }),
+    ]);
+    assert.equal(code, 0);
+    running = undefined;
+    worker = undefined;
+    return result;
+  }
   async function cli(...args: string[]) {
+    if (mode === "worker") {
+      let stdout = "";
+      let stderr = "";
+      const output = {
+        writeOut: (text: string) => {
+          stdout += text;
+        },
+        writeErr: (text: string) => {
+          stderr += text;
+        },
+      };
+      try {
+        await commands(api, { output }).parseAsync(args, { from: "user" });
+      } catch (error) {
+        if (!(error instanceof Error && "exitCode" in error)) throw error;
+        if (error.exitCode !== 0) throw Object.assign(error, { code: error.exitCode, stdout, stderr });
+      }
+      return { stdout, stderr };
+    }
     const result = await instance.cli(...args);
     // /stop responds before shutdown removes the token that read() uses to detect a running daemon.
     if (args[0] === "stop") await t.waitFor(() => assert.ok(!existsSync(token)));
@@ -73,19 +129,23 @@ export function fixture(t: TestContext) {
     return result;
   }
   async function read(...args: ["show", string] | ["list"] | ["triggers"]) {
-    // Keep real CLI startup and restart behavior, but poll the running daemon directly.
-    if (!existsSync(token)) return JSON.parse((await instance.cli(...args)).stdout);
+    // Start on demand, then poll the running daemon directly.
+    if (!existsSync(token)) return JSON.parse((await cli(...args)).stdout);
     if (args[0] === "show") return request("GET", `/runs/${encodeURIComponent(args[1])}`);
     return request("GET", args[0] === "list" ? "/tasks" : "/triggers");
   }
   stubGitHub(home);
   instance.configure({ dev });
   t.after(async () => {
-    if (existsSync(token)) await request("POST", "/stop").catch(() => instance.cli("stop"));
-    // A Session can finish writing after the daemon acknowledges /stop.
-    rmSync(home, { recursive: true, maxRetries: 3 });
+    try {
+      if (worker && existsSync(token)) await api("POST", "/stop");
+      else if (existsSync(token)) await request("POST", "/stop").catch(() => instance.cli("stop"));
+    } finally {
+      await worker?.terminate();
+      rmSync(home, { recursive: true, maxRetries: 3 });
+    }
   });
-  return { ...instance, cli, read, request };
+  return { ...instance, cli, read, request, setTime };
 }
 
 function stubGitHub(home: string) {

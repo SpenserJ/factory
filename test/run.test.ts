@@ -159,7 +159,7 @@ test("the declared repo's spelling takes precedence over the Workspace root", as
 test("immediate kickoff records the Session, repo HEAD, live output and durable Handoff", {
   timeout: 12000,
 }, async (t) => {
-  const { read, cli, adopt } = fixture(t);
+  const { read, cli, adopt } = fixture(t, "process");
   const { workspace, sha } = adopt();
   const run = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout);
   assert.match(run.sessionId, /^copilot-\d+$/);
@@ -178,7 +178,7 @@ test("immediate kickoff records the Session, repo HEAD, live output and durable 
 });
 
 test("missing MCP discovery fails explicitly; Retry accepts only identical repeats", async (t) => {
-  const { read, cli, adopt } = fixture(t);
+  const { read, cli, adopt } = fixture(t, "process");
   const { workspace } = adopt();
   writeFileSync(join(workspace, "skip-mcp"), "");
   const { id } = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout);

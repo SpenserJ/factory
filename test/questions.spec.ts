@@ -103,9 +103,10 @@ test("a plain follow-up in the same ACP turn starts after the native reply", () 
   }));
 
 test("pending Questions identify the exact exchange across native and file asks", () =>
-  withDaemon(async ({ request }) => {
-    const run = await request("POST", "/queue", { pipeline: "dev", args: ["app#1"] }, 201);
-    writeFileSync(join(run.workspace, "finish"), "exchange");
+  withDaemon(async ({ request, adopt }) => {
+    const { workspace } = adopt();
+    writeFileSync(join(workspace, "finish"), "exchange");
+    const run = await request("POST", "/queue", { pipeline: "dev", args: ["app#1"], workspace }, 201);
     const pending = async () => (await request("GET", "/tasks"))[0].questions?.[0];
     await expect.poll(pending).toBeDefined();
     const first = await pending();
