@@ -32,6 +32,12 @@ export const findings = z.array(finding).refine(uniqueIds, "Finding IDs must be 
 export const devFindings = z
   .array(finding.omit({ draftComment: true }))
   .refine(uniqueIds, "Finding IDs must be unique");
+export const roundFindings = z
+  .array(finding.omit({ draftComment: true }).extend({ outcome: text.optional() }))
+  .refine(uniqueIds, "Finding IDs must be unique");
+export const responses = z
+  .array(z.strictObject({ id: text, action: z.enum(["accept", "reject"]), reason: text }))
+  .refine(uniqueIds, "Response IDs must be unique");
 export type Finding = z.infer<typeof finding>;
 
 export const selections = z.array(

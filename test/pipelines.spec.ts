@@ -3,6 +3,33 @@ import { test } from "vitest";
 import { parseConfig, resolveRequest } from "../shared/pipelines.ts";
 import { dev } from "./fixture.ts";
 
+test("routed reviews replace address-review and require earlier targets and a group allowance", () => {
+  const group = {
+    kind: "parallel",
+    steps: ["my-code-review", "code-review"].map((name) => ({ kind: "step", name, prompt: `/${name}` })),
+    routes: { fix: { target: "implement", description: "Fix" } },
+    returnLimit: 1,
+  };
+  const parse = (changes: object, extra: object[] = []) =>
+    parseConfig({ pipelines: { dev: { ...dev, items: [...dev.items, { ...group, ...changes }, ...extra] } } });
+  assert.throws(() => parse({ returnLimit: undefined }), /returnLimit/);
+  assert.throws(() => parse({ routes: { fix: { target: "code-review", description: "Fix" } } }), /earlier serial/);
+  assert.throws(
+    () => parse({}, [{ kind: "step", name: "address-review", prompt: "/address-review" }]),
+    /replace address-review/,
+  );
+  assert.throws(() =>
+    parse({}, [
+      { kind: "step", name: "collect", prompt: "Collect", handoff: { value: { type: "string", pattern: "X" } } },
+    ]),
+  );
+  const config = parse({}, [
+    { kind: "step", name: "draft", prompt: "/pr" },
+    { kind: "gate", name: "Publish", action: "own-pr" },
+  ]);
+  assert.equal(resolveRequest(config, "dev", ["example/app#1"]).steps?.at(-1)?.ownPr, "every-time");
+});
+
 test("ongoing approval requires a dedicated own-pr Gate after dev reviews", () => {
   const parse = (gate: object) =>
     parseConfig({ pipelines: { dev: { ...dev, items: [...dev.items, { kind: "gate", name: "Publish", ...gate }] } } });

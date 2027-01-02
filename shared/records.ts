@@ -2,7 +2,8 @@ import { z } from "zod";
 import { question, text } from "./questions.ts";
 import { batch, attachments, livePr, pendingGate } from "./posts.ts";
 import { reaction, reactionEvent, routes, trigger } from "./pipelines.ts";
-import { findings, selections } from "./findings.ts";
+import { findings, selections, roundFindings, responses } from "./findings.ts";
+import { handoffFields } from "./fields.ts";
 
 const workspace = z.string().trim().min(1).optional();
 export const start = z.strictObject({ workspace: workspace.nullable() });
@@ -95,15 +96,23 @@ const returnRequest = z.strictObject({
   ...returnDetails.shape,
   source: z.string(),
   destination: z.string(),
+  work: z.array(z.strictObject({ reviewer: text, destination: text, finding: roundFindings.element })).optional(),
   guidance: z.string().optional(),
   trigger: eventBatch.extend({ pr: z.string() }).optional(),
 });
+const reviewResult = {
+  roundFindings: roundFindings.optional(),
+  responses: responses.optional(),
+};
 const attempt = z.strictObject({
+  ...reviewResult,
+  reviewSha: z.string().optional(),
+  reviewInputs: z.string().optional(),
   visit: z
     .strictObject({
       returnNumber: z.int().positive(),
       resumeId: z.string().optional(),
-      continuity: z.enum(["fresh", "resume", "resumed"]),
+      continuity: z.enum(["fresh", "resume", "resumed", "reused"]),
     })
     .optional(),
   recovery: z
@@ -120,6 +129,9 @@ const attempt = z.strictObject({
   selections: selections.optional(),
 });
 const runStep = attempt.extend({
+  handoffFields: handoffFields.optional(),
+  reviewRoutes: routes.optional(),
+  reviewReturn: z.int().positive().optional(),
   routes: z
     .preprocess((value) => {
       if (!value || typeof value !== "object" || Array.isArray(value)) return value;
@@ -133,6 +145,7 @@ const runStep = attempt.extend({
     .optional(),
   accepted: z
     .strictObject({
+      ...reviewResult,
       status: z.enum(["done", "blocked", "failed"]),
       handoff: z.string(),
       batch: batch.optional(),
@@ -148,7 +161,6 @@ const runStep = attempt.extend({
   draftReview: z.boolean().optional(),
   reviewRole: z.enum(["review", "address"]).optional(),
   ownPr: z.enum(["every-time", "first-time"]).optional(),
-  reviewSha: z.string().optional(),
   findingIds: z.array(z.string()).optional(),
   gate: z.string().optional(),
   feedback: z.string().optional(),

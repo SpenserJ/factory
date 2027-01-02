@@ -4,7 +4,15 @@ import { once } from "node:events";
 import { text } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
-import { feedbackPlans, results, returnDetails, type RunStep } from "@factory/shared";
+import {
+  feedbackPlans,
+  fieldShape,
+  results,
+  returnDetails,
+  roundFindings,
+  responses,
+  type RunStep,
+} from "@factory/shared";
 import { stringify } from "yaml";
 import { z } from "zod";
 
@@ -22,6 +30,7 @@ type Submission = z.infer<typeof completion> &
     prUrl?: string;
     rerun?: boolean;
     plans?: z.infer<typeof feedbackPlans>;
+    fields?: Record<string, unknown>;
   };
 type Return = z.infer<typeof returnDetails>;
 export type Completion = Submission | Return;
@@ -57,9 +66,10 @@ export function completionTools(
   step: RunStep,
   accept: (submission: Completion, checkActive: () => void) => Promise<void>,
   triage?: "ci-failed" | "review-feedback",
+  responseIds: string[] = [],
 ) {
   const posting = step.batch?.phase === "posting";
-  const complete =
+  const base =
     triage === "ci-failed"
       ? completion.extend({
           rerun: z
@@ -81,6 +91,21 @@ export function completionTools(
                   .optional()
                   .describe("Only for an explicitly authorized PR action. Include the URL in produced too."),
               });
+  const shape = fieldShape(step.handoffFields ?? {});
+  if (step.reviewRoutes)
+    shape.findings = z.array(
+      roundFindings.element.extend({
+        outcome: z
+          .enum(Object.keys(step.reviewRoutes))
+          .optional()
+          .describe("Omit for advisory feedback. Set only to request changes."),
+      }),
+    );
+  if (responseIds.length) shape.responses = z.array(responses.element.extend({ id: z.enum(responseIds) }));
+  const fields = Object.keys(shape).length ? z.strictObject(shape) : undefined;
+  const complete = fields
+    ? base.extend({ fields: fields.optional().describe("Required on done. Omit on failure or blockage.") })
+    : base;
   const tools = [
     {
       name: "complete_step",
@@ -127,8 +152,10 @@ export function completionTools(
           busy = true;
           try {
             let submission: Completion;
-            if (params.name === "complete_step") submission = complete.parse(params.arguments);
-            else if (routes && params.name === "request_return") {
+            if (params.name === "complete_step") {
+              submission = complete.parse(params.arguments);
+              if (fields && submission.status === "done" && !submission.fields) throw Error("Provide fields on done");
+            } else if (routes && params.name === "request_return") {
               submission = returnDetails.parse(params.arguments);
               if (!Object.hasOwn(routes, submission.outcome))
                 throw Error(`Undeclared outcome. Choose ${Object.keys(routes).join(", ")}`);

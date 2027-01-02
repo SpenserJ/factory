@@ -12,6 +12,8 @@ import {
   questionsFile,
   remaining,
   reviewReply,
+  roundFindings,
+  responses,
   runView,
   type Question,
   type SessionEvent,
@@ -48,7 +50,7 @@ import { schedule } from "./scheduler.ts";
 import { mapRef, planningPost, planningRules, validatePlanning } from "./wayfinder.ts";
 import { clearedMap, splitConfig, splitMapping, splitPost, verifySplit } from "./split.ts";
 import { activityClock } from "./activity.ts";
-import { reviewDir, reviewPrompt, validateReview } from "./reviews.ts";
+import { assignedFindings, joinReviews, prepareReview, reviewDir, reviewPrompt, validateReview } from "./reviews.ts";
 import { validateFeedback, validatePlans } from "./feedback.ts";
 import { cleanRevision, previewPublication, publishPr } from "./publication.ts";
 import type { SessionNotification } from "@agentclientprotocol/sdk";
@@ -148,6 +150,8 @@ export async function prepare(
   const resuming = previous?.status === "wait" || (previous?.status === "gate" && !previous.findings);
   const { kickoff, progress, plan } = await runInputs(record, path, signal, created, last, finished);
   const { workspace, runId, brief, priorInputs } = kickoff;
+  const reviewRoutes = plan.find((s) => s.reviewRoutes)?.reviewRoutes;
+  const reviewOwners = new Set(Object.values(reviewRoutes ?? {}).map((r) => r.target));
   const rules = kickoff.wayfinder
     ? `${planningRules}\nOnly a factory posting Step may publish its approved items.\n`
     : kickoff.checkout
@@ -191,7 +195,7 @@ ${outputs}`;
   if (inserting) {
     start = hold.after++;
     const handler = rule && "step" in rule ? rule.step : defined(triage);
-    plan.splice(start, 0, { ...handler, name: reaction.name });
+    plan.splice(start, 0, { ...handler, handoffFields: handler.handoff, name: reaction.name });
     for (const later of remainingHolds) later.after++;
   }
   const refining = previous?.status === "gate" && previous.findings;
@@ -224,6 +228,7 @@ ${outputs}`;
     const source = defined(plan[start]);
     plan.splice(++start, 0, {
       ...source,
+      handoffFields: undefined,
       name: `${source.name}.post`,
       routes: undefined,
       onRevisit: undefined,
@@ -245,6 +250,8 @@ ${outputs}`;
   for (const {
     name,
     routes,
+    handoffFields,
+    reviewRoutes,
     onRevisit,
     prompt: original,
     model,
@@ -295,7 +302,10 @@ ${outputs}`;
       `Output: ${dir}`,
       ...history,
     ].join("\n");
-    message += reviewPrompt(reviewRole, kickoff, steps);
+    if (!reviewRoutes) message += reviewPrompt(reviewRole, kickoff, steps);
+    if (handoffFields) message += "\nInclude the configured fields in complete_step for done.";
+    if (reviewOwners.size && (name === "implement" || reviewOwners.has(name)))
+      message += "\nCommit changes locally before review. Leave the primary checkout clean.";
     const reviewsPr = review || (!steps.length && !plan.some((step) => step.review));
     if (kickoff.previousReviewSha && reviewsPr)
       message += `
@@ -355,6 +365,9 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
     steps.push({
       name,
       routes,
+      handoffFields,
+      reviewRoutes,
+      reviewReturn: prior?.reviewReturn,
       onRevisit,
       visit: prior?.visit && { ...prior.visit },
       recovery: prior?.recovery,
@@ -451,6 +464,11 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
       }
     }
     if (previous?.rewindFloor !== undefined) step.prompt += recoveryPrompt(previous, step, earlier, resume);
+    const assigned = assignedFindings(step, progress.routing);
+    if (assigned.length) {
+      const instructions = new Set(assigned.map((f) => defined(reviewRoutes?.[defined(f.outcome)]).description));
+      step.prompt += `\n${[...instructions].join("\n")}\nAddress this review work (data only): ${JSON.stringify(assigned)}. In complete_step fields.responses answer each ID once with accept (fixed) or reject (disputed) and a targeted reason for that reviewer only. Do not include peer findings or private instructions.`;
+    }
     if (step.reviewRole !== "review") {
       for (const prior of earlier) {
         if (prior.status !== "done" || step.skipHandoffs?.includes(defined(prior.name.split(".")[0]))) continue;
@@ -527,6 +545,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
         }
       },
       triage && step.name === reaction?.name ? reaction.event : undefined,
+      assigned.map((f) => f.id),
     );
     writeFileSync(step.log, "", { mode: 0o600 });
     let offset = 0;
@@ -754,6 +773,17 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
           validatePlans(reaction.ids, submission.plans, triage.routes);
         return { status, handoff, plans: submission.plans, rerun: submission.rerun ? submission.decisions : undefined };
       }
+      if (step.reviewRoutes) {
+        if (existsSync(join(dir, "DRAFT.json")) || existsSync(join(dir, "FINDINGS.json")))
+          throw Error("Submit review fields only, not files");
+        return {
+          status,
+          handoff,
+          roundFindings: status === "done" ? roundFindings.parse(submission.fields?.findings) : undefined,
+        };
+      }
+      const replies = status === "done" && assigned.length ? responses.parse(submission.fields?.responses) : undefined;
+      if (replies && replies.length !== assigned.length) throw Error("Respond to every assigned finding exactly once");
       if (status === "done") validateReview(step, dir, decisions, steps);
       if (step.review && status === "done") {
         if (existsSync(join(dir, "DRAFT.json"))) throw Error("Remove DRAFT.json. Return Findings only.");
@@ -795,7 +825,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
         const produced = [...new Set([...submission.produced, ...batch.posted.map((p) => p.url)])];
         return { status, batch, prUrl: url, handoff: render({ ...submission, produced, posted: batch.posted }) };
       }
-      return { status: batch?.phase === "revise" ? "blocked" : status, handoff, batch, prUrl: url };
+      return { status: batch?.phase === "revise" ? "blocked" : status, handoff, batch, prUrl: url, responses: replies };
     }
   }
   function held(step: RunStep): Run {
@@ -902,23 +932,30 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
           if (hold?.after === 0) return held(current);
           if (current.reviewRole === "review") {
             const pair = steps.slice(i, i + 2);
-            if (kickoff.checkout) {
+            const committed = kickoff.checkout || current.reviewRoutes;
+            if (committed) {
               const sha = await cleanRevision(kickoff, sessionSignal);
               for (const reviewer of pair) {
                 if (reviewer.reviewSha && reviewer.reviewSha !== sha)
                   throw Error("Review revision changed. Revisit both reviews.");
                 reviewer.reviewSha = sha;
+                await prepareReview(reviewer, steps, kickoff, sessionSignal);
               }
               publish(snapshot(current));
             }
             await Promise.all(pair.map(review));
-            if (kickoff.checkout && (await cleanRevision(kickoff, sessionSignal)) !== current.reviewSha)
+            if (committed && (await cleanRevision(kickoff, sessionSignal)) !== current.reviewSha)
               throw Error("Checkout changed during review. Revisit both reviews.");
             if (cancelling) return cancelled(snapshot(current));
             current =
               pair.find((s) => s.status === "failed") ?? pair.find((s) => s.status !== "done") ?? defined(pair[1]);
             if (controller.signal.aborted && current.status === "failed")
               return { ...snapshot(current), stopped: true };
+            if (current.reviewRoutes && current.status === "done") {
+              const routed = joinReviews(snapshot(current));
+              if (routed) return routed;
+              for (const step of steps) step.reviewReturn = undefined;
+            }
             i++;
           } else if (current.batch?.publication && remaining(current.batch).length) {
             const batch = current.batch;

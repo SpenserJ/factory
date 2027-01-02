@@ -32,12 +32,15 @@ function git(task: Kickoff, signal: AbortSignal, ...args: string[]) {
 }
 
 export async function cleanRevision(task: Kickoff, signal: AbortSignal) {
+  const repo = task.checkout ? task : { ...task, checkout: defined(task.attachmentRoot) };
   if (
-    (await git(task, signal, "symbolic-ref", "HEAD")) !== `refs/heads/factory/${task.id}` ||
-    (await git(task, signal, "status", "--porcelain", "--", ".", ":(exclude).factory"))
+    (task.checkout && (await git(repo, signal, "symbolic-ref", "HEAD")) !== `refs/heads/factory/${task.id}`) ||
+    (await git(repo, signal, "status", "--porcelain", "--untracked-files=all", "--", ".", ":(exclude).factory"))
   )
-    throw Error(`Expected a clean checkout of factory/${task.id}. Commit locally and repeat both reviews.`);
-  return sha.parse(await git(task, signal, "rev-parse", "--verify", "HEAD"));
+    throw Error(
+      `Expected a clean checkout${task.checkout ? ` of factory/${task.id}` : ""}. Commit locally and repeat both reviews.`,
+    );
+  return sha.parse(await git(repo, signal, "rev-parse", "--verify", "HEAD"));
 }
 
 class ClosedPr extends Error {}
@@ -136,7 +139,16 @@ export async function previewPublication(
   const { base, title, body } = prProposal(task, batch, true);
   const reviews = steps.filter((s) => s.reviewRole === "review");
   const revision = reviews[0]?.reviewSha;
-  if (!revision || reviews.length !== 2 || reviews.some((s) => s.status !== "done" || s.reviewSha !== revision))
+  if (
+    !revision ||
+    reviews.length !== 2 ||
+    reviews.some(
+      (s) =>
+        s.status !== "done" ||
+        s.reviewSha !== revision ||
+        (s.reviewRoutes && !s.roundFindings?.every((f) => !f.outcome)),
+    )
+  )
     throw Error("Both reviewers must complete on the same clean revision");
   const { live, remote } = await inspect(task, base, revision, signal);
   if (

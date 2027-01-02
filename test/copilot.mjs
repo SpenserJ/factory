@@ -334,7 +334,12 @@ export async function simulate(cwd, args, input, output, id, signal) {
         writeFileSync(`${dir}/DRAFT.json`, readFileSync("draft"));
       if (/^\/pr(\s|$)/.test(assignment) && existsSync("pr-draft"))
         writeFileSync(`${dir}/DRAFT.json`, readFileSync("pr-draft", "utf8").replace("TASK_ID", contract.split("/")[2]));
-      if (existsSync("dev-reviews") && ["/my-code-review", "/code-review"].includes(assignment)) {
+      if (mcp.tools[0].inputSchema.properties.fields) {
+        const file = `fields-${dir.split("/").at(-1)}`;
+        while (!existsSync(file)) await wait(25);
+        report = { fields: JSON.parse(readFileSync(file, "utf8")) };
+        unlinkSync(file);
+      } else if (existsSync("dev-reviews") && ["/my-code-review", "/code-review"].includes(assignment)) {
         const name = assignment.slice(1);
         while (!existsSync(name)) await wait(25);
         writeFileSync(`${dir}/FINDINGS.json`, readFileSync(name));

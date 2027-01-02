@@ -110,6 +110,14 @@ export function preview(run: Run, destination: string) {
   else if (barrier)
     error = `Cannot cross Gate ${barrier.mergeGate ?? barrier.label}. Decide it first or return to a preceding Step.`;
   else if (gated) error = `Decide the Gate for ${gated.name} first or move to ${gated.name} to prepare it.`;
+  else if (
+    skipped.some(
+      (s) =>
+        s.reviewRoutes ||
+        (s.reviewReturn && run.routing?.returns[s.reviewReturn - 1]?.work?.some((w) => w.destination === s.name)),
+    )
+  )
+    error = "Finish the assigned changes and both routed reviews before moving ahead.";
   else if (step.reviewRole === "address" && steps.some((s) => s.reviewRole === "review" && s.status !== "done"))
     error = "Move to the review pair first. Both reviews must finish before address-review.";
   return {

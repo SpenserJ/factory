@@ -106,7 +106,7 @@ Only Steps with routes discover `request_return`, and not while revising or post
 
 Use `complete_step` with `done` to continue forward or `failed` if the test runner itself crashes. Unknown outcomes and incomplete requests are correctable errors, not returns. Keep routing separate from Drafts, posting and Findings. `revision` is a string identifying what the agent inspected, not a verified Git SHA or authorization to publish.
 
-This example now runs `implement`, `check`, then `inspect`. The factory records the request separately from the Handoff and delivers the evidence to `implement`. Old Handoffs from `implement` onward become history. Files, commits and external writes stay in place. A return across a review pair runs both reviews again. A return across a publishing Gate requires a new decision, not a replay of an earlier approval.
+This example now runs `implement`, `check`, then `inspect`. The factory records the request separately from the Handoff and delivers the evidence to `implement`. Old Handoffs from `implement` onward become history. Files, commits and external writes stay in place. A return across a review pair runs another review round. A return across a publishing Gate requires a new decision, not a replay of an earlier approval.
 
 First visits start normally. On the way forward each revisited Step resumes **its own** Session unless it sets `onRevisit: "fresh"`. A failed resume stops the Run. **Retry** tries that Session again; **Start fresh** explicitly starts another with permitted history and the same addressed feedback. A manual rewind keeps the routed evidence for its destination and honors the human's Session choice. `skipHandoffs` and reviewer isolation still apply.
 
@@ -139,6 +139,32 @@ On partial failure, check GitHub before marking an item missing or confirming it
 
 ## Independent dev reviews
 
+### Routed review rounds
+
+To send required changes back to their owners, replace the example's parallel group and `address-review` immediately after `implement` with this group:
+
+```json
+{
+  "kind": "parallel",
+  "returnLimit": 3,
+  "routes": { "changes": { "target": "implement", "description": "Fix the defect or explain why the finding does not apply." } },
+  "steps": [
+    { "kind": "step", "name": "my-code-review", "prompt": "/my-code-review" },
+    { "kind": "step", "name": "code-review", "prompt": "/code-review" }
+  ]
+}
+```
+
+Commit locally first. The daemon checks the clean primary revision before and after both reviews. Reviewers submit `complete_step` with `fields.findings` instead of files. Use the dev Finding format below plus an optional `outcome` from the group routes. Omit it for advice, regardless of rank. An empty array clears the review. Retry failed reviews before routing. All blockers cost one return from `parallel.<one-based item position>` to the earliest requested serial Step. Each owner gets its assigned work in forward order and answers every ID in `fields.responses`, for example `[{"id":"code-review:F1","action":"reject","reason":"The caller already rejects empty input."}]`. Use `accept` for fixes.
+
+Each reviewer resumes its own Session by default. Even with `onRevisit: "fresh"`, it receives its own prior findings, targeted responses and the Git comparison from its last completed revision. Unavailable or unrelated history calls for a full current review. A disputed blocker always needs another decision. Clearance can be reused only for identical revisions and unchanged review inputs. Inspect each visit and revision in the dashboard or `factory show`.
+
+### Configurable Handoff fields
+
+Any Step can declare a `handoff` map, for example `"handoff": {"checks":{"type":"array","items":{"type":"string","enum":["unit","integration"]}}}`. The factory adds the declared fields to `complete_step`, validates them on `done` and stores them under `fields` in Handoff frontmatter. They are optional on failure or blockage. The supported JSON Schema subset accepts `string` (optional `enum`), `number`, `boolean`, `array` with `items`, and `object` with `properties`. All declared properties are required, objects are closed, and each field can have a `description`. The factory reserves top-level `findings` and `responses`.
+
+### Legacy reviews without routes
+
 To opt in, use the Step names and order above. Both review Sessions receive the Brief, issue inputs and instructions to inspect the full working tree diff from kickoff (or from the merge-base with the base branch once newer base commits are integrated), without earlier Handoffs or each other's results. Each must return a `done` Handoff and a valid `FINDINGS.json` array (empty if clean). Dev Findings use the Peer review fields without `draftComment`. Retry preserves a successful review and reruns unsuccessful reviewers. If one reviewer failed and the other blocked, Retry also clears the blocker. If both blocked, Clear restarts both. Resolve all displayed blockers first. If the code changed, restart the review pair together.
 
 The factory's `address-review` skill reads all three Handoffs and both Findings files, applies accepted fixes and asks only when uncertain. Its Handoff must include a reason for every Finding under `## Decisions and why`, for example `- code-review:F1 reject: Already covered by the existing guard.` Use `accept` for applied changes. No Findings Gate is needed.
@@ -153,7 +179,7 @@ The URL appears in the posting Handoff's `produced` list and as `prUrl` in `fact
 
 ### Publish reviewed commits on manual revisits
 
-To opt in after the independent dev reviews and `address-review`, use this pair instead of a generic Posting Gate. In this Run, only the daemon may push or publish the Produced PR, including after a Reaction ([ADR-0005](docs/adr/0005-gate-reviewed-publication.md)).
+To opt in after routed reviews or legacy `address-review`, use this pair instead of a generic Posting Gate. In this Run, only the daemon may push or publish the Produced PR, including after a Reaction ([ADR-0005](docs/adr/0005-gate-reviewed-publication.md)).
 
 ```json
 [
@@ -584,7 +610,7 @@ The explicit or default `key` can include at most one `pr` parameter, which must
 Use `{{.name}}` for params and Pipeline `vars`, and `{{template "name" .}}` for shared top-level `snippets`. Repos are strings. A Pipeline declares a goal in `brief` and an ordered `items` list:
 
 - `step`: `name` (unique even ignoring case), `prompt`, optional `model` and `skipHandoffs` naming earlier Steps with their exact spelling.
-- `parallel`: `steps` containing two or more Steps.
+- `parallel`: `steps` containing two or more Steps. The supported dev review pair can declare group `routes` with a positive `returnLimit` instead of using `address-review`.
 - `gate`: `name`, optional `action` of `merge`, `findings` or `submit-review`.
 - `wait`: `condition` of `map-clear`, `issue-unblocked`, `merged`, `ci-passing` or `ready-to-merge`. PR conditions accept a `pr` reference. `merged` and `ready-to-merge` run reactions. Each declares an `event` (`ci-failed` or `review-feedback`), exactly one of `step`, `target` or `triage`, and optional nonnegative integer `debounce` in seconds. `target` and `triage` require a positive integer `returnLimit` on the event.
 
