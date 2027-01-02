@@ -315,6 +315,8 @@ for (const skip of [false, true])
       [["comment:1", "Clarified in the description."]],
     );
     assert.deepEqual(writes(), [...expected, "push", "PATCH title"]);
+    await page.getByLabel("Reply Markdown for comment:1").first().waitFor();
+    assert.equal(await page.getByRole("alert").filter({ hasText: "Reply not sent for comment:1" }).count(), 0);
     await page.getByRole("button", { name: "Approve (1)" }).click();
     await waitFor(async () => assert.ok((await settled()).poll), { timeout: 10000 });
     assert.deepEqual(writes(), [...expected, "push", "PATCH title", "body=Clarified in the description."]);

@@ -225,6 +225,42 @@ test("Task detail previews a move during a Question and hides recovery after suc
   expect(screen.queryByRole("button", { name: "Restart Step" })).toBeNull();
 });
 
+test("fresh reply-only approval hides only the matching PR and feedback ID halt", async () => {
+  const pr = "example/app#12";
+  const item = { id: "comment:1", requests: [], replyHalt: "Verify the PR is open." };
+  await queue([
+    {
+      ...running,
+      status: "gate",
+      hold: { kind: "wait", label: "merged", pr },
+      routing: {
+        feedback: [
+          { pr, items: [item, { ...item, id: "comment:2" }] },
+          { pr: "example/app#13", items: [item] },
+        ],
+      },
+      batch: {
+        replies: true,
+        phase: "preview",
+        posted: [],
+        items: [
+          {
+            id: item.id,
+            include: true,
+            target: { kind: "github-pr-comment", locator: pr },
+            content: "No change needed.",
+            why: "Disagree",
+          },
+        ],
+      },
+    },
+  ]);
+  expect(await screen.findByLabelText("Reply Markdown for comment:1")).toBeDefined();
+  expect(screen.queryByText(/Reply not sent for comment:1 on example\/app#12/)).toBeNull();
+  expect(screen.getByText(/Reply not sent for comment:2 on example\/app#12/)).toBeDefined();
+  expect(screen.getByText(/Reply not sent for comment:1 on example\/app#13/)).toBeDefined();
+});
+
 test("an exhausted Step offers one extra visit and shows the other Step's remaining returns", async () => {
   const pending = {
     source: "monitor",

@@ -251,9 +251,10 @@ function Card({
   const quick = item.group === "Quick";
   const step = requestStep(item);
   const cause = current?.error || run?.error || handoffSummary(current?.handoff, "openItems");
+  const offered = gate?.replies && gate.phase === "preview" ? new Set(gate.items.map(({ id }) => id)) : undefined;
   const haltedReplies = run?.routing?.feedback?.flatMap(({ pr, items }) =>
     items
-      .filter((item) => item.replyHalt)
+      .filter((item) => item.replyHalt && !(pr === run.hold?.pr && offered?.has(item.id)))
       .map(({ id, replyHalt }) => (
         <p role="alert" key={`${pr}:${id}`}>
           Reply not sent for {id} on {pr}: {replyHalt}
