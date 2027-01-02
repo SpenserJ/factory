@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "vitest";
 import { setTimeout as wait } from "node:timers/promises";
 import type { Run } from "../shared/index.ts";
+import { prepareReview } from "../daemon/reviews.ts";
 import { dev, fixture } from "./fixture.ts";
 import { defined } from "../shared/defined.ts";
 import { waitFor } from "./wait-for.ts";
@@ -142,7 +143,20 @@ test("an unavailable baseline falls back to full review for both reviewers", asy
   submit("my-code-review", { findings: [] });
   submit("code-review", { findings: [] });
   const result = await until((r) => r.status === "done");
-  for (const s of result.steps.slice(2)) assert.match(s.prompt, /full current diff/);
+  for (const s of result.steps.slice(2)) assert.match(s.prompt, /Review the full current diff/);
+});
+
+test("a failed Git launch requires full review unless the run was cancelled", async (t) => {
+  const { until, submit, cwd } = await round(t);
+  submit("my-code-review", { findings: [blocker] });
+  submit("code-review", { findings: [] });
+  const run = await until((r) => r.step === "implement" && !!r.visit);
+  const reviewer = defined(run.steps[2]);
+  const kickoff = { ...run, brief: run.inputs.brief, attachmentRoot: join(cwd, "missing") };
+  const step = { ...reviewer, status: "pending" as const, reviewSha: run.startingSha, prompt: "" };
+  await prepareReview(step, run.steps, kickoff, new AbortController().signal);
+  assert.match(step.prompt, /Review the full current diff/);
+  await assert.rejects(prepareReview(step, run.steps, kickoff, AbortSignal.abort()), { name: "AbortError" });
 });
 
 test("a dirty correction cannot borrow the cleared reviewer's unchanged HEAD", async (t) => {

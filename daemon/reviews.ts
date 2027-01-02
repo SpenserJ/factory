@@ -47,10 +47,9 @@ async function comparable(cwd: string, baseline: string, sha: string, signal: Ab
   try {
     await promisify(execFile)("git", ["merge-base", "--is-ancestor", baseline, sha], { cwd, signal, timeout: 30000 });
     return true;
-  } catch (error) {
+  } catch {
     signal.throwIfAborted();
-    if (error instanceof Error && "code" in error && (error.code === 1 || error.code === 128)) return false;
-    throw error;
+    return false;
   }
 }
 
