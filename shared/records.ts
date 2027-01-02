@@ -63,12 +63,11 @@ export const scheduled = activationFields.extend({ scheduledAt: z.int() });
 export type Activation =
   (z.infer<typeof activation> & { scheduledAt?: never }) | (z.infer<typeof scheduled> & { sourceRun?: never });
 const status = z.enum(["running", "waiting", "done", "blocked", "failed", "cancelled", "gate", "wait"]);
-export const returnDetails = z.object({ reason: text, revision: text, evidence: text });
+export const returnDetails = z.strictObject({ outcome: text, reason: text, revision: text, evidence: text });
 const returnRequest = z.strictObject({
   ...returnDetails.shape,
   source: z.string(),
   destination: z.string(),
-  outcome: z.string(),
   guidance: z.string().optional(),
 });
 const attempt = z.strictObject({
@@ -93,7 +92,27 @@ const attempt = z.strictObject({
   selections: selections.optional(),
 });
 const runStep = attempt.extend({
-  routes: routes.optional(),
+  routes: z
+    .preprocess((value) => {
+      if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+      return Object.fromEntries(
+        Object.entries(value).map(([outcome, route]) => [
+          outcome,
+          typeof route === "string" ? { target: route, description: `Request ${outcome}.` } : route,
+        ]),
+      );
+    }, routes)
+    .optional(),
+  accepted: z
+    .strictObject({
+      status: z.enum(["done", "blocked", "failed"]),
+      handoff: z.string(),
+      batch: batch.optional(),
+      findings: findings.optional(),
+      returnRequest: returnDetails.optional(),
+      prUrl: z.url().optional(),
+    })
+    .optional(),
   onRevisit: z.enum(["resume", "fresh"]).optional(),
   review: z.boolean().optional(),
   draftReview: z.boolean().optional(),

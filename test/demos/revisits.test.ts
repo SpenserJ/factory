@@ -14,21 +14,43 @@ async function setup(t: TestContext, resume: boolean, monitor = false) {
       ...dev,
       items: [
         ...dev.items,
-        { kind: "step", name: "check", prompt: "/check", routes: { changes: "implement" }, returnLimit: 3 },
-        { kind: "step", name: "monitor", prompt: "/monitor", routes: { retest: "check" }, returnLimit: 1 },
+        {
+          kind: "step",
+          name: "check",
+          returnLimit: 3,
+          prompt: "/check",
+          routes: { changes: { target: "implement", description: "Fix a reproducible failure." } },
+        },
+        {
+          kind: "step",
+          name: "monitor",
+          returnLimit: 1,
+          prompt: "/monitor",
+          routes: { retest: { target: "check", description: "Repeat verification." } },
+        },
       ],
     },
   });
   put("finish");
   if (resume) put("resume");
-  put("outcome-check", "outcome: changes\nreason: test failed\nrevision: r1\nevidence: fix rounding\n");
+  put(
+    "outcome-check",
+    JSON.stringify({ outcome: "changes", reason: "test failed", revision: "r1", evidence: "fix rounding" }),
+  );
   if (monitor) {
-    put("outcome-monitor", "outcome: retest\nreason: missing assertion\nrevision: r2\nevidence: check totals\n");
-    put("outcome-monitor.next", "outcome: retest\nreason: missing assertion\nrevision: r2\nevidence: check totals\n");
+    put("outcome-monitor", retest);
+    put("outcome-monitor.next", retest);
   }
   const { id } = JSON.parse((await cli("queue", "dev", "app#1", "--workspace", workspace)).stdout);
   return { cli, put, show: () => read("show", id) };
 }
+
+const retest = JSON.stringify({
+  outcome: "retest",
+  reason: "missing assertion",
+  revision: "r2",
+  evidence: "check totals",
+});
 
 test("grant one extra visit and inspect its history", async (t) => {
   const { cli, put, show } = await setup(t, true, true);
@@ -40,7 +62,7 @@ test("grant one extra visit and inspect its history", async (t) => {
   assert.equal((await show()).routing.bySource.monitor.remaining, 0);
   await dialog.getByText("check: 2 of 3 automatic returns left").first().waitFor();
   await shot("limit");
-  put("outcome-monitor", "outcome: retest\nreason: missing assertion\nrevision: r2\nevidence: check totals\n");
+  put("outcome-monitor", retest);
   await dialog.getByLabel("Optional guidance").fill("use cents");
   await click(dialog.getByRole("button", { name: "Allow one extra visit" }));
   await t.waitFor(async () => assert.equal((await show()).routing.returns.length, 3), { timeout: 10000 });

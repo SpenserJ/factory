@@ -18,7 +18,8 @@ import { checkPulls } from "./workspace.ts";
 import { home, host, loadConfig, origin, port, tokenPath } from "@factory/shared/local";
 import { cancelled, show } from "./run.ts";
 import { createGates } from "./gates.ts";
-import { createTasks, failedMove, replace } from "./tasks.ts";
+import { createTasks, failedMove } from "./tasks.ts";
+import { replace } from "./replace.ts";
 import { createTriggers } from "./triggers.ts";
 import { readSource, ReviewHeadChanged, reviewHunks, taskContext } from "./sources.ts";
 

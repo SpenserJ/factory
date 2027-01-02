@@ -7,7 +7,9 @@ const name = z
   .string()
   .regex(/^[a-zA-Z][\w-]*$/)
   .refine((s) => !(s in Object.prototype));
-export const routes = z.record(name, name).refine((map) => Object.keys(map).length > 0, "Expected routes");
+export const routes = z
+  .record(name, z.strictObject({ target: name, description: text }))
+  .refine((map) => Object.keys(map).length > 0, "Expected routes");
 const step = z.strictObject({
   kind: z.literal("step"),
   name,
@@ -213,7 +215,7 @@ export function parseConfig(raw: unknown) {
         if (s.routes) {
           if (item.kind !== "step") throw Error(`${id}: only serial Steps can declare routes`);
           if (!s.returnLimit) throw Error(`${id}: ${s.name} routes require a positive returnLimit`);
-          for (const destination of Object.values(s.routes))
+          for (const { target: destination } of Object.values(s.routes))
             if (!serial.has(destination)) throw Error(`${id}: not an earlier serial Step: ${destination}`);
         }
         s.model ??= config.defaultModel;

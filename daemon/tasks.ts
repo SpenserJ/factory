@@ -1,14 +1,5 @@
 import { randomUUID } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -39,6 +30,7 @@ import { collectFailures, dispatch, enqueue, inspectPr, mergeState, squash, watc
 import { MissingPullInputsError } from "./run-inputs.ts";
 import { collectFeedback, discussion } from "./feedback.ts";
 import { move, route } from "./recovery.ts";
+import { replace } from "./replace.ts";
 
 const file = join(home, "paused.json");
 
@@ -55,12 +47,6 @@ export function failedMove(run: Run, error: unknown) {
 
 function contains(root: string, path?: string) {
   return path === root || path?.startsWith(`${root}/`);
-}
-
-export function replace(path: string, body: string) {
-  const tmp = `${path}.${randomUUID()}`;
-  writeFileSync(tmp, body, { mode: 0o600, flag: "wx" });
-  renameSync(tmp, path);
 }
 
 export function createTasks(
@@ -701,14 +687,23 @@ export function createTasks(
         continue;
       }
       if (!run.updatedAt) stamp(run, Math.floor(statSync(path).mtimeMs));
-      if (run.status === "running" || (run.status === "waiting" && run.batch?.phase !== "preview"))
+      if (
+        (run.status === "running" || (run.status === "waiting" && run.batch?.phase !== "preview")) &&
+        !run.steps.some((s) => s.accepted)
+      )
         saveRun(failed(run, "Daemon restarted during Step"));
       else remember(run);
     }
     records = existsSync(file)
       ? paused.parse(JSON.parse(readFileSync(file, "utf8"))).filter((r) => r.number > (runs.get(r.id)?.number ?? 0))
       : [];
-    for (const run of runs.values()) watch(run);
+    for (const run of runs.values()) {
+      if ((run.status === "running" || run.status === "waiting") && run.steps.some((s) => s.accepted)) {
+        void kickoff(run, run.workspace, undefined, true).catch((error) =>
+          saveRun(failed(run, `Cannot restore completion: ${error}`)),
+        );
+      } else watch(run);
+    }
   }
 
   function allRuns() {

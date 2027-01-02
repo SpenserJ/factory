@@ -2,21 +2,37 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { parseConfig, type Run } from "../shared/index.ts";
+import { parseConfig, restoreRun, type Run } from "../shared/index.ts";
 import { browserContext } from "./browser.ts";
 import { dev, fixture } from "./fixture.ts";
 
-const check = { kind: "step", name: "check", prompt: "/check", routes: { changes: "implement" }, returnLimit: 1 };
+const check = {
+  kind: "step",
+  name: "check",
+  returnLimit: 1,
+  prompt: "/check",
+  routes: { changes: { target: "implement", description: "Fix a reproducible failure." } },
+};
 const monitor = {
   kind: "step",
   name: "monitor",
   prompt: "/monitor",
-  routes: { changes: "implement", retest: "check" },
+  routes: { ...check.routes, retest: { target: "check", description: "Repeat verification." } },
   returnLimit: 1,
 };
 const pipeline = { ...dev, items: [...dev.items, check, monitor] };
-const feedback = "outcome: changes\nreason: test failed\nrevision: r1\nevidence: fix rounding\n";
-const retest = "outcome: retest\nreason: missing assertion\nrevision: r2\nevidence: check totals\n";
+const feedback = JSON.stringify({
+  outcome: "changes",
+  reason: "test failed",
+  revision: "r1",
+  evidence: "fix rounding",
+});
+const retest = JSON.stringify({
+  outcome: "retest",
+  reason: "missing assertion",
+  revision: "r2",
+  evidence: "check totals",
+});
 const reviewers = ["my-code-review", "code-review"].map((name) => ({ kind: "step", name, prompt: `/${name}` }));
 
 test("each routed Step requires its own positive limit and earlier serial destinations", () => {
@@ -27,9 +43,15 @@ test("each routed Step requires its own positive limit and earlier serial destin
       () => parse({ ...pipeline, returnLimit: 5, items: [...dev.items, check, { ...monitor, returnLimit }] }),
       /returnLimit/,
     );
-  for (const changes of ["unknown", "check", "monitor"])
+  for (const changes of ["implement", { target: "implement" }, { target: "implement", description: " " }])
+    assert.throws(() => parse({ ...pipeline, items: [...dev.items, { ...check, routes: { changes } }] }));
+  for (const target of ["unknown", "check", "monitor"])
     assert.throws(
-      () => parse({ ...pipeline, items: [...dev.items, { ...check, routes: { changes } }, monitor] }),
+      () =>
+        parse({
+          ...pipeline,
+          items: [...dev.items, { ...check, routes: { changes: { target, description: "Fix" } } }, monitor],
+        }),
       /earlier serial/,
     );
   assert.throws(() => parse({ ...pipeline, items: [...dev.items, ...dev.items, check] }), /duplicate Step/);
@@ -38,7 +60,15 @@ test("each routed Step requires its own positive limit and earlier serial destin
   for (const item of [reaction, { ...parallel, steps: reviewers.map((step) => ({ ...step, routes: check.routes })) }])
     assert.throws(() => parse({ ...pipeline, items: [...dev.items, item] }), /only serial Steps/);
   assert.throws(
-    () => parse({ ...pipeline, items: [...dev.items, parallel, { ...check, routes: { changes: "code-review" } }] }),
+    () =>
+      parse({
+        ...pipeline,
+        items: [
+          ...dev.items,
+          parallel,
+          { ...check, routes: { changes: { target: "code-review", description: "Fix" } } },
+        ],
+      }),
     /earlier serial/,
   );
 });
@@ -112,11 +142,13 @@ test("a later monitor returns through independent reviews and requires another p
 });
 
 test("return replays each Step in its own Session, with fresh opt-out and normal first use", async (t) => {
-  const { put, queue } = setup(t, {
+  const { put, queue, workspace, home } = setup(t, {
     ...pipeline,
     items: [...dev.items, { kind: "step", name: "lint", prompt: "/lint", onRevisit: "fresh" }, check, monitor],
   });
-  put("resume");
+  put("native-resume");
+  const evidence = "1. totals.test.ts:42 failed.\n2. totals.ts:18 rounds after summing.";
+  put("outcome-check", JSON.stringify({ ...JSON.parse(feedback), reason: "Fix rounding", evidence }));
   const { until } = await queue();
   const run = await until("done");
   const [implement, lint, review, final] = run.steps;
@@ -124,11 +156,53 @@ test("return replays each Step in its own Session, with fresh opt-out and normal
   assert.equal(review!.sessionId, review!.attempts[0]!.sessionId);
   assert.notEqual(lint!.sessionId, lint!.attempts[0]!.sessionId);
   assert.match(implement!.prompt, /Brief: Fix/);
-  assert.match(implement!.prompt, /fix rounding/);
-  assert.doesNotMatch(lint!.prompt, /fix rounding/);
+  assert.equal(run.routing?.returns[0]?.evidence, evidence);
+  assert.ok(review!.attempts[0]!.handoff?.includes(evidence));
+  assert.match(implement!.prompt, /Fix rounding.*totals.test.ts:42.*totals.ts:18/s);
+  assert.doesNotMatch(lint!.prompt, /Fix rounding|totals\.ts:18/);
   assert.equal(final!.attempts.length, 0);
   assert.equal(run.routing!.bySource.check?.remaining, 0);
   assert.equal(run.routing!.bySource.monitor?.remaining, 1);
+  const tools = (folder: string, name: string) =>
+    JSON.parse(readFileSync(join(workspace, folder, name, "HANDOFF.md.received"), "utf8")).tools;
+  assert.equal(tools(implement!.folder, "implement").length, 1);
+  for (const folder of [review!.folder, review!.attempts[0]!.folder!]) {
+    const tool = tools(folder, "check")[1];
+    assert.match(tool.description, /one reason.*several observations.*Markdown list/i);
+    assert.deepEqual(tool.inputSchema.properties.outcome.oneOf, [
+      { const: "changes", description: "Fix a reproducible failure." },
+    ]);
+    assert.doesNotMatch(JSON.stringify(tool), /implement/);
+  }
+  const saved = JSON.parse(readFileSync(join(home, "runs", `${run.runId}.json`), "utf8"));
+  saved.progress.steps[2].routes = { changes: "implement" };
+  assert.equal(restoreRun(JSON.stringify(saved))?.steps[2]?.routes?.changes?.target, "implement");
+});
+
+for (const file of ["DRAFT.json", "FINDINGS.json"])
+  test(`a return cannot include ${file}`, async (t) => {
+    const { put, queue } = setup(t);
+    put("return-file", file);
+    const { until } = await queue();
+    const failed = await until("failed");
+    assert.match(failed.error!, /A return cannot include/);
+    assert.equal(failed.routing?.bySource.check?.remaining, 1);
+  });
+
+test("an acknowledged return survives interruption before end_turn and charges once", async (t) => {
+  const { put, queue, workspace, cli } = setup(t);
+  put("resume");
+  put("finish", "duplicates");
+  put("hold-return");
+  const { until } = await queue();
+  await t.waitFor(() => assert.ok(existsSync(join(workspace, "accepted"))));
+  await cli("stop");
+  unlinkSync(join(workspace, "hold-return"));
+  const run = await until("done");
+  assert.equal(run.routing?.returns.length, 1);
+  assert.equal(run.routing?.bySource.check?.remaining, 0);
+  assert.equal(run.routing?.returns[0]?.evidence, "fix rounding");
+  assert.equal(run.steps[1]?.attempts.length, 1);
 });
 
 test("a failed return kickoff has its own output and can retry without spending another return", async (t) => {
@@ -182,25 +256,25 @@ for (const fresh of [false, true]) {
   });
 }
 
-test("undeclared outcomes pause and failed execution never routes", async (t) => {
+test("undeclared outcomes exhaust repairs and failed execution never routes", async (t) => {
   const { queue, put, cli } = setup(t);
-  put("outcome-check", "outcome: typo\n");
+  put("outcome-check", feedback.replace("changes", "typo"));
   const { until, id } = await queue();
-  const blocked = await until("blocked");
+  const blocked = await until("failed");
   assert.match(blocked.error!, /Undeclared outcome/);
   put("finish", "failed");
   put("outcome-check", feedback);
-  await cli("clear", id);
+  await cli("retry", id);
   assert.equal((await until("failed")).routing!.bySource.check?.remaining, 1);
 });
 
 test("a manual rewind keeps addressed evidence after a later invalid revision", async (t) => {
   const { queue, put, request } = setup(t);
   put("resume");
-  put("outcome-monitor", retest.replace("r2", "42"));
+  put("outcome-monitor", retest.replace('"r2"', "42"));
   const { until, id } = await queue();
-  const paused = await until("blocked");
-  assert.match(paused.error!, /YAML strings for revision\. Quote numeric labels/);
+  const paused = await until("failed");
+  assert.match(paused.error!, /revision/);
   await request("POST", `/recover/${id}`, {
     action: "move",
     runId: paused.runId,
@@ -223,10 +297,10 @@ test("a manual rewind keeps addressed evidence after a later invalid revision", 
 test("a manual rewind preserves the remaining allowance and configured route", async (t) => {
   const { queue, put, request } = setup(t);
   put("resume");
-  put("outcome-check", "outcome: changes\nreason: incomplete\n");
+  put("outcome-check", JSON.stringify({ outcome: "changes", reason: "incomplete" }));
   const { until, id } = await queue();
-  const paused = await until("blocked");
-  assert.match(paused.error!, /revision and evidence/);
+  const paused = await until("failed");
+  assert.match(paused.error!, /revision.*evidence/s);
   put("outcome-check", feedback);
   await request("POST", `/recover/${id}`, {
     action: "move",
