@@ -26,6 +26,8 @@ type Plan = Pick<
   | "review"
   | "draftReview"
   | "reviewRole"
+  | "reviewRoutes"
+  | "handoffFields"
   | "routes"
   | "onRevisit"
 >[];

@@ -51,6 +51,12 @@ _Avoid_: stage, phase, job
 A Step's closing record of its outcome, what it produced, and the decisions it made and why. A skipped Step has no Handoff; revisiting a Step makes its previous Handoff and those of later Steps historical rather than current.
 _Avoid_: notes, summary, handover
 
+**Review round**:
+The independent reviews of one revision that together determine whether the Run can advance or must return for changes.
+
+**Clearance**:
+One reviewer's conclusion that no required changes remain for a particular revision and set of review inputs. Advisory findings do not prevent clearance.
+
 **Session**:
 One agent conversation the factory starts and watches.
 _Avoid_: chat, run (a Run is a Task's pass through a Pipeline)

@@ -1,7 +1,8 @@
 export { defined } from "./defined.ts";
+export { fieldShape } from "./fields.ts";
 export { handoffSummary, parseHandoff } from "./handoff.ts";
 export { sourcePath, type Source, type SourceText, type TaskContext } from "./sources.ts";
-export { parseConfig, resolveRequest, triggerRequest, reactionEvent } from "./pipelines.ts";
+export { parallelSourcePrefix, parseConfig, resolveRequest, triggerRequest, reactionEvent } from "./pipelines.ts";
 export {
   checkable,
   destinations,
@@ -20,6 +21,8 @@ export {
 } from "./recovery.ts";
 export {
   devFindings,
+  roundFindings,
+  responses,
   findings,
   placement,
   reviewDecision,

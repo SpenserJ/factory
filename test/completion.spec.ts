@@ -1,6 +1,58 @@
 import { assert, expect, test } from "vitest";
-import { bindCompletion, completionTools } from "../daemon/completion.ts";
+import { bindCompletion, completionTools, render } from "../daemon/completion.ts";
 import { defined } from "../shared/defined.ts";
+
+test("configured Handoff fields constrain done and render nested data without changing failure reports", async () => {
+  const step = {
+    name: "inspect",
+    attempts: [],
+    folder: "",
+    log: "",
+    prompt: "",
+    originalPrompt: "",
+    status: "running",
+    handoffFields: {
+      checks: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            result: { type: "string", enum: ["pass", "fail"], description: "Test outcome" },
+            count: { type: "number" },
+            verified: { type: "boolean" },
+          },
+        },
+      },
+    },
+  } satisfies Parameters<typeof completionTools>[0];
+  const accepted: string[] = [];
+  const bind = () =>
+    completionTools(step, async (submission) => {
+      accepted.push(render(submission));
+    });
+  const tools = bind();
+  const submit = (fields?: unknown, status = "done") =>
+    (status === "done" ? tools : bind()).call(
+      {
+        name: "complete_step",
+        arguments: { status, produced: [], decisions: "Checked", openItems: "None", fields },
+      },
+      () => {},
+    );
+  const check = { result: "pass", count: 2, verified: true };
+  expect(JSON.stringify(tools.tools)).toContain("Test outcome");
+  for (const invalid of [
+    undefined,
+    { checks: [{ ...check, result: "maybe" }] },
+    { checks: [{ ...check, extra: true }] },
+    { checks: [{ ...check, count: "2" }] },
+  ])
+    expect((await submit(invalid)).isError).toBe(true);
+  expect(accepted).toEqual([]);
+  expect((await submit({ checks: [check] })).isError).toBeFalsy();
+  expect(accepted[0]).toMatch(/fields:\s+checks:\s+- result: pass/);
+  expect((await submit(undefined, "failed")).isError).toBeFalsy();
+});
 
 test("a reused Session cannot submit with its superseded binding", async ({ signal, onTestFinished }) => {
   const accepted: string[] = [];

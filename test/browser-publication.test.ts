@@ -12,7 +12,7 @@ const video = "https://example.org/demo.mp4";
 const asset = "https://github.com/user-attachments/assets/12345678-1234-1234-1234-123456789012";
 const clip = "![pr-media/clip.webm]()";
 
-async function setup(t: TestContext, approval?: string) {
+async function setup(t: TestContext, approval?: string, routed = false) {
   const { adopt, cli, configure, home, read, request, env } = fixture(t);
   const { workspace, sha } = adopt();
   const cwd = join(workspace, "example/app");
@@ -104,9 +104,10 @@ if (args.includes("--paginate")) {
         ...dev.items,
         {
           kind: "parallel",
+          ...(routed && { returnLimit: 1, routes: { changes: { target: "implement", description: "Fix defects" } } }),
           steps: ["my-code-review", "code-review"].map((name) => ({ kind: "step", name, prompt: `/${name}` })),
         },
-        { kind: "step", name: "address-review", prompt: "/address-review" },
+        ...(routed ? [] : [{ kind: "step", name: "address-review", prompt: "/address-review" }]),
         { kind: "step", name: "open-pr", prompt: "/pr" },
         { kind: "gate", name: "Publish", action: "own-pr", approval },
         { kind: "step", name: "monitor", prompt: "/review" },
@@ -119,6 +120,10 @@ if (args.includes("--paginate")) {
   writeFileSync(join(home, "branch"), branch);
   const put = (name: string, data: unknown) => writeFileSync(join(workspace, name), JSON.stringify(data));
   put("dev-reviews", true);
+  if (routed) {
+    put("fields-my-code-review", { findings: [] });
+    put("fields-code-review", { findings: [] });
+  }
   put("my-code-review", []);
   put("code-review", []);
   put("findings", []);
@@ -179,6 +184,17 @@ if (args.includes("--paginate")) {
   }
   return { cli, sha, home, id, draft, settled, revisit, writes, pr, approve, git, branch, file };
 }
+
+test("publication previews only the revision cleared by both routed reviewers", async (t) => {
+  const { settled, sha, writes } = await setup(t, undefined, true);
+  const run = await settled();
+  assert.equal(run.batch?.publication?.revision, sha);
+  assert.deepEqual(
+    run.steps.filter((s) => s.reviewRoutes).map((s) => s.reviewSha),
+    [sha, sha],
+  );
+  assert.deepEqual(writes(), []);
+});
 
 test("revisit a reviewed PR to skip, then approve, a missing demo without pushing again", async (t) => {
   const { cli, sha, draft, settled, revisit, writes, pr, home } = await setup(t);

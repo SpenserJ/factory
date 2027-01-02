@@ -3,6 +3,9 @@ import { validateCron } from "./cron.ts";
 import { text } from "./questions.ts";
 import { wayfinderPipelines } from "./wayfinder.ts";
 import { defined } from "./defined.ts";
+import { handoffFields } from "./fields.ts";
+
+export const parallelSourcePrefix = "parallel.";
 
 const name = z
   .string()
@@ -15,6 +18,7 @@ const step = z.strictObject({
   kind: z.literal("step"),
   name,
   prompt: text,
+  handoff: handoffFields.optional(),
   model: text.optional(),
   skipHandoffs: z.array(name).optional(),
   routes: routes.optional(),
@@ -44,7 +48,12 @@ const intervalSeconds = z
   .optional();
 const item = z.discriminatedUnion("kind", [
   step,
-  z.strictObject({ kind: z.literal("parallel"), steps: z.array(step).min(2) }),
+  z.strictObject({
+    kind: z.literal("parallel"),
+    steps: z.array(step).min(2),
+    routes: routes.optional(),
+    returnLimit: z.int().positive().optional(),
+  }),
   z.strictObject({
     kind: z.literal("gate"),
     name,
@@ -175,6 +184,19 @@ export function parseConfig(raw: unknown) {
     for (const [i, item] of p.items.entries()) {
       const previous = p.items[i - 1];
       const next = p.items[i + 1];
+      if (item.kind === "parallel" && (item.routes || item.returnLimit)) {
+        if (!item.routes || !item.returnLimit) throw Error(`${id}: parallel routes require a positive returnLimit`);
+        if (
+          previous?.kind !== "step" ||
+          previous.name !== "implement" ||
+          item.steps.length !== 2 ||
+          !["my-code-review", "code-review"].every((name) => item.steps.some((s) => s.name === name)) ||
+          p.items.some((s) => s.kind === "step" && s.name === "address-review")
+        )
+          throw Error(`${id}: routed dev reviews must follow implement and replace address-review`);
+        for (const { target } of Object.values(item.routes))
+          if (!serial.has(target)) throw Error(`${id}: not an earlier serial Step: ${target}`);
+      }
       if (item.kind === "gate" && item.approval && item.action !== "own-pr")
         throw Error(`${id}: approval requires an own-pr Gate`);
       if (item.kind === "gate" && item.action === "own-pr") {
@@ -183,11 +205,13 @@ export function parseConfig(raw: unknown) {
           targets.length ||
           previous?.kind !== "step" ||
           !earlierItems.some((s) => s.kind === "parallel") ||
-          !earlierItems.some((s) => s.kind === "step" && s.name === "address-review") ||
+          !earlierItems.some(
+            (s) => (s.kind === "step" && s.name === "address-review") || (s.kind === "parallel" && s.routes),
+          ) ||
           earlierItems.some((s) => s.kind === "gate" && s.action === "own-pr")
         )
           throw Error(
-            `${id}: one own-pr Gate may follow a drafting Step after parallel dev reviews and address-review`,
+            `${id}: one own-pr Gate may follow a drafting Step after routed parallel dev reviews or legacy reviews with address-review`,
           );
       }
       if (
@@ -465,15 +489,14 @@ export function resolveRequest(config: Config, pipeline: string, args: string[],
   const index = p.items.findIndex((item) => item.kind === "parallel");
   const group = p.items[index];
   const before = p.items[index - 1];
-  const address = index < 0 ? undefined : p.items[index + 1];
+  const address = index < 0 || (group?.kind === "parallel" && group.routes) ? undefined : p.items[index + 1];
   const reviews =
     group?.kind === "parallel" &&
     group.steps.length === 2 &&
     before?.kind === "step" &&
     before.name === "implement" &&
-    address?.kind === "step" &&
-    address.name === "address-review" &&
-    !address.skipHandoffs?.length &&
+    (group.routes ||
+      (address?.kind === "step" && address.name === "address-review" && !address.skipHandoffs?.length)) &&
     ["my-code-review", "code-review"].every((name) =>
       group.steps.some((s) => s.name === name && render(s.prompt).split(/\s/)[0] === `/${name}`),
     );
@@ -483,8 +506,10 @@ export function resolveRequest(config: Config, pipeline: string, args: string[],
     : p.items.flatMap((item, i) => {
         const next = p.items[i + 1];
         const members = item.kind === "parallel" ? item.steps : item.kind === "step" ? [item] : [];
-        return members.map((s) => ({
+        return members.map(({ handoff, ...s }) => ({
           ...s,
+          handoffFields: handoff,
+          reviewRoutes: item.kind === "parallel" ? item.routes : undefined,
           prompt: render(s.prompt),
           review: next?.kind === "gate" && next.action === "findings" ? true : undefined,
           draftReview: next?.kind === "gate" && next.action === "submit-review" ? true : undefined,
@@ -492,11 +517,13 @@ export function resolveRequest(config: Config, pipeline: string, args: string[],
             item.kind === "parallel" ? ("review" as const) : item === address ? ("address" as const) : undefined,
           skipHandoffs:
             item.kind === "parallel" ? [...new Set(["implement", ...(s.skipHandoffs ?? [])])] : s.skipHandoffs,
-          gate: next?.kind === "gate" ? next.name : undefined,
+          gate: item.kind === "step" && next?.kind === "gate" ? next.name : undefined,
           ownPr: next?.kind === "gate" && next.action === "own-pr" ? (next.approval ?? "every-time") : undefined,
         }));
       });
   const bySource: Record<string, { limit: number; remaining: number }> = {};
+  if (group?.kind === "parallel" && group.returnLimit)
+    bySource[`${parallelSourcePrefix}${index + 1}`] = { limit: group.returnLimit, remaining: group.returnLimit };
   for (const barrier of [hold, ...remainingHolds]) {
     for (const rule of barrier?.reactions ?? []) {
       if ("returnLimit" in rule)

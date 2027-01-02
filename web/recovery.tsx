@@ -350,6 +350,13 @@ export function VisitHistory({ run }: { run: Run }) {
                 <p key={attempt.log}>
                   {attempt.status} · {visit?.continuity ?? attempt.recovery?.mode ?? "initial"} Session{" "}
                   {attempt.sessionId || visit?.resumeId}
+                  {attempt.reviewSha && (
+                    <>
+                      {" "}
+                      · {visit?.continuity === "reused" ? "Reused clearance" : "Review"} at{" "}
+                      <code>{attempt.reviewSha.slice(0, 12)}</code>
+                    </>
+                  )}
                   {feedback && (
                     <>
                       {" "}
