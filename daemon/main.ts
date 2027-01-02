@@ -16,7 +16,7 @@ import {
   type Run,
 } from "@factory/shared";
 import { checkPulls } from "./workspace.ts";
-import { demoBytes } from "./demos.ts";
+import { attachmentBytes } from "./attachments.ts";
 import { home, host, loadConfig, origin, port, tokenPath } from "@factory/shared/local";
 import { cancelled, show } from "./run.ts";
 import { createGates } from "./gates.ts";
@@ -154,21 +154,22 @@ const server = createServer(async (req, res) => {
     }
     if (method === "GET" && url === "/paused") return send(200, tasks.paused());
     if (method === "GET" && url === "/tasks") return send(200, tasks.list());
-    const preview = url.match(/^\/pr-demo\/([^/]+)\/([^/]+)\/(\d+)\/(\d+)$/);
+    const preview = url.match(/^\/attachment\/([^/]+)\/([^/]+)\/(\d+)\/(\d+)\/(\d+)$/);
     if (method === "GET" && preview) {
       const run = tasks.run(defined(preview[1]));
-      const demo = run?.batch?.publication?.demos?.[Number(preview[4])];
+      const attachment = run?.batch?.items[Number(preview[4])]?.attachments?.[Number(preview[5])];
       if (
         !run ||
         run.runId !== preview[2] ||
         run.generation !== Number(preview[3]) ||
-        run.batch?.phase !== "preview" ||
-        !demo
+        !pendingGate(run.batch) ||
+        !attachment
       )
-        return send(409, "Demo preview expired");
-      const bytes = await demoBytes(run, demo);
+        return send(409, "Attachment preview expired");
+      const bytes = await attachmentBytes(run, attachment);
       res.writeHead(200, {
-        "Content-Type": demo.type,
+        "Content-Type": attachment.type,
+        ...(!/^(image|video)\//.test(attachment.type) ? { "Content-Disposition": "attachment" } : {}),
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
         "Content-Security-Policy": "default-src 'none'; sandbox",

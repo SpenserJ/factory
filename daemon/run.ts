@@ -22,6 +22,7 @@ import {
   type RunStep,
 } from "@factory/shared";
 import {
+  approvedItems,
   decide,
   postingPrompt,
   preventReplay,
@@ -32,6 +33,7 @@ import {
   reviewPromptForDraft,
   taskPrReceipt,
 } from "./posts.ts";
+import { postingItem, previewAttachments, uploadApproved } from "./attachments.ts";
 import { checkPulls, PullVerificationError, verifyReviewReceipt, verifyTaskPr } from "./workspace.ts";
 import { runDir } from "@factory/shared/local";
 import { copilot } from "./copilot.ts";
@@ -154,7 +156,8 @@ Only a factory posting Step may publish its approved items. This Run uses the ow
       : `${development}You may push only the Task's own feature branch: factory/${kickoff.id} in ${kickoff.primaryRepo ?? "the primary repository"}, even in an adopted Workspace. Verify the remote and branch first. Never push another ref. If unsure, stop and ask.
 For an explicitly authorized non-posting PR action, also set prUrl in complete_step to the opened or reused PR URL. Never set it for unrelated links or proposed posts.
 `;
-  const contract = rules + outputs;
+  const contract = `${rules}For GitHub Draft bodies and inline comments, mark local attachments with ![pr-media/path.png]() using real paths under the primary checkout's pr-media/ directory. Put videos alone in a paragraph. The daemon uploads selected files after approval and supplies image Markdown, standalone video URLs or document links. Never upload Draft attachments yourself.
+${outputs}`;
   let publicationReceipt = previous?.publicationReceipt;
   let prUrl = last?.primaryRepo === kickoff.primaryRepo ? last?.prUrl : undefined;
   const { hold, remainingHolds }: Pick<Run, "hold" | "remainingHolds"> = progress;
@@ -589,6 +592,12 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
           if (state !== "open") throw Error(`Cannot start reaction: PR ${state}`);
         }
       }
+      if (step.batch?.phase === "posting" && remaining(step.batch).some((item) => item.attachments)) {
+        await uploadApproved(kickoff, step.batch, sessionSignal, () => publish(snapshot(step)));
+        const approved = approvedItems(remaining(step.batch).map(postingItem));
+        step.prompt += approved;
+        step.originalPrompt += approved;
+      }
       const questions = `${directory(step)}/QUESTIONS.json`;
       let message = step.prompt;
       transcript.push({ role: "Prompt", text: message });
@@ -693,6 +702,8 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
       else if (kickoff.wayfinder && batch) validatePlanning(kickoff, batch);
       else if (batch?.items.some(({ target }) => ["github-issue-update", "github-issue-close"].includes(target.kind)))
         throw Error("Issue updates and closure require a Wayfinder ticket");
+      if (!step.ownPr && batch && (batch.phase === "preview" || batch.phase === "revise"))
+        await previewAttachments(kickoff, batch);
       if (batch?.phase === "complete") {
         const produced = [...new Set([...submission.produced, ...batch.posted.map((p) => p.url)])];
         return { status, batch, prUrl: url, handoff: render({ ...submission, produced, posted: batch.posted }) };

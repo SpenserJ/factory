@@ -210,7 +210,7 @@ export function Gate({
           </p>
           <p>
             {publication.mode === "first-time"
-              ? "First time: after confirmation, approval also allows later reviewed pushes and title, description or demo link edits on this exact PR in this Run. New uploads still require approval."
+              ? "First time: after confirmation, approval also allows later reviewed pushes and title, description or attachment link edits on this exact PR in this Run. New uploads still require approval."
               : "Every time: approve only this publication. Future changes require fresh approval."}{" "}
             Skipping grants no permission. Comments, reviews and merges need separate decisions.
           </p>
@@ -272,17 +272,22 @@ export function Gate({
                 <DraftText text={`${publication.live.title}\n\n${publication.live.body}`} />
               </>
             )}
-            {publication?.demos?.map((demo, index) => {
-              const src = `/pr-demo/${id}/${runId}/${generation}/${index}`;
+            {item.attachments?.map((attachment, index) => {
+              const src = `/attachment/${id}/${runId}/${generation}/${batch.items.indexOf(item)}/${index}`;
               return (
-                <figure key={demo.path} className="pr-demo">
+                <figure key={attachment.path} className="attachment">
                   <figcaption>
-                    {demo.url ? "Reuse uploaded file" : "Upload on approval"}: {demo.path}
+                    {!choice.include ? "Excluded" : attachment.url ? "Uploaded" : "Upload on approval"}:{" "}
+                    {attachment.path}
                   </figcaption>
-                  {demo.type.startsWith("video/") ? (
-                    <video controls muted preload="none" aria-label={demo.path} src={src} />
+                  {attachment.type.startsWith("video/") ? (
+                    <video controls muted preload="none" aria-label={attachment.path} src={src} />
+                  ) : attachment.type.startsWith("image/") ? (
+                    <img src={src} alt={attachment.path} />
                   ) : (
-                    <img src={src} alt={demo.path} />
+                    <a href={src} download={attachment.path.split("/").at(-1)}>
+                      Download {attachment.path}
+                    </a>
                   )}
                 </figure>
               );

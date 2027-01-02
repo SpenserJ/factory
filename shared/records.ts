@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { question, text } from "./questions.ts";
-import { batch, demos, livePr, pendingGate } from "./posts.ts";
+import { batch, attachments, livePr, pendingGate } from "./posts.ts";
 import { reaction, reactionEvent, routes, trigger } from "./pipelines.ts";
 import { findings, selections } from "./findings.ts";
 
@@ -156,6 +156,7 @@ const kickoff = request.omit({ error: true }).extend({
   workspace: z.string(),
   startingSha: z.string(),
   checkout: z.string().optional(),
+  attachmentRoot: z.string().optional(),
   previousReviewSha: z.string().optional(),
   brief: z.string(),
   primaryRepo: z.string().optional(),
@@ -169,7 +170,7 @@ const routing = z.strictObject({
 });
 const position = z.strictObject({
   publicationReceipt: livePr
-    .extend({ base: z.string(), revision: z.string(), granted: z.boolean(), demos: demos.optional() })
+    .extend({ base: z.string(), revision: z.string(), granted: z.boolean(), attachments: attachments.optional() })
     .optional(),
   routing: routing.optional(),
   rewindFloor: z.int().nonnegative().optional(),

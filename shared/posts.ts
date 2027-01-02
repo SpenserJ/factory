@@ -75,17 +75,19 @@ export const results = z.object({
   uncertain: z.array(text).default([]),
 });
 export const livePr = z.strictObject({ url: z.url(), title: z.string(), body: z.string() });
-export const demoUrl = z.string().regex(/^https:\/\/github\.com\/user-attachments\/assets\/[\w-]+$/);
-export const demos = z.array(
+export const attachmentUrl = z
+  .string()
+  .regex(/^https:\/\/github\.com\/user-attachments\/(?:assets\/[\w-]+|files\/\d+\/[\w-][\w.-]*)$/);
+export const attachments = z.array(
   z.strictObject({
     path: z.string(),
     digest: z.string(),
     type: z.string(),
-    url: demoUrl.optional(),
+    url: attachmentUrl.optional(),
     uploading: z.boolean().optional(),
   }),
 );
-export type Demo = z.infer<typeof demos>[number];
+export type Attachment = z.infer<typeof attachments>[number];
 export const batch = z.strictObject({
   publication: z
     .strictObject({
@@ -93,7 +95,6 @@ export const batch = z.strictObject({
       revision: z.string(),
       remote: z.string().nullable(),
       live: livePr.optional(),
-      demos: demos.optional(),
       pushing: z.boolean().optional(),
       pushed: z.boolean().optional(),
       writing: z.boolean().optional(),
@@ -102,6 +103,7 @@ export const batch = z.strictObject({
     .optional(),
   items: z.array(
     item.extend({
+      attachments: attachments.optional(),
       target: z.union([splitTarget, target, destination("github-pr-review", githubRef)]),
       title: text.optional(),
       blockedBy: z.array(text).optional(),

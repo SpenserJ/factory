@@ -1,12 +1,13 @@
 import { waitFor } from "./wait-for.ts";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "vitest";
 import { setTimeout as wait } from "node:timers/promises";
 import { daemonRequest, dev, fixture } from "./fixture.ts";
 import type { Run } from "../shared/index.ts";
-import { draft } from "../shared/index.ts";
+import { draft, type Batch } from "../shared/index.ts";
+import { postingItem, previewAttachments } from "../daemon/attachments.ts";
 import { defined } from "../shared/defined.ts";
 
 const items = ["first", "second"].map((id) => ({
@@ -18,6 +19,43 @@ const items = ["first", "second"].map((id) => ({
 const choices = items.map(({ id }) => ({ id, include: true }));
 const first = { id: "first", url: "https://github.com/example/app/issues/1#issuecomment-1" };
 const second = { id: "second", url: "https://github.com/example/app/issues/1#issuecomment-2" };
+
+test("review attachments resolve in Markdown images only, including inline comments", async (t) => {
+  const { home } = fixture(t);
+  mkdirSync(join(home, "pr-media"));
+  writeFileSync(join(home, "pr-media/report.pdf"), "results");
+  const tag = "![pr-media/report.pdf]()";
+  const literal = `\`${tag}\`\n\n![pr-media/remote.png](https://example.org/image.png)`;
+  const batch: Batch = {
+    phase: "preview",
+    posted: [],
+    items: [
+      {
+        id: "review",
+        target: { kind: "github-pr-review", locator: "example/app#1" },
+        content: literal,
+        why: "Results",
+        include: true,
+        review: {
+          event: "COMMENT",
+          comments: [{ path: "main.ts", line: 1, side: "RIGHT", body: `${tag} and ${tag}` }],
+        },
+      },
+      { id: "other", target: { kind: "jira-comment", locator: "APP-1" }, content: tag, why: "Other", include: true },
+    ],
+  };
+  await previewAttachments({ attachmentRoot: home }, batch);
+  const item = defined(batch.items[0]);
+  assert.equal(item.attachments?.length, 1);
+  assert.equal(batch.items[1]?.attachments, undefined);
+  assert.throws(() => postingItem(item), /incomplete/);
+  const url = "https://github.com/user-attachments/files/123/report.pdf";
+  defined(item.attachments?.[0]).url = url;
+  const post = postingItem(item);
+  assert.equal(post.content, literal);
+  assert.equal(post.review?.comments[0]?.body, `[report.pdf](${url}) and [report.pdf](${url})`);
+  assert.ok(!("attachments" in post));
+});
 
 test("Draft validation rejects empty content, duplicate IDs and invalid targets", () => {
   for (const change of [

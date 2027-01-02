@@ -154,6 +154,7 @@ export async function runInputs(
     workspaceOwnership: last ? (last.workspaceOwnership ?? "adopted") : path ? "adopted" : "factory",
     startingSha,
     checkout: steps.some((step) => step.ownPr) ? cwd : undefined,
+    attachmentRoot: cwd,
     previousReviewSha: reviewTarget ? finished?.startingSha : undefined,
     brief,
     priorInputs,

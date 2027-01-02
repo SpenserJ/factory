@@ -10,7 +10,7 @@ import { defined, type Run } from "../shared/index.ts";
 
 const video = "https://example.org/demo.mp4";
 const asset = "https://github.com/user-attachments/assets/12345678-1234-1234-1234-123456789012";
-const clip = "{{demo:pr-media/clip.webm}}";
+const clip = "![pr-media/clip.webm]()";
 
 async function setup(t: TestContext, approval?: string) {
   const { adopt, cli, configure, home, read, request, env } = fixture(t);
@@ -222,7 +222,7 @@ test("new demo bytes require approval even after first-time consent", async (t) 
   draft(clip);
   assert.equal((await revisit()).batch?.phase, "preview");
   writeFileSync(file, "different video");
-  assert.match((await approve()).error ?? "", /Demo changed/);
+  assert.match((await approve()).error ?? "", /Attachment changed/);
   unlinkSync(file);
   symlinkSync(join(home, "pr"), file);
   assert.match((await revisit()).error ?? "", /symlinks/);
@@ -236,7 +236,7 @@ test("restart after an upload and rejected edit reuses the confirmed asset", asy
   await revisit();
   writeFileSync(join(home, "pr-reject"), "");
   const failed = await approve();
-  assert.equal(failed.batch?.publication?.demos?.[0]?.url, asset, failed.error);
+  assert.equal(failed.batch?.items[0]?.attachments?.[0]?.url, asset, failed.error);
   assert.equal(failed.status, "failed");
   await cli("stop");
   unlinkSync(join(home, "pr-reject"));

@@ -166,7 +166,11 @@ Commit locally on `factory/<task-id>` before review. Both reviewers must start a
 
 `every-time` is the default. To add a missing video, manually revisit `open-pr`. Compare the live and proposed descriptions, then approve the edit or skip it. An unchanged revision needs no push. An unchanged publication needs no approval. With `first-time`, the first confirmed approval also covers later reviewed pushes and title, description or demo link edits on this exact PR in this Run. Skipping grants nothing. Comments, reviews and merges still require independent decisions.
 
-For local demos, the drafting Session puts `{{demo:pr-media/demo-abc/clip.webm}}` in its own paragraph or `![Preview]({{demo:pr-media/demo-abc/shot.png}})` in the proposed body. Use real files under the primary checkout's ignored `pr-media/` directory, not symlinks. The Gate previews PNG/JPEG images (up to 10 MiB) and WebM/MP4 videos (up to 100 MiB). New uploads always require explicit approval, even with `first-time`. The daemon verifies the approved bytes, uploads them to GitHub using `gh api`, and substitutes the returned asset URLs before creating or editing the PR. Retry reuses confirmed uploads. If an upload result is unknown, check GitHub and revisit the Draft instead of retrying blindly.
+### GitHub Draft attachments
+
+In a GitHub issue, PR, review or comment body, write `![pr-media/preview.png]()` for a pending upload. Use real files under the primary checkout's `pr-media/` directory, not symlinks. The Gate previews PNG, JPEG, GIF and WebP images (up to 10 MiB) and WebM, MOV and MP4 videos (up to 100 MiB). Put each video on its own line in a separate paragraph. Documents and archives (PDF, TXT, LOG, CSV, MD, DOCX, XLSX, PPTX and ZIP, up to 25 MiB) appear as download links.
+
+New uploads always require explicit approval, even with `first-time`. The daemon verifies the approved bytes, uploads only selected items' files to their target repositories and substitutes image Markdown, standalone video URLs or document links before posting. Retry reuses confirmed uploads. If an upload result is unknown, check GitHub and revisit the Draft instead of retrying blindly. Other destinations, including Jira, do not upload files.
 
 For unattended Session publication instead, remove the Gate and explicitly request opening and updating separately in the Step prompt, for example `/pr Open the Produced PR if absent. Update its title and description if already open.` Removing the Gate alone does not authorize a bare `/pr`. Existing Gates keep their original behavior.
 

@@ -25,8 +25,8 @@ export {
 } from "./findings.ts";
 export {
   draft,
-  demoUrl,
-  type Demo,
+  attachmentUrl,
+  type Attachment,
   splitApproval,
   splitDraft,
   decision,

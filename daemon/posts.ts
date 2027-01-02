@@ -20,7 +20,7 @@ import { githubReceipt } from "./feedback.ts";
 
 export function prPrompt(task: Kickoff, sync = false) {
   return `
-Draft exactly one github-pr item for ${task.primaryRepo}. ${sync ? "Propose the desired title and body for creation or update. For local demos under the primary checkout's pr-media/ directory, put {{demo:pr-media/demo-abc/clip.webm}} alone in a paragraph for video (webm/mp4) or ![Description]({{demo:pr-media/demo-abc/shot.png}}) for images (png/jpg). Use actual paths. The daemon uploads after approval. Do not upload media or push." : "Use open unless explicitly asked to update an existing PR."} Start content with these lines, replacing placeholders, then a blank line and the full Markdown body:
+Draft exactly one github-pr item for ${task.primaryRepo}. ${sync ? "Propose the desired title and body for creation or update. Do not upload files or push." : "Use open unless explicitly asked to update an existing PR."} Start content with these lines, replacing placeholders, then a blank line and the full Markdown body:
 Action: ${sync ? "sync" : "<open or update>"}
 Head: factory/${task.id}
 Base: <target branch>
@@ -163,9 +163,11 @@ export function postingPrompt(batch: Batch) {
     ? `\nSubmit ONE GitHub pull request review with gh api --method POST repos/${item.target.locator.replace("#", "/pulls/")}/reviews --input -. Immediately before posting verify the PR is open and still at the approved commit, and check for a matching prior review. Use content as body, commit as commit_id, review.event exactly as selected and review.comments as comments. Preserve the approved text. Never post standalone comments, change event, or fall back to another action. Report the review html_url for ID review. If submission is impossible, report failed with missing or uncertain as appropriate, not a replacement Draft.`
     : "";
   return `/factory-post
-This is a factory posting Step. Use the factory-post skill from ${skill}. If not listed, read that file directly. If unavailable, stop without posting.${instructions}${legacy}
-Approved items for this attempt only:
-${JSON.stringify(items)}`;
+This is a factory posting Step. Use the factory-post skill from ${skill}. If not listed, read that file directly. If unavailable, stop without posting.${instructions}${legacy}${items.some((item) => item.attachments) ? "" : approvedItems(items)}`;
+}
+
+export function approvedItems(items: Batch["items"]) {
+  return `\nApproved items for this attempt only:\n${JSON.stringify(items)}`;
 }
 
 function readDraft(dir: string) {
