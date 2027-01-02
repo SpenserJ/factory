@@ -484,6 +484,30 @@ The dashboard shows outstanding checks, GitHub's review decision and unresolved 
 
 ### Reactions during either PR Wait
 
+Choose one behavior per event. A dedicated `step` returns to the Wait as above. A `target` returns directly to an earlier serial Step. A `triage` Step can request a declared outcome or finish without returning. Both routed forms replay the normal forward order, including reviews and Gates. Each routed event has its own positive `returnLimit`, shared across its outcomes and visits. The dashboard and `factory show` identify the source by one-based Pipeline item position and event, for example `wait.3.ci-failed`.
+
+For a dev Pipeline with an earlier `implement` Step and a recorded open Task PR, use this Wait instead of a dedicated CI repair Step:
+
+```json
+{
+  "kind": "wait", "condition": "merged",
+  "reactions": [
+    {
+      "event": "ci-failed", "debounce": 60, "returnLimit": 3,
+      "triage": {
+        "kind": "step", "name": "diagnose", "prompt": "Diagnose CI. Ask on uncertainty.",
+        "routes": { "code": { "target": "implement", "description": "Fix a reproducible code failure using the failing jobs and log evidence." } }
+      }
+    },
+    { "event": "review-feedback", "debounce": 60, "step": { "kind": "step", "name": "respond", "prompt": "/factory-pr-respond" } }
+  ]
+}
+```
+
+CI triage is instructed to diagnose without editing or pushing. It groups failed jobs by workflow on the current head. `request_return` carries the reason, SHA and evidence to implementation. For a likely transient failure, `complete_step` with `rerun: true` asks the daemon to rerun failed jobs once per workflow and SHA without spending a return. This requires GitHub Actions write permission. The daemon verifies the run and PR, records intent before sending the request and sends uncertain outcomes back to triage for a Question rather than repeating the write. Checks without a verifiable workflow cannot be rerun automatically.
+
+On Wait re-entry the daemon checks GitHub for unseen IDs, preserves queued work and discards superseded failures. A new event does not interrupt an active pass. Inspect `routing.returns` for routed evidence and `routing.events` for reruns and other dispositions.
+
 Any `review-feedback` reaction enables paginated GitHub polling, including for custom Steps. The first scan includes existing feedback from all authors, including bots. General comments (`comment:123`), inline comments and thread replies (`inline:123`) and submitted reviews (`review:123`) use GitHub REST IDs. Bodyless comment-only reviews are skipped because their inline comments are already collected. Edits do not retrigger a reaction. Confirmed posting receipts identify the factory's own replies. Each reaction gets a discussion snapshot for context; only the listed IDs require decisions.
 
 The bundled `/factory-pr-respond` checks related threads and earlier decisions, fixes confident in-scope issues on the Task branch and asks Questions about uncertain choices. It records a reason for every ID, including dismissals. No Draft means no Gate. Otherwise one posting Gate covers all replies. Approve the selected replies as shown, **Send back** notes for revision or **Skip posting**. Manual `/pr-respond` is unchanged.
@@ -513,7 +537,7 @@ Use `{{.name}}` for params and Pipeline `vars`, and `{{template "name" .}}` for 
 - `step`: `name` (unique even ignoring case), `prompt`, optional `model` and `skipHandoffs` naming earlier Steps with their exact spelling.
 - `parallel`: `steps` containing two or more Steps.
 - `gate`: `name`, optional `action` of `merge`, `findings` or `submit-review`.
-- `wait`: `condition` of `map-clear`, `issue-unblocked`, `merged`, `ci-passing` or `ready-to-merge`. PR conditions accept a `pr` reference. `merged` and `ready-to-merge` run reactions. Each declares an `event` (`ci-failed` or `review-feedback`), a `step` and optional nonnegative integer `debounce` in seconds.
+- `wait`: `condition` of `map-clear`, `issue-unblocked`, `merged`, `ci-passing` or `ready-to-merge`. PR conditions accept a `pr` reference. `merged` and `ready-to-merge` run reactions. Each declares an `event` (`ci-failed` or `review-feedback`), exactly one of `step`, `target` or `triage`, and optional nonnegative integer `debounce` in seconds. `target` and `triage` require a positive integer `returnLimit` on the event.
 
 ## Pull request checks
 

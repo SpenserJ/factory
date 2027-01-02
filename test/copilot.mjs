@@ -340,7 +340,10 @@ export async function simulate(cwd, args, input, output, id, signal) {
         writeFileSync(`${dir}/FINDINGS.json`, readFileSync(name));
       } else if (assignment === "/oas-review" || assignment === "/my-code-review")
         writeFileSync(`${dir}/FINDINGS.json`, readFileSync("findings"));
-      if (assignment === "/factory-post" || (assignment.startsWith("/pr ") && existsSync("report"))) {
+      if (
+        assignment === "/factory-post" ||
+        ((assignment.startsWith("/pr ") || assignment === "/diagnose") && existsSync("report"))
+      ) {
         report = JSON.parse(readFileSync("report", "utf8"));
         if (existsSync("overwrite-prior-handoff"))
           writeFileSync(message.match(/^Read (.+\/implement\/HANDOFF.md)/m)[1], JSON.stringify(report));

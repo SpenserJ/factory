@@ -67,8 +67,14 @@ A point in a Pipeline where progress pauses for an outside condition, such as a 
 _Avoid_: gate, hold
 
 **Reaction**:
-A Step that handles an event during a Wait, such as review feedback on an open PR. Completing the reaction returns the Run to the Wait.
+The configured response to an event during a Wait. A dedicated Step returns to the Wait, while a routed event can revisit an earlier Step directly or through triage and then proceed in normal Pipeline order.
 _Avoid_: Trigger
+
+**Triage Step**:
+A Step that decides whether a Wait event warrants a return to a declared earlier Step or can be handled without a return.
+
+**Disposition**:
+The recorded result of handling a batch of Wait events, such as requesting a rerun or discarding obsolete failures.
 
 **Trigger**:
 A standing rule that can initiate zero or more Tasks outside a Pipeline, for example when a Run succeeds or a scheduled time arrives.

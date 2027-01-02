@@ -31,6 +31,7 @@ import { collectFailures, dispatch, enqueue, inspectPr, mergeState, squash, watc
 import { MissingPullInputsError } from "./run-inputs.ts";
 import { collectFeedback, discussion } from "./feedback.ts";
 import { move, route } from "./recovery.ts";
+import { applyEvent, discardFailure, isObsolete, recordEvent } from "./wait-routing.ts";
 import { replace } from "./replace.ts";
 
 const file = join(home, "paused.json");
@@ -129,7 +130,10 @@ export function createTasks(
     checks.set(run.id, controller);
     const polling = AbortSignal.any([signal, controller.signal]);
     const previous =
-      (run.poll?.result === "open" || run.poll?.readiness) && !current.active && current.pending?.length
+      (run.poll?.result === "open" || run.poll?.readiness) &&
+      !current.active &&
+      !current.decision &&
+      current.pending?.length
         ? { ...run.poll, nextCheck: Math.min(run.poll.nextCheck, ...current.pending.map((p) => p.due)) }
         : run.poll;
     let events: Awaited<ReturnType<typeof discussion>> | undefined;
@@ -150,17 +154,26 @@ export function createTasks(
           return;
         }
         let hold = events ? collectFeedback(run, events) : current;
-        const waiting: Run = mergeGate(run) ? { ...run, status: "wait" } : run;
+        let waiting: Run = mergeGate(run) ? { ...run, status: "wait" } : run;
         const observed = poll.result;
         const inspection = typeof observed === "object" && !Array.isArray(observed);
-        if (inspection && hold.reactions?.some((r) => r.event === "ci-failed"))
-          hold = collectFailures(hold, observed.ciFailures);
-        if (inspection && hold.mergeGate && !hold.active && !hold.pending?.length) {
+        if (inspection && hold.reactions?.some((r) => r.event === "ci-failed")) {
+          const failures = collectFailures(hold, observed.ciFailures, observed.workflows);
+          hold = failures.hold;
+          if (failures.stale.length)
+            waiting = recordEvent(
+              waiting,
+              { event: "ci-failed", ids: failures.stale },
+              "stale",
+              "Queued checks no longer fail on the current head.",
+            );
+        }
+        if (inspection && hold.mergeGate && !hold.active && !hold.pending?.length && !hold.decision) {
           const { blockers, readiness } = observed;
           const ready = !blockers.length;
           const changed = !mergeGate(run) || !isDeepStrictEqual(run.poll?.readiness, readiness);
           saveRun({
-            ...run,
+            ...waiting,
             hold,
             status: ready ? "gate" : "wait",
             generation: ready && changed ? (run.generation ?? 0) + 1 : run.generation,
@@ -169,8 +182,8 @@ export function createTasks(
           return;
         }
         const result = inspection ? "open" : observed;
-        const reaction = result === "open" && !hold.active ? dispatch(waiting, hold) : undefined;
-        if (result !== "clear" && !reaction) {
+        const reaction = result === "open" && !hold.active && !hold.decision ? dispatch(waiting, hold) : undefined;
+        if (result !== "clear" && !reaction && !(inspection && hold.decision)) {
           saveRun(
             {
               ...waiting,
@@ -182,12 +195,31 @@ export function createTasks(
           return;
         }
         try {
-          if (reaction) {
-            const active = reaction.hold.active;
-            if (active.event === "review-feedback" && events)
-              replace(join(run.workspace, `.factory/runs/${run.runId}/${active.name}.json`), JSON.stringify(events));
-            await kickoff(reaction);
-          } else await advance(run);
+          const active = reaction?.hold.active;
+          const direct = active && hold.reactions?.some((r) => r.event === active.event && "target" in r);
+          let snapshot: string | undefined;
+          if (active?.event === "review-feedback" && events) {
+            snapshot = `.factory/runs/${run.runId}/${direct ? `feedback-${randomUUID()}` : active.name}.json`;
+            replace(join(run.workspace, snapshot), JSON.stringify(events));
+          }
+          const decision = hold.decision ?? (direct ? active : undefined);
+          if (inspection && decision) {
+            const barrier = direct ? { ...hold, pending: reaction?.hold.pending } : hold;
+            const next = await applyEvent(
+              { ...waiting, hold: barrier },
+              decision,
+              observed,
+              polling,
+              (reserved) => saveRun(reserved, "reserve"),
+              snapshot,
+            );
+            if (polling.aborted) return;
+            if (next.status === "running") await kickoff(next, next.workspace, undefined, true);
+            else saveRun(next.hold?.decision ? { ...next, poll: { ...poll, result: "open" } } : next, "event");
+            return;
+          }
+          if (reaction) await kickoff(reaction);
+          else await advance(run);
         } catch (error) {
           if (polling.aborted) return;
           if (error instanceof MissingPullInputsError) {
@@ -283,7 +315,11 @@ export function createTasks(
       ]);
   }
 
-  function saveRun(run: Run, source: "snapshot" | "event" | "advance" = "snapshot", observe?: (run: Run) => void) {
+  function saveRun(
+    run: Run,
+    source: "snapshot" | "event" | "advance" | "reserve" = "snapshot",
+    observe?: (run: Run) => void,
+  ) {
     const previous = runs.get(run.id);
     // Session snapshots predate events accepted while the reaction was running.
     if (
@@ -302,7 +338,7 @@ export function createTasks(
       ) {
         // The startup check was inconclusive. Keep already-seen IDs eligible for the next verified poll.
         run.hold.pending = [
-          { event: active.event, ids: active.ids, due: run.poll.nextCheck },
+          { event: active.event, ids: active.ids, workflow: active.workflow, due: run.poll.nextCheck },
           ...(run.hold.pending ?? []),
         ];
       }
@@ -326,7 +362,11 @@ export function createTasks(
     if (!heartbeat) stamp(run, Math.max(Date.now(), (previous?.updatedAt ?? 0) + 1), previous);
     persist(run);
     remember(run);
-    if (!(source === "event" && isStarting(run)) && (run.status === "wait" || watchingGate(run) || checks.has(run.id)))
+    if (
+      source !== "reserve" &&
+      !(source === "event" && isStarting(run)) &&
+      (run.status === "wait" || watchingGate(run) || checks.has(run.id))
+    )
       watch(run);
     notify();
     for (const { id, kind, count } of needs(run)) {
@@ -498,7 +538,31 @@ export function createTasks(
       throw Error("Run changed. Refresh and try again.");
     if (run.routing?.pending) {
       if (action.action !== "extra" || run.status !== "blocked") throw Error("Cancel the Run or allow one extra visit");
-      return kickoff(route(run, run.routing.pending, action.note), run.workspace, undefined, true);
+      const pending = run.routing.pending;
+      if (pending.trigger) {
+        const batch = pending.trigger;
+        const state = await inspectPr(defined(run.hold), signal);
+        if (runs.get(run.id) !== run) throw Error("Run changed. Refresh and try again.");
+        if (typeof state === "string" && state !== "clear" && state !== "closed")
+          throw Error(`Cannot verify PR: ${state}`);
+        if (isObsolete(batch, state)) {
+          const waiting: Run = {
+            ...run,
+            status: "wait",
+            error: undefined,
+            routing: { ...run.routing, pending: undefined },
+          };
+          return saveRun(
+            discardFailure(
+              waiting,
+              batch,
+              typeof state === "string" ? [] : state.ciFailures,
+              "PR or checks changed before the extra visit.",
+            ),
+          );
+        }
+      }
+      return kickoff(route(run, pending, action.note), run.workspace, undefined, true);
     }
     if (action.action === "extra") throw Error("No pending return");
     if (action.action === "fresh-after-failed-resume") {

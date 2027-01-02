@@ -34,6 +34,17 @@ if test "$1" = config; then echo https; exit; fi
 if test "$4" = repos/example/app/pulls/42; then echo '{"number":42,"base":{"repo":{"full_name":"example/app"}},"head":{"repo":{"full_name":"example/app"}}}'; exit; fi
 if test "$4" = repos/example/app/pulls/12; then tail -1 "$FACTORY_HOME/response"; exit; fi
 cd "$FACTORY_HOME"
+if test "$5" = repos/example/app/actions/runs/81; then
+  echo 'HTTP/2.0 200 OK'
+  echo
+  cat attempt
+  exit
+fi
+if test "$5" = POST; then
+  echo "$*" >> writes
+  while test -f pending-write; do sleep 0.02; done
+  exit 0
+fi
 if test "$5" = graphql && test -f first; then
   case "$*" in *withThreads=false*) ;; *) exit 1 ;; esac
   case "$*" in
@@ -176,7 +187,14 @@ fi
 }
 
 function readinessFixture(path: (name: string) => string, pr: string) {
-  return function readiness(sha = head, blocked = false, failing = blocked, legacy = blocked ? "PENDING" : "SUCCESS") {
+  return function readiness(
+    sha = head,
+    blocked = false,
+    failing = blocked,
+    legacy = blocked ? "PENDING" : "SUCCESS",
+    testId = "test",
+    jobs: { id: string; workflow: number; run: number }[] = [],
+  ) {
     const pageInfo = { hasNextPage: false, endCursor: null };
     const url = `${pr}#discussion_r1`;
     const thread = { id: "1", path: "src/app.ts", isResolved: false, comments: { nodes: [{ url }] } };
@@ -185,12 +203,28 @@ function readinessFixture(path: (name: string) => string, pr: string) {
     const status = { __typename: "StatusContext", id: "lint", context: "lint", state: legacy };
     for (const name of ["first", "second"]) {
       const contexts = {
-        totalCount: 3,
+        totalCount: 3 + jobs.length,
         pageInfo: name === "first" ? { hasNextPage: true, endCursor: "next" } : pageInfo,
         nodes:
           name === "first"
             ? [run]
-            : [status, { ...run, id: "test", name: "test", conclusion: failing ? "FAILURE" : "NEUTRAL" }],
+            : [
+                status,
+                {
+                  ...run,
+                  id: testId,
+                  name: "test",
+                  conclusion: failing ? "FAILURE" : "NEUTRAL",
+                  checkSuite: { workflowRun: { databaseId: 81, workflow: { databaseId: 7 } } },
+                },
+                ...jobs.map((job) => ({
+                  ...run,
+                  id: job.id,
+                  name: job.id,
+                  conclusion: "FAILURE",
+                  checkSuite: { workflowRun: { databaseId: job.run, workflow: { databaseId: job.workflow } } },
+                })),
+              ],
       };
       const pullRequest = {
         state: "OPEN",

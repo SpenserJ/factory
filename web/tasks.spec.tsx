@@ -242,6 +242,15 @@ test("an exhausted Step offers one extra visit and shows the other Step's remain
     routing: {
       pending,
       bySource: { check: { limit: 3, remaining: 2 }, monitor: { limit: 1, remaining: 0 } },
+      events: [
+        {
+          pr: "example/app#12",
+          event: "ci-failed",
+          ids: ["abc:test"],
+          disposition: "rerun",
+          reason: "Runner disconnected",
+        },
+      ],
       returns: [{ ...pending, guidance: "use cents" }],
     },
     steps: [
@@ -257,6 +266,7 @@ test("an exhausted Step offers one extra visit and shows the other Step's remain
   expect(dialog.getByText(/Return limit reached for monitor: 0 automatic/)).toBeDefined();
   const history = within(dialog.getByRole("region", { name: "Visit history" }));
   expect(history.queryByText("later")).toBeNull();
+  expect(history.getByText(/ci-failed.*abc:test.*rerun.*Runner disconnected/)).toBeDefined();
   await user.click(history.getByText("check"));
   expect(history.getByText("check: 2 of 3 automatic returns left")).toBeDefined();
   expect(history.getByText(/Return 1 from monitor at r2: missing assertion.*check totals use cents/)).toBeDefined();
