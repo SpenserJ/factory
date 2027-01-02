@@ -17,6 +17,9 @@ importers:
       jsdom:
         specifier: ^27
         version: 27.4.0
+      lint-staged:
+        specifier: 17.7.1
+        version: 17.7.1
       playwright:
         specifier: ^1.56
         version: 1.66.0
@@ -866,6 +869,11 @@ packages:
       canvas:
         optional: true
 
+  lint-staged@17.7.1:
+    resolution: {integrity: sha512-JdwpDBcnWeHQY1XLVQVErxcpt5ty2s0u4gAEQ36n8GuJIa32R6w9FDg6uRJlPHt9jPigKHpM/TQkpWqkTvxj5Q==}
+    engines: {node: '>=22.22.1'}
+    hasBin: true
+
   longest-streak@3.1.0:
     resolution: {integrity: sha512-9Ri+o0JYgehTaVBBDoMqIl8GXtbWg711O3srftcHhZ0dqnETqLaoIK0x17fUw9rFSlK/0NlsKe0Ahhyl5pXE2g==}
 
@@ -1132,6 +1140,10 @@ packages:
 
   std-env@4.3.0:
     resolution: {integrity: sha512-OtU/EgQ1kIm5KwqQpBC6ZEMXrZRui11w8zgfTWp8cdO9B8OaPsbA8bTHO2P+HNo1VlUTGMVBwPhydu6poeXiag==}
+
+  string-argv@0.4.0:
+    resolution: {integrity: sha512-UOtaksJ3SK3KLHba2i9I27fvuZNfBlImDP5wKsCOxCDMRDNxlipCe8rmnUAaDpqlQ93upnA0SzF2pjWhttozSA==}
+    engines: {node: '>=16.20.0'}
 
   stringify-entities@4.0.5:
     resolution: {integrity: sha512-jNuI2fNNw5ecxrWmgm90R3iH0Kc/94AQwoQWoSUYphWzvmUA2pjFG34H56Z7Z3FkvH3FpYwwewKAa97oQnPFhw==}
@@ -1957,6 +1969,14 @@ snapshots:
       - supports-color
       - utf-8-validate
 
+  lint-staged@17.7.1:
+    dependencies:
+      picomatch: 4.0.7
+      string-argv: 0.4.0
+      tinyexec: 1.5.1
+    optionalDependencies:
+      yaml: 2.9.1
+
   longest-streak@3.1.0: {}
 
   lru-cache@11.6.0: {}
@@ -2483,6 +2503,8 @@ snapshots:
   stackback@0.0.2: {}
 
   std-env@4.3.0: {}
+
+  string-argv@0.4.0: {}
 
   stringify-entities@4.0.5:
     dependencies:

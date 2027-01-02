@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMutation, useMutationState } from "@tanstack/react-query";
 import {
+  defined,
   checkable,
   destinations,
   parseHandoff,
@@ -86,15 +87,15 @@ function MoveControls({ run }: { run: Run }) {
   });
   function choose(destination: string) {
     const plan = preview(run, destination);
-    setSelection({ destination, updatedAt: run.updatedAt! });
+    setSelection({ destination, updatedAt: defined(run.updatedAt) });
     setResume(plan.resume);
     if (selection?.destination !== destination) setNote(plan.group[0]?.recovery?.note ?? "");
     setBypass(false);
     action.reset();
   }
   const stale = selection && selection.updatedAt !== run.updatedAt;
-  const plan = selection && !stale && preview(run, selection.destination);
-  const version = { runId: run.runId, updatedAt: run.updatedAt! };
+  const plan = selection && !stale ? preview(run, selection.destination) : undefined;
+  const version = { runId: run.runId, updatedAt: defined(run.updatedAt) };
   return (
     <>
       {checkable(run) && (
@@ -112,13 +113,13 @@ function MoveControls({ run }: { run: Run }) {
         </button>
       )}
       {others[0] && (
-        <button type="button" disabled={action.isPending} onClick={() => choose(others[0]!.name)}>
+        <button type="button" disabled={action.isPending} onClick={() => choose(defined(others[0]).name)}>
           Move to Step
         </button>
       )}
       {selection && (
         <fieldset disabled={action.isPending}>
-          <legend>{plan && plan.restart ? "Restart Step" : "Move to Step"}</legend>
+          <legend>{plan?.restart ? "Restart Step" : "Move to Step"}</legend>
           {stale && (
             <p role="alert">
               Run changed.{" "}
@@ -330,7 +331,7 @@ function ReturnControls({ run }: { run: Run }) {
     mutationFn: (body: RecoveryAction) => request(`/recover/${run.id}`, "POST", body),
     onSettled: refresh,
   });
-  const version = { runId: run.runId, updatedAt: run.updatedAt! };
+  const version = { runId: run.runId, updatedAt: defined(run.updatedAt) };
   return (
     <>
       {run.routing?.pending ? (

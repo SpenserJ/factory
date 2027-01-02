@@ -5,6 +5,7 @@ import test, { type TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import type { Run } from "../shared/index.ts";
 import { dev, fixture } from "./fixture.ts";
+import { defined } from "../shared/defined.ts";
 
 const finding = {
   id: "F1",
@@ -70,7 +71,7 @@ test("restart replaces both review Sessions and never runs address-review with m
     (r) => r.steps.filter((s) => s.status === "running" && s.attempts.length === 1).length === 2,
   );
   for (const s of next.steps.slice(1, 3)) {
-    assert.notEqual(s.sessionId, s.attempts[0]!.sessionId);
+    assert.notEqual(s.sessionId, defined(s.attempts[0]).sessionId);
     assert.match(s.prompt, /focus on edits/);
     assert.doesNotMatch(s.prompt, /HANDOFF.md|TRANSCRIPT.md/);
   }
@@ -85,7 +86,7 @@ test("restart keeps the accepted review and requires Retry for its interrupted s
   put("my-code-review", "[]");
   put("code-review", "[]");
   const live = await until((r) => r.questions?.length === 2);
-  const question = live.questions!.find((q) => q.step === "code-review")!;
+  const question = defined(live.questions?.find((q) => q.step === "code-review"));
   put("hold-accepted");
   await request("POST", `/answer/${id}/${live.runId}/${question.id}`, {
     target: "stage\nWait until Friday",
@@ -96,7 +97,7 @@ test("restart keeps the accepted review and requires Retry for its interrupted s
   await cli("stop");
   unlinkSync(join(live.workspace, "hold-accepted"));
   const failed = await until((r) => r.status === "failed");
-  assert.match(failed.error!, /Daemon restarted during Step/);
+  assert.match(defined(failed.error), /Daemon restarted during Step/);
   assert.equal(failed.steps[2]?.status, "done");
   assert.equal(failed.steps[1]?.sessionId, live.steps[1]?.sessionId);
   put("finish");
@@ -111,7 +112,7 @@ test("independent reviews overlap, join and require a decision for each reviewer
   const { put, until, cli, id, sha } = await setup(t);
   const live = await until((r) => r.steps.filter((s) => s.status === "running").length === 2);
   const pair = live.steps.slice(1, 3);
-  assert.notEqual(pair[0]!.sessionId, pair[1]!.sessionId);
+  assert.notEqual(defined(pair[0]).sessionId, defined(pair[1]).sessionId);
   for (const s of pair) {
     assert.ok(s.prompt.includes(sha) && s.prompt.includes(live.inputs.brief));
     assert.doesNotMatch(s.prompt, /HANDOFF\.md|TRANSCRIPT\.md/);
@@ -123,17 +124,17 @@ test("independent reviews overlap, join and require a decision for each reviewer
   put("decisions", accept);
   put("my-code-review", JSON.stringify([finding]));
   const failed = await until((r) => r.status === "failed");
-  assert.match(failed.error!, /Missing decisions: code-review:F1/);
+  assert.match(defined(failed.error), /Missing decisions: code-review:F1/);
   put("decisions", `${accept}\n- code-review:F1 reject: Duplicate of the other report.`);
   await cli("retry", id);
   const done = await until((r) => r.status === "done");
-  const address = done.steps[3]!;
+  const address = defined(done.steps[3]);
   assert.ok(address.prompt.includes("/implement/HANDOFF.md"));
   for (const s of pair) {
     assert.ok(address.prompt.includes(`/${s.name}/HANDOFF.md`));
     assert.ok(address.prompt.includes(`/${s.name}/FINDINGS.json`));
   }
-  assert.match(address.handoff!, /reject: Duplicate/);
+  assert.match(defined(address.handoff), /reject: Duplicate/);
 });
 
 test("cancelling the pair stops both Sessions without launching address-review", async (t) => {

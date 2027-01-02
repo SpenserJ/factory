@@ -133,7 +133,7 @@ for (const scenario of [
       };
       writeFileSync(
         join(home, "response"),
-        "HTTP/2.0 200 OK\r\n\r\n" + JSON.stringify({ data: { repository: { issue: { blockedBy } } } }),
+        `HTTP/2.0 200 OK\r\n\r\n${JSON.stringify({ data: { repository: { issue: { blockedBy } } } })}`,
       );
     }
     response([scenario.initial]);

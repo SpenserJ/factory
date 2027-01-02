@@ -5,6 +5,7 @@ import test from "node:test";
 import type { Activation } from "../shared/index.ts";
 import { dev } from "./fixture.ts";
 import { rule, pipelines, pull, setup, waiting } from "./trigger-fixture.ts";
+import { defined } from "../shared/defined.ts";
 
 const url = (number: number) => `https://github.com/other/lib/pull/${number}`;
 const opinion = (state: string, login = "me") => ({ state, user: { login } });
@@ -171,12 +172,12 @@ test("overlapping rules skip reserved PRs and submitted reviews across pages, ne
     ],
   );
   for (const a of list) {
-    const run = await get("show", a.task!);
+    const run = await get("show", defined(a.task));
     assert.deepEqual(run.params, { scope: "full", change: `other/lib#${a.selection}`, style: "brief" });
     assert.equal(run.status, "running");
   }
   await cli("stop");
-  assert.equal((await get("show", list[0]!.task!)).status, "failed");
+  assert.equal((await get("show", defined(list[0]?.task))).status, "failed");
   assert.deepEqual(await activations(2), list);
   assert.equal((await get("list")).length, 4);
   const reads = readFileSync(join(home, "reads"), "utf8");

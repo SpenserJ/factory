@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { Batch, Run } from "@factory/shared";
 import { reviewComments } from "./workspace.ts";
 import { enqueueGroup } from "./merge.ts";
+import { defined } from "@factory/shared";
 
 const entry = z.looseObject({ id: z.int().positive(), pull_request_review_id: z.int().nullable().optional() });
 const review = entry.extend({ state: z.string(), submitted_at: z.string().nullable().optional() });
@@ -34,7 +35,7 @@ export function githubReceipt(url: string) {
 }
 
 export function collectFeedback(run: Run, events: Discussion) {
-  const current = run.hold!;
+  const current = defined(run.hold);
   const posted = new Set<string>();
   for (const step of [...run.steps, ...(run.retired ?? [])]) {
     for (const { url } of step.batch?.posted ?? []) {
@@ -63,7 +64,7 @@ export function validateFeedback(ids: string[], decisions: string[], pr: string,
   const missing = new Set(ids);
   for (const line of decisions) {
     const match = /^- ((?:comment|inline|review):\d+) (fix|reply|dismiss):\s*\S/.exec(line);
-    if (match && !missing.delete(match[1]!)) throw Error(`Unknown or duplicate decision: ${match[1]}`);
+    if (match && !missing.delete(defined(match[1]))) throw Error(`Unknown or duplicate decision: ${match[1]}`);
   }
   if (missing.size) throw Error(`Missing decisions: ${[...missing].join(", ")}`);
   const base = `https://github.com/${pr.replace("#", "/pull/")}`;

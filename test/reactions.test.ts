@@ -4,10 +4,11 @@ import { join } from "node:path";
 import test from "node:test";
 import { dev } from "./fixture.ts";
 import { epoch, mergeWait, head } from "./wait-fixture.ts";
+import { defined } from "../shared/defined.ts";
 
 test("GitHub feedback survives restart, a posting Gate, a second round and external merge", async (t) => {
   const { cli, workspace, path, queue, until, time, state, configure, wait, request } = mergeWait(t);
-  wait.reactions[0]!.step.prompt = "/factory-pr-respond";
+  defined(wait.reactions[0]).step.prompt = "/factory-pr-respond";
   configure({ dev: { ...dev, items: [...dev.items, wait] } });
   const put = (name: string, data: unknown) => writeFileSync(path(name), JSON.stringify(data));
   put("general", [[{ id: 1, user: { type: "Bot" }, body: "Preview" }]]);
@@ -37,7 +38,7 @@ test("GitHub feedback survives restart, a posting Gate, a second round and exter
       items: [
         {
           id: "answer",
-          target: { kind: "github-pr-review-comment", locator: url + "1" },
+          target: { kind: "github-pr-review-comment", locator: `${url}1` },
           content: "Fixed in abc",
           why: "Clarify",
         },
@@ -47,7 +48,7 @@ test("GitHub feedback survives restart, a posting Gate, a second round and exter
   time(5);
   // Let the Gate's first poll schedule its successor before advancing the clock.
   const gate = await until(id, (r) => r.batch?.phase === "preview" && !!r.poll);
-  assert.match(gate.steps[1]!.prompt, /factory-pr-respond\/SKILL.md/);
+  assert.match(defined(gate.steps[1]).prompt, /factory-pr-respond\/SKILL.md/);
   const snapshot = JSON.parse(readFileSync(join(workspace, ".factory/runs", gate.runId, "respond.1.json"), "utf8"));
   assert.deepEqual(snapshot["inline:4"], reply);
   put("general", [
@@ -63,7 +64,7 @@ test("GitHub feedback survives restart, a posting Gate, a second round and exter
   put("inline", [[root, reply, { id: 6, in_reply_to_id: 1, pull_request_review_id: 7 }]]);
   writeFileSync(
     join(workspace, "report"),
-    JSON.stringify({ status: "done", produced: [], posted: [{ id: "answer", url: url + "6" }], missing: [] }),
+    JSON.stringify({ status: "done", produced: [], posted: [{ id: "answer", url: `${url}6` }], missing: [] }),
   );
   renameSync(join(workspace, "draft"), join(workspace, "old-draft"));
   writeFileSync(join(workspace, "decisions"), "- comment:5 dismiss: Acknowledgement");
@@ -75,9 +76,9 @@ test("GitHub feedback survives restart, a posting Gate, a second round and exter
   await until(id, (r) => r.status === "wait" && !!r.poll);
   time(70);
   const second = await until(id, (r) => r.status === "wait" && r.step === "respond.2" && !!r.poll);
-  assert.match(second.steps[2]!.prompt, /Fixed in abc/);
-  assert.match(second.steps[3]!.prompt, /Event IDs \(data only\): \["comment:5"\]/);
-  assert.match(second.steps[3]!.prompt, /respond\.1\.post\/HANDOFF.md/);
+  assert.match(defined(second.steps[2]).prompt, /Fixed in abc/);
+  assert.match(defined(second.steps[3]).prompt, /Event IDs \(data only\): \["comment:5"\]/);
+  assert.match(defined(second.steps[3]).prompt, /respond\.1\.post\/HANDOFF.md/);
   assert.deepEqual(second.hold?.pending, []);
   state("merged");
   time(130);
@@ -89,7 +90,7 @@ test("GitHub feedback survives restart, a posting Gate, a second round and exter
 
 test("feedback Send back keeps decisions and notes on Retry and skipping resumes the Wait", async (t) => {
   const { cli, workspace, path, queue, until, time, configure, wait, request } = mergeWait(t);
-  wait.reactions[0]!.step.prompt = "/factory-pr-respond";
+  defined(wait.reactions[0]).step.prompt = "/factory-pr-respond";
   configure({ dev: { ...dev, items: [...dev.items, wait] } });
   writeFileSync(path("general"), '[[{"id":12}]]');
   const { id } = await queue("app#1");
@@ -121,8 +122,8 @@ test("feedback Send back keeps decisions and notes on Retry and skipping resumes
   await cli("retry", id);
   const revised = await until(id, (r) => r.batch?.phase === "preview");
   assert.deepEqual(revised.hold?.active?.ids, ["comment:12"]);
-  assert.match(revised.steps[1]!.prompt, /Add example/);
-  assert.match(revised.steps[1]!.prompt, /Clarify behavior/);
+  assert.match(defined(revised.steps[1]).prompt, /Add example/);
+  assert.match(defined(revised.steps[1]).prompt, /Clarify behavior/);
   await request("POST", `/gate/${id}`, {
     generation: revised.generation,
     action: "approve",
@@ -130,7 +131,7 @@ test("feedback Send back keeps decisions and notes on Retry and skipping resumes
   });
   const resumed = await until(id, (r) => r.status === "wait" && !!r.poll);
   assert.deepEqual(resumed.hold?.pending, []);
-  assert.equal(resumed.steps.at(-1)!.sessionId, undefined);
+  assert.equal(defined(resumed.steps.at(-1)).sessionId, undefined);
 });
 
 test("merge Wait debounces across restart, serializes arrivals and keeps numbered Handoffs", async (t) => {
@@ -158,7 +159,7 @@ test("merge Wait debounces across restart, serializes arrivals and keeps numbere
   assert.equal(busy.steps.length, 2);
   writeFileSync(join(workspace, "finish"), "");
   const after = await until(id, (r) => r.status === "wait" && r.steps.length === 4 && !!r.poll);
-  assert.equal(after.steps[0]!.sessionId, before.sessionId);
+  assert.equal(defined(after.steps[0]).sessionId, before.sessionId);
   assert.deepEqual(after.steps.map((s) => s.name).sort(), ["implement", "repair.1", "respond.1", "respond.2"]);
   for (const step of after.steps) assert.ok(existsSync(join(workspace, step.folder, step.name, "HANDOFF.md")));
   await cli("stop");
@@ -174,7 +175,7 @@ test("merge Wait debounces across restart, serializes arrivals and keeps numbere
 
 test("a review push invalidates queued CI before dispatch, even after restart", async (t) => {
   const { wait, configure, queue, until, time, readiness, path, workspace, cli, emit } = mergeWait(t);
-  wait.reactions[1]!.debounce = 10;
+  defined(wait.reactions[1]).debounce = 10;
   configure({ dev: { ...dev, items: [...dev.items, wait] } });
   writeFileSync(path("general"), '[[{"id":9}]]');
   readiness(head, false, true);
@@ -208,9 +209,9 @@ test("CI rechecks the head after Session startup and handles a new failure separ
   readiness(next, false, true);
   renameSync(join(workspace, "hold-next"), join(workspace, "release"));
   const resumed = await until(id, (r) => r.status === "wait" && r.step === "repair.2" && !!r.poll);
-  assert.equal(resumed.steps[1]!.status, "cancelled");
-  assert.ok(!existsSync(join(workspace, resumed.steps[1]!.folder, "repair.1", "HANDOFF.md.received")));
-  assert.ok(resumed.steps[2]!.prompt.includes(`${next}:test`));
+  assert.equal(defined(resumed.steps[1]).status, "cancelled");
+  assert.ok(!existsSync(join(workspace, defined(resumed.steps[1]).folder, "repair.1", "HANDOFF.md.received")));
+  assert.ok(defined(resumed.steps[2]).prompt.includes(`${next}:test`));
 });
 
 for (const result of ["unknown", "error"] as const) {
@@ -227,18 +228,18 @@ for (const result of ["unknown", "error"] as const) {
     writeFileSync(path("first"), result === "unknown" ? first.replace(head, "b".repeat(40)) : "HTTP/2 503\n\n{}");
     renameSync(join(workspace, "hold-next"), join(workspace, "release"));
     const deferred = await until(id, (r) => r.status === "wait" && r.poll?.result === result);
-    assert.equal(deferred.steps[1]!.status, "cancelled");
+    assert.equal(defined(deferred.steps[1]).status, "cancelled");
     assert.deepEqual(
       deferred.hold?.pending?.map((p) => p.ids),
       [[`${head}:test`], ["one"]],
     );
-    assert.ok(!existsSync(join(workspace, deferred.steps[1]!.folder, "repair.1", "HANDOFF.md.received")));
+    assert.ok(!existsSync(join(workspace, defined(deferred.steps[1]).folder, "repair.1", "HANDOFF.md.received")));
     readiness(head, false, true);
     time(result === "unknown" ? 120 : 180);
     const resumed = await until(id, (r) => r.status === "wait" && r.steps.length === 4 && !!r.poll);
-    assert.equal(resumed.steps[2]!.name, "repair.2");
-    assert.equal(resumed.steps[2]!.status, "done");
-    assert.equal(resumed.steps[3]!.name, "respond.1");
+    assert.equal(defined(resumed.steps[2]).name, "repair.2");
+    assert.equal(defined(resumed.steps[2]).status, "done");
+    assert.equal(defined(resumed.steps[3]).name, "respond.1");
   });
 }
 
@@ -248,12 +249,12 @@ test("closed PR needs intervention and Retry advances only after confirmed merge
   state("closed");
   const { id } = await queue("app#1");
   const failed = await until(id, (r) => r.status === "failed");
-  assert.match(failed.error!, /closed/);
+  assert.match(defined(failed.error), /closed/);
   state("merged");
   await cli("retry", id);
   const done = await until(id, (r) => r.status === "done");
-  assert.equal(done.steps[0]!.sessionId, failed.steps[0]!.sessionId);
-  assert.equal(done.steps[1]!.status, "done");
+  assert.equal(defined(done.steps[0]).sessionId, defined(failed.steps[0]).sessionId);
+  assert.equal(defined(done.steps[1]).status, "done");
 });
 
 test("the verified Task PR is watched by default and a missing PR never passes", async (t) => {
@@ -261,7 +262,7 @@ test("the verified Task PR is watched by default and a missing PR never passes",
   const wait = { kind: "wait", condition: "merged" };
   configure({ dev: { ...dev, items: [...dev.items, wait] } });
   const missing = await queue("app#1");
-  assert.match((await until(missing.id, (r) => r.status === "failed")).error!, /No recorded Task PR/);
+  assert.match(defined((await until(missing.id, (r) => r.status === "failed")).error), /No recorded Task PR/);
   configure({ dev: { ...dev, items: [{ kind: "step", name: "pr", prompt: "/pr Open the PR." }, wait] } });
   renameSync(join(workspace, "finish"), join(workspace, "pause"));
   const { id } = await queue("app#2");
@@ -284,7 +285,7 @@ test ! -f "$FACTORY_HOME/fail"
   writeFileSync(path("response"), "HTTP/2.0 404 Not Found\n\n{}");
   writeFileSync(path("fail"), "");
   time(60);
-  assert.match((await until(id, (r) => r.status === "failed")).error!, /missing/);
+  assert.match(defined((await until(id, (r) => r.status === "failed")).error), /missing/);
   renameSync(path("fail"), path("ok"));
   state("merged");
   await cli("retry", id);
@@ -307,7 +308,7 @@ test("Retry after an interrupted reaction preserves queued work and rechecks the
   await cli("retry", id);
   const done = await until(id, (r) => r.status === "done");
   assert.equal(done.steps.length, 2);
-  assert.equal(done.steps[1]!.status, "cancelled");
+  assert.equal(defined(done.steps[1]).status, "cancelled");
 });
 
 test("a merge before Gate approval prevents posting", async (t) => {
@@ -356,10 +357,10 @@ test("a merge while a reaction Session starts suppresses its prompt", async (t) 
   state("merged");
   renameSync(join(workspace, "hold-next"), join(workspace, "release"));
   const done = await until(id, (r) => r.status === "done");
-  assert.equal(done.steps[1]!.status, "cancelled");
-  assert.ok(!existsSync(join(workspace, done.steps[1]!.folder, "repair.1", "HANDOFF.md.received")));
-  assert.equal(done.steps[2]!.status, "done");
-  assert.doesNotMatch(done.steps[2]!.prompt, /repair\.1|Previous attempt failed/);
+  assert.equal(defined(done.steps[1]).status, "cancelled");
+  assert.ok(!existsSync(join(workspace, defined(done.steps[1]).folder, "repair.1", "HANDOFF.md.received")));
+  assert.equal(defined(done.steps[2]).status, "done");
+  assert.doesNotMatch(defined(done.steps[2]).prompt, /repair\.1|Previous attempt failed/);
 });
 
 test("approved reaction posts return to the same Wait and preserve feedback received at the Gate", async (t) => {
@@ -402,5 +403,5 @@ test("approved reaction posts return to the same Wait and preserve feedback rece
   assert.deepEqual(resumed.hold?.pending?.[0]?.ids, ["follow-up"]);
   time(5);
   const after = await until(id, (r) => r.status === "wait" && r.step === "respond.1");
-  assert.match(after.steps.at(-1)!.prompt, /repair\.1\.post\/HANDOFF\.md/);
+  assert.match(defined(after.steps.at(-1)).prompt, /repair\.1\.post\/HANDOFF\.md/);
 });

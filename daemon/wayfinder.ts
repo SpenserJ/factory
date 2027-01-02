@@ -1,4 +1,5 @@
 import type { Batch, Kickoff, Run } from "@factory/shared";
+import { defined } from "@factory/shared";
 
 export const planningRules = `Planning only. Never merge, implement, create or push a branch, open a PR, or queue Tasks yourself. Use GitHub alone for decisions between Tasks. Never change issue status except an explicitly approved close in a factory posting Step. Use owner/repo for github-issue and owner/repo#N for github-issue-comment, github-issue-update and github-issue-close.`;
 
@@ -12,12 +13,12 @@ Confirmed receipts for reference only: ${JSON.stringify(batch.posted)}`;
 export function issueRef(url: string) {
   const match = /^https:\/\/github\.com\/([\w-]+\/[\w.-]+)\/issues\/([1-9]\d*)\/?$/i.exec(url);
   if (!match) throw Error(`Expected a GitHub issue URL: ${url}`);
-  return `${match[1]!.toLowerCase()}#${match[2]}`;
+  return `${defined(match[1]).toLowerCase()}#${match[2]}`;
 }
 
 function locatorRef(locator: string) {
   const url = /^https:\/\/github\.com\/([\w-]+\/[\w.-]+?)(?:\/issues\/([1-9]\d*))?\/?$/i.exec(locator);
-  return (url ? (url[2] ? `${url[1]}#${url[2]}` : url[1]!) : locator).toLowerCase();
+  return (url ? (url[2] ? `${url[1]}#${url[2]}` : defined(url[1])) : locator).toLowerCase();
 }
 
 function mapUrl(batch?: Batch) {
@@ -60,7 +61,7 @@ export function validatePlanning(task: Kickoff, batch: Batch, approving = false)
   const issues = new Set([map, ticket]);
   for (const { id, url } of batch.posted) {
     if (id === "resolution") {
-      if (!/#issuecomment-\d+$/.test(url) || issueRef(url.split("#")[0]!) !== ticket)
+      if (!/#issuecomment-\d+$/.test(url) || issueRef(defined(url.split("#")[0])) !== ticket)
         throw Error("Expected the resolution comment permalink on the ticket");
     } else {
       const ref = issueRef(url);

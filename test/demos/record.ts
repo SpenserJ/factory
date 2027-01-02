@@ -5,6 +5,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import type { Locator } from "playwright";
 import { browserContext } from "../browser.ts";
 import { fixture } from "../fixture.ts";
+import { defined } from "../../shared/defined.ts";
 
 function presentation() {
   const cursor = document.createElement("div");
@@ -64,7 +65,7 @@ export async function record(t: TestContext, name: string, size = { width: 1280,
   const output = process.env.FACTORY_DEMO_DIR;
   const context = await browserContext(t, { viewport: size, recordVideo: output ? { dir: output, size } : undefined });
   const page = await context.newPage();
-  if (output) t.after(async () => renameSync(await page.video()!.path(), join(output, `${name}.webm`)));
+  if (output) t.after(async () => renameSync(await defined(page.video()).path(), join(output, `${name}.webm`)));
   page.setDefaultTimeout(15000);
   if (output) await page.addInitScript(presentation);
   async function click(target: Locator, position?: { x: number; y: number }) {

@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { Run } from "@factory/shared";
 import { retryAt } from "./blockers.ts";
 import { CheckError } from "./scheduler.ts";
+import { defined } from "@factory/shared";
 
 const execute = promisify(execFile);
 type Hold = NonNullable<Run["hold"]>;
@@ -11,7 +12,7 @@ type Event = NonNullable<Hold["seen"]>[number];
 
 export function producedPr(url?: string) {
   const match = /^https:\/\/github\.com\/([\w-]+\/[\w.-]+)\/pull\/([1-9]\d*)\/?$/.exec(url ?? "");
-  return match ? `${match[1]!.toLowerCase()}#${match[2]}` : undefined;
+  return match ? `${defined(match[1]).toLowerCase()}#${match[2]}` : undefined;
 }
 
 export function watchedPr(run: Run) {
@@ -129,7 +130,7 @@ export async function inspectPr(hold: Hold, signal: AbortSignal) {
   const state = await mergeState(hold.pr, signal);
   const watchCi = hold.reactions?.some((r) => r.event === "ci-failed");
   if (state !== "open" || (!watchCi && (!hold.mergeGate || hold.active || hold.pending?.length))) return state;
-  const [owner, repo, number] = hold.pr!.split(/[/#]/);
+  const [owner, repo, number] = defined(hold.pr).split(/[/#]/);
   const checks = new Map<string, z.infer<typeof check>>();
   const threads = new Map<string, z.infer<typeof thread>>();
   let checkCursor: string | null | undefined;
@@ -197,7 +198,7 @@ export async function inspectPr(hold: Hold, signal: AbortSignal) {
       review: pull.reviewDecision ?? "Not required",
       threads: [...threads.values()]
         .filter((t) => !t.isResolved)
-        .map((t) => ({ path: t.path, url: t.comments.nodes[0]!.url })),
+        .map((t) => ({ path: t.path, url: defined(t.comments.nodes[0]).url })),
     },
   };
 }
@@ -245,7 +246,7 @@ export function enqueueGroup(hold: Hold, event: Event["event"], ids: string[]) {
 export function dispatch(run: Run, hold: Hold) {
   const group = hold.pending?.find((p) => p.due <= Date.now());
   if (!group) return;
-  const rule = hold.reactions!.find((r) => r.event === group.event)!;
+  const rule = defined(hold.reactions?.find((r) => r.event === group.event));
   const number =
     1 +
     [...run.steps, ...(run.retired ?? [])].filter(
@@ -253,5 +254,5 @@ export function dispatch(run: Run, hold: Hold) {
     ).length;
   const name = `${rule.step.name}.${number}`;
   const active = { name, event: group.event, ids: group.ids };
-  return { ...run, step: name, hold: { ...hold, active, pending: hold.pending!.filter((p) => p !== group) } };
+  return { ...run, step: name, hold: { ...hold, active, pending: defined(hold.pending).filter((p) => p !== group) } };
 }

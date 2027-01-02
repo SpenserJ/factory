@@ -50,7 +50,9 @@ test("usage errors identify the problem and show relevant help before accessing 
     [["remove", "id", "extra"], /extra|too many/i, "factory remove"],
     [["stop", "extra"], /extra|too many/i, "factory stop"],
   ] as const) {
-    await assert.rejects(cli(...args), (error: any) => {
+    await assert.rejects(cli(...args), (error: unknown) => {
+      assert.ok(error instanceof Error && "code" in error && "stdout" in error && "stderr" in error);
+      assert.ok(typeof error.stderr === "string");
       assert.equal(error.code, 1);
       assert.equal(error.stdout, "");
       assert.match(error.stderr, problem);

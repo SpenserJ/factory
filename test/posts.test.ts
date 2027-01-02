@@ -6,6 +6,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { daemonRequest, dev, fixture } from "./fixture.ts";
 import type { Run } from "../shared/index.ts";
 import { draft } from "../shared/index.ts";
+import { defined } from "../shared/defined.ts";
 
 const items = ["first", "second"].map((id) => ({
   id,
@@ -98,14 +99,17 @@ for (const repeat of [false, true])
     if (repeat) put("repeat-misplacement", true);
     put("report", { status: "done", produced: [], posted: [first, second], missing: [] });
     const waiting = await gate(preview, "approve", choices);
-    const question = waiting.questions![0]!;
+    const question = defined(waiting.questions?.[0]);
     assert.equal(question.message, "Permission");
     await request("POST", `/answer/${id}/${waiting.runId}/${question.id}`, { reply: "Yes" });
     const result = await settled();
     assert.equal(result.status, repeat ? "failed" : "done", result.error);
     assert.equal(result.steps[1]?.batch?.phase, repeat ? "reconcile" : "complete");
     assert.equal(result.questions, undefined);
-    assert.equal(readFileSync(join(workspace, preview.folder!, preview.step, "HANDOFF.md"), "utf8"), preview.handoff);
+    assert.equal(
+      readFileSync(join(workspace, defined(preview.folder), preview.step, "HANDOFF.md"), "utf8"),
+      preview.handoff,
+    );
     assert.equal(readFileSync(join(workspace, "published"), "utf8"), "once");
   });
 
@@ -136,7 +140,7 @@ test("a receipt for a different issue cannot complete an approved post", async (
   });
   const failed = await gate(preview, "approve", choices);
   assert.equal(failed.batch?.phase, "reconcile");
-  assert.match(failed.error!, /comment permalink for first/);
+  assert.match(defined(failed.error), /comment permalink for first/);
 });
 
 test("restart consumes an acknowledged posting submission without another posting Session", async (t) => {
@@ -174,7 +178,7 @@ test("rewinding after posting preserves receipts and requires a new decision wit
   const revised = await settled();
   assert.equal(revised.batch?.phase, "preview");
   assert.deepEqual(revised.retired?.[0]?.batch?.posted, [first, second]);
-  assert.ok(revised.steps[0]!.prompt.includes(first.url));
+  assert.ok(defined(revised.steps[0]).prompt.includes(first.url));
   assert.equal(
     revised.steps.some((s) => s.name.endsWith(".post")),
     false,
@@ -187,7 +191,7 @@ test("rewinding after posting preserves receipts and requires a new decision wit
     choices.map((c) => ({ ...c, include: false })),
   );
   assert.equal(done.status, "done");
-  assert.equal(done.steps[1]!.sessionId, undefined);
+  assert.equal(defined(done.steps[1]).sessionId, undefined);
 });
 
 const pull = { id: "pr", url: "https://github.com/example/app/pull/12" };
@@ -235,13 +239,13 @@ test("an ungated /pr Draft is validated and its posted PR is recorded", async (t
   const { home, put, id, gate, preview } = await setup(t, { prompt: "/pr Use the template.", gated: false });
   assert.equal(preview.step, "pr");
   assert.equal(preview.batch?.phase, "preview", preview.error);
-  assert.match(preview.steps[4]!.prompt, new RegExp(`If you draft the PR instead[^]*Head: factory/${id}`));
+  assert.match(defined(preview.steps[4]).prompt, new RegExp(`If you draft the PR instead[^]*Head: factory/${id}`));
   github(home, id);
   put("report", { status: "done", produced: [], posted: [pull], missing: [] });
   const done = await gate(preview, "approve", [{ id: "pr", include: true }]);
   assert.equal(done.step, "next", done.error);
   assert.equal(done.prUrl, pull.url);
-  assert.match(done.steps[5]!.prompt, /Use gh to open only the approved PR/);
+  assert.match(defined(done.steps[5]).prompt, /Use gh to open only the approved PR/);
 });
 
 test("reconciliation rejects mismatched head and base branches before accepting a verified PR", async (t) => {
@@ -376,18 +380,21 @@ test("explicitly reported unattended PRs are verified without a posting Gate", a
 test("Gate survives restart, versions send-backs, and retries only known missing posts", async (t) => {
   const { put, cli, id, workspace, gate, settled, preview, request } = await setup(t);
   assert.equal(preview.status, "waiting");
-  assert.match(preview.steps![0]!.prompt, /Draft even explicitly requested PRs/);
+  assert.match(defined(preview.steps[0]).prompt, /Draft even explicitly requested PRs/);
   await cli("stop");
   await cli("show", id);
   put("resume", true);
-  const revised = await gate(preview, "send-back", [{ ...choices[0], note: "Shorter" }, choices[1]!]);
+  const revised = await gate(preview, "send-back", [{ ...choices[0], note: "Shorter" }, defined(choices[1])]);
   assert.equal(revised.sessionId, preview.sessionId);
   assert.notEqual(revised.folder, preview.folder);
-  assert.equal(readFileSync(join(workspace, preview.folder!, preview.step, "HANDOFF.md"), "utf8"), preview.handoff);
-  assert.match(revised.steps![0]!.prompt, /Shorter/);
+  assert.equal(
+    readFileSync(join(workspace, defined(preview.folder), preview.step, "HANDOFF.md"), "utf8"),
+    preview.handoff,
+  );
+  assert.match(defined(revised.steps[0]).prompt, /Shorter/);
   await gate(preview, "approve", choices, 409);
   put("report", { status: "failed", produced: [first.url], posted: [first], missing: ["second"] });
-  await gate(revised, "approve", [choices[0]!, { ...choices[1], note: "Add date" }], 400);
+  await gate(revised, "approve", [defined(choices[0]), { ...choices[1], note: "Add date" }], 400);
   const partial = await gate(revised, "approve", choices);
   assert.notEqual(partial.sessionId, revised.sessionId);
   assert.equal(partial.batch?.phase, "retry");
@@ -409,7 +416,7 @@ test("Gate survives restart, versions send-backs, and retries only known missing
   await cli("retry", id);
   const done = await settled();
   assert.equal(done.step, "next");
-  const post = done.steps![1]!;
+  const post = defined(done.steps[1]);
   const { args, message } = JSON.parse(
     readFileSync(join(workspace, post.folder, post.name, "HANDOFF.md.received"), "utf8"),
   );
@@ -432,9 +439,9 @@ test("Skip posting records the decision and continues without a posting Session"
   );
   assert.equal(done.step, "next");
   assert.equal(done.status, "done");
-  const post = done.steps![1]!;
+  const post = defined(done.steps[1]);
   assert.ok(!post.sessionId);
-  assert.match(post.handoff!, /Human chose Skip posting/);
+  assert.match(defined(post.handoff), /Human chose Skip posting/);
   assert.deepEqual(post.batch?.posted, []);
 });
 
@@ -442,25 +449,25 @@ test("unknown posts require reconciliation, not blind retry, and completion need
   const { put, cli, id, gate, preview, workspace } = await setup(t);
   const revised = await gate(preview, "send-back", choices);
   assert.notEqual(revised.sessionId, preview.sessionId);
-  assert.ok(revised.steps![0]!.prompt.includes(preview.handoff!));
+  assert.ok(defined(revised.steps[0]).prompt.includes(defined(preview.handoff)));
   writeFileSync(join(workspace, "finish"), "exit");
-  const failed = await gate(revised, "approve", [choices[0]!, { id: "second", include: false }]);
+  const failed = await gate(revised, "approve", [defined(choices[0]), { id: "second", include: false }]);
   assert.equal(failed.batch?.phase, "reconcile");
-  assert.doesNotMatch(failed.steps![1]!.prompt, /Body second/);
+  assert.doesNotMatch(defined(failed.steps[1]).prompt, /Body second/);
   await assert.rejects(cli("retry", id), /Gate/);
   await gate(failed, "reconcile", [], 400);
   put("finish", "");
   const done = await gate(failed, "reconcile", [{ ...first, include: false }]);
   assert.equal(done.step, "next");
   assert.equal(done.status, "done");
-  assert.ok(!done.steps![1]!.sessionId);
-  assert.ok(done.steps![1]!.handoff?.includes(first.url));
+  assert.ok(!defined(done.steps[1]).sessionId);
+  assert.ok(defined(done.steps[1]).handoff?.includes(first.url));
 });
 
 test("restarting and retrying a failed revision keep the send-back notes", async (t) => {
   const { cli, id, gate, settled, preview, workspace, request } = await setup(t);
   writeFileSync(join(workspace, "finish"), "exit");
-  const failed = await gate(preview, "send-back", [{ ...choices[0], note: "Shorter" }, choices[1]!]);
+  const failed = await gate(preview, "send-back", [{ ...choices[0], note: "Shorter" }, defined(choices[1])]);
   assert.equal(failed.status, "failed");
   await request("POST", `/recover/${id}`, {
     action: "move",
@@ -473,12 +480,12 @@ test("restarting and retrying a failed revision keep the send-back notes", async
   });
   const restarted = await settled();
   assert.equal(restarted.status, "failed");
-  assert.match(restarted.steps[0]!.prompt, /Shorter.*Keep the examples/s);
+  assert.match(defined(restarted.steps[0]).prompt, /Shorter.*Keep the examples/s);
   writeFileSync(join(workspace, "finish"), "");
   await cli("retry", id);
   const revised = await settled();
   assert.equal(revised.batch?.phase, "preview");
-  assert.match(revised.steps![0]!.prompt, /Shorter/);
+  assert.match(defined(revised.steps[0]).prompt, /Shorter/);
 });
 
 test("material changes return to approval without allowing Clear", async (t) => {
@@ -489,9 +496,9 @@ test("material changes return to approval without allowing Clear", async (t) => 
   assert.equal(blocked.batch?.phase, "revise");
   await assert.rejects(cli("clear", id), /Gate/);
   put("report", { status: "done", produced: [second.url], posted: [second], missing: [] });
-  const done = await gate(blocked, "approve", [choices[1]!]);
-  assert.match(done.steps![1]!.prompt, /Changed/);
-  assert.deepEqual(done.steps![1]!.batch?.posted, [first, second]);
+  const done = await gate(blocked, "approve", [defined(choices[1])]);
+  assert.match(defined(done.steps[1]).prompt, /Changed/);
+  assert.deepEqual(defined(done.steps[1]).batch?.posted, [first, second]);
 });
 
 test("human confirmation of a missing item preserves known receipts and approved content", async (t) => {
@@ -501,10 +508,10 @@ test("human confirmation of a missing item preserves known receipts and approved
   assert.equal(failed.batch?.phase, "reconcile");
   await gate(failed, "reconcile", choices, 400);
   put("report", { status: "done", produced: [second.url], posted: [second], missing: [] });
-  const done = await gate(failed, "reconcile", [choices[1]!]);
-  assert.doesNotMatch(done.steps![1]!.prompt, /Body first/);
-  assert.match(done.steps![1]!.prompt, /Body second/);
-  assert.deepEqual(done.steps![1]!.batch?.posted, [first, second]);
+  const done = await gate(failed, "reconcile", [defined(choices[1])]);
+  assert.doesNotMatch(defined(done.steps[1]).prompt, /Body first/);
+  assert.match(defined(done.steps[1]).prompt, /Body second/);
+  assert.deepEqual(defined(done.steps[1]).batch?.posted, [first, second]);
 });
 
 test("Send back after partial posting revises only missing IDs and preserves receipts across Retry", async (t) => {
@@ -515,19 +522,19 @@ test("Send back after partial posting revises only missing IDs and preserves rec
   put("draft", { items });
   const failed = await gate(blocked, "send-back", [{ ...choices[1], note: "Shorter" }]);
   assert.equal(failed.status, "failed");
-  assert.match(failed.error!, /Revise exactly the missing IDs/);
+  assert.match(defined(failed.error), /Revise exactly the missing IDs/);
   put("draft", { items: [{ ...items[1], content: "Short" }] });
   await cli("retry", id);
   const revised = await settled();
   assert.equal(revised.batch?.phase, "revise");
   assert.deepEqual(revised.batch.posted, [first]);
-  assert.match(revised.steps[1]!.prompt, /Shorter/);
-  assert.match(revised.steps[1]!.prompt, /DRAFT\.json[^\n]*complete_step/);
-  assert.doesNotMatch(revised.steps[1]!.prompt, /\/factory-post/);
+  assert.match(defined(revised.steps[1]).prompt, /Shorter/);
+  assert.match(defined(revised.steps[1]).prompt, /DRAFT\.json[^\n]*complete_step/);
+  assert.doesNotMatch(defined(revised.steps[1]).prompt, /\/factory-post/);
   put("report", { status: "done", produced: [second.url], posted: [second], missing: [] });
-  const done = await gate(revised, "approve", [choices[1]!]);
+  const done = await gate(revised, "approve", [defined(choices[1])]);
   assert.equal(done.step, "next");
-  assert.match(done.steps[1]!.prompt, /"content":"Short"/);
-  assert.doesNotMatch(done.steps[1]!.prompt, /Body first/);
-  assert.deepEqual(done.steps[1]!.batch?.posted, [first, second]);
+  assert.match(defined(done.steps[1]).prompt, /"content":"Short"/);
+  assert.doesNotMatch(defined(done.steps[1]).prompt, /Body first/);
+  assert.deepEqual(defined(done.steps[1]).batch?.posted, [first, second]);
 });

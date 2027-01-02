@@ -4,6 +4,9 @@
   "type": "module",
   "packageManager": "pnpm@10.28.2",
   "engines": { "node": ">=24" },
+  "lint-staged": {
+    "*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}": "pnpm lint:fix --no-errors-on-unmatched"
+  },
   "scripts": {
     "factory": "node cli/main.ts",
     "dev": "node test/dev.ts",
@@ -11,7 +14,7 @@
     "build": "vite build web",
     "build:test": "vite build web --mode test --outDir ../dist/test",
     "check": "tsc --noEmit",
-    "lint": "biome check",
+    "lint": "biome check --error-on-warnings",
     "lint:fix": "pnpm lint --write",
     "test": "pnpm build:test && pnpm run '/^test:(unit|process)$/'",
     "test:unit": "sh test/offline vitest run",
@@ -22,6 +25,7 @@
     "@biomejs/biome": "2.6.11",
     "@types/node": "^24",
     "jsdom": "^27",
+    "lint-staged": "17.7.1",
     "playwright": "^1.56",
     "typescript": "^5.9",
     "vite": "^7",

@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { setTimeout as wait } from "node:timers/promises";
 import { createInterface } from "node:readline/promises";
-import { resolveRequest } from "@factory/shared";
+import { defined, resolveRequest } from "@factory/shared";
 import { commands } from "./commands.ts";
 
 async function api(method: string, path: string, body?: unknown) {
@@ -21,8 +21,12 @@ async function api(method: string, path: string, body?: unknown) {
       const result = await response.json();
       if (!response.ok) throw Error(String(result));
       return result;
-    } catch (error: any) {
-      if (error.code !== "ENOENT" && error.cause?.code !== "ECONNREFUSED") throw error;
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      const missing = "code" in error && error.code === "ENOENT";
+      const cause = error.cause;
+      const refused = cause instanceof Error && "code" in cause && cause.code === "ECONNREFUSED";
+      if (!missing && !refused) throw error;
       if (path === "/stop") return;
       if (!attempt) {
         const daemon = fileURLToPath(new URL("../daemon/main.ts", import.meta.url));
@@ -46,7 +50,7 @@ async function validate(pipeline: string, args: string[]) {
   if (process.stdin.isTTY && Object.hasOwn(config.pipelines, pipeline)) {
     const rl = createInterface({ input: process.stdin, output: process.stderr });
     try {
-      for (const [i, [name, param]] of Object.entries(config.pipelines[pipeline]!.params).entries())
+      for (const [i, [name, param]] of Object.entries(defined(config.pipelines[pipeline]).params).entries())
         if (param.required && !param.default && !args[i]?.trim()) args[i] = await rl.question(`${name}: `);
     } finally {
       rl.close();

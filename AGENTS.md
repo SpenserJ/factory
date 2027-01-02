@@ -4,6 +4,10 @@ Guidance for agents working on `SpenserJ/factory`. See `README.md` for what the 
 
 When organizing or reviewing code, see [Naming and organizing code](docs/code-organization.md).
 
+## Before committing
+
+Run `pnpm lint` and `pnpm check` before every commit, even when Git hooks are disabled. Use `pnpm lint:fix` for safe fixes, review the diff, and resolve remaining errors and warnings in code. Both checks must pass.
+
 ## Agent skills
 
 ### Pull requests

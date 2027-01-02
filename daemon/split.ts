@@ -1,6 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { resolveRequest, splitDraft, type Batch, type Run } from "@factory/shared";
+import { defined, resolveRequest, splitDraft, type Batch, type Run } from "@factory/shared";
 import { loadConfig } from "@factory/shared/local";
 import { blockers } from "./blockers.ts";
 import { issueRef, postedMap } from "./wayfinder.ts";
@@ -13,7 +13,7 @@ export function clearedMap(run: Run) {
 
 export function splitBatch(raw: unknown, map: string): Batch {
   const { items } = splitDraft.parse(raw);
-  const repo = issueRef(map).split("#")[0]!;
+  const repo = defined(issueRef(map).split("#")[0]);
   const byId = new Map(items.map((item) => [item.id, item]));
   if (byId.size !== items.length) throw Error("Draft IDs must be unique");
   const ordered: typeof items = [];
@@ -33,7 +33,7 @@ export function splitBatch(raw: unknown, map: string): Batch {
     visiting.add(id);
     for (const dependency of blockedBy) {
       visit(dependency);
-      if (item.include && !byId.get(dependency)!.include) throw Error(`Missing included blocker ${dependency}`);
+      if (item.include && !defined(byId.get(dependency)).include) throw Error(`Missing included blocker ${dependency}`);
     }
     visiting.delete(id);
     seen.add(id);
@@ -67,12 +67,12 @@ export async function verifySplit(batch: Batch, map: string, dir: string, signal
   writeFileSync(join(dir, "POSTED.json"), JSON.stringify(Object.fromEntries(mapping), null, 2));
   for (const item of batch.items) {
     if (!item.include) continue;
-    const ref = mapping.get(item.id)!.ref;
+    const ref = defined(mapping.get(item.id)).ref;
     const actual = await blockers(ref, signal, { mapRef: issueRef(map) });
     if (actual !== "clear" && !Array.isArray(actual)) throw Error(`Cannot verify ${ref}`);
     const edges = new Set(actual === "clear" ? [] : actual.map((value) => value.toLowerCase()));
-    for (const id of item.blockedBy!) {
-      const blocker = mapping.get(id)!.ref;
+    for (const id of defined(item.blockedBy)) {
+      const blocker = defined(mapping.get(id)).ref;
       if (!edges.has(blocker.toLowerCase()))
         throw Error(`Missing native blocker ${blocker} on ${ref}. Repair before Retry.`);
     }

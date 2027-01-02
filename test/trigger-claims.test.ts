@@ -4,6 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { dev } from "./fixture.ts";
 import { setup, epoch, implementation, leaf, searches } from "./trigger-fixture.ts";
+import { defined } from "../shared/defined.ts";
 
 test("competing issue searches share a listing, skip non-leaves, reservations and stale assignments", async (t) => {
   const { configure, start, get, finish, respond, activations, home } = setup(t);
@@ -46,7 +47,7 @@ test("competing issue searches share a listing, skip non-leaves, reservations an
   for (const a of list) {
     assert.equal(a.result, "accepted");
     assert.equal(a.items?.[0]?.claim?.state, "verified");
-    assert.equal((await get("show", a.task!)).params.issue, `example/app#${a.selection}`);
+    assert.equal((await get("show", defined(a.task))).params.issue, `example/app#${a.selection}`);
   }
   assert.ok((await get("list")).some((task: { id: string }) => task.id === paused.id));
   const reads = readFileSync(join(home, "reads"), "utf8");
@@ -100,7 +101,7 @@ test("a rejected assignment can retry without resolving ownership, unlike a co-a
   finish();
   await start();
   const [a] = await activations(1);
-  const [rejected, raced] = a!.items!;
+  const [rejected, raced] = defined(a?.items);
   assert.equal(rejected?.claim, undefined);
   assert.match(rejected?.error ?? "", /422/);
   assert.equal(raced?.claim?.state, "uncertain");
@@ -109,7 +110,7 @@ test("a rejected assignment can retry without resolving ownership, unlike a co-a
   await get("triggers", "reject", raced.id);
   assert.deepEqual(JSON.parse(readFileSync(join(home, "assigned-3"), "utf8")), [{ login: "other" }, { login: "Me" }]);
   respond(pages);
-  await get("triggers", "retry", a!.id);
+  await get("triggers", "retry", defined(a).id);
   const [retried] = await activations(1);
   assert.deepEqual(
     retried?.items?.map((i) => i.result),
@@ -144,10 +145,10 @@ test("interrupted assignment requires confirmation; rejection never writes and n
   await until(async () => existsSync(join(home, "assigned-2")), Boolean);
   await cli("stop");
   const [a] = await activations(1);
-  const [first, second] = a!.items!;
+  const [first, second] = defined(a?.items);
   assert.equal(first?.claim?.state, "uncertain");
   assert.equal(second?.claim?.state, "uncertain");
-  await assert.rejects(cli("triggers", "retry", a!.id), /ownership/);
+  await assert.rejects(cli("triggers", "retry", defined(a).id), /ownership/);
   await get("triggers", "reject", second.id);
   await get("triggers", "confirm", first.id);
   const [resolved] = await activations(1);
@@ -187,23 +188,23 @@ test("take all retains verified failures for retry and targeted release after re
   finish();
   await start();
   const [a] = await activations(1);
-  const [first, second] = a!.items!;
+  const [first, second] = defined(a?.items);
   assert.equal(first?.claim?.state, "verified");
-  assert.match(first.error!, /clone refused/);
+  assert.match(defined(first.error), /clone refused/);
   unlinkSync(join(home, "fail-create"));
-  await get("triggers", "retry", a!.id);
+  await get("triggers", "retry", defined(a).id);
   const [retried] = await activations(1);
   assert.equal(retried?.items?.[0]?.task, first.id);
   await assert.rejects(cli("triggers", "release", first.id), /Claim unavailable/);
   assert.doesNotMatch(readFileSync(join(home, "reads"), "utf8"), /-X DELETE/);
   enable({});
   assert.equal((await get("triggers")).activations[0].result, "cancelled");
-  await get("triggers", "confirm", second!.id);
+  await get("triggers", "confirm", defined(second).id);
   enable({ next: implementation });
   await cli("stop");
   const file = join(home, "assigned-3");
   writeFileSync(file, JSON.stringify([{ login: "Me" }, { login: "other" }]));
-  const released = await get("triggers", "release", second!.id);
+  const released = await get("triggers", "release", defined(second).id);
   assert.equal(released.items[1].claim.state, "released");
   assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), [{ login: "other" }]);
   assert.deepEqual(JSON.parse(readFileSync(join(home, "assigned-2"), "utf8")), [{ login: "Me" }]);

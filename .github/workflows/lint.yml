@@ -20,15 +20,10 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
           node-version: 24
       - run: corepack enable
       - run: pnpm install --frozen-lockfile
-      - run: |
-          # Biome treats a failed diff as an empty file list.
-          base=$(git merge-base "${{ github.event.pull_request.base.sha }}" HEAD)
-          git diff --name-only "$base" HEAD > /dev/null
-          pnpm lint --changed --since="$base" --no-errors-on-unmatched
+      - run: pnpm lint

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { cronMatch, scheduled, type Activation } from "@factory/shared";
+import { defined, cronMatch, scheduled, type Activation } from "@factory/shared";
 import { home } from "@factory/shared/local";
 import { z } from "zod";
 import { holdsClaim } from "./claims.ts";
@@ -29,7 +29,7 @@ export function createSchedules(signal: AbortSignal, refresh: () => void) {
     if (a && a.result !== "pending") {
       let finished = 0;
       for (let i = activations.length - 1; i >= 0; i--) {
-        const entry = activations[i]!;
+        const entry = defined(activations[i]);
         if (entry.trigger !== a.trigger || entry.result === "pending" || entry.items?.some(holdsClaim)) continue;
         if (++finished > 100) activations.splice(i, 1);
       }

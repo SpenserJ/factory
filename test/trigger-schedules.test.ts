@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import test from "node:test";
 import { rule, pull, waiting, epoch, implementation, leaf, searches } from "./trigger-fixture.ts";
+import { defined } from "../shared/defined.ts";
 
 const everyMinute = { cron: "* * * * *", timeZone: "UTC" };
 
@@ -16,9 +17,9 @@ test("a scheduled take-all claims every eligible issue across pages", async (t) 
     batch?.items?.map((item) => item.selection),
     [2, 3, 4],
   );
-  for (const item of batch!.items!) {
+  for (const item of batch.items) {
     assert.equal(item.claim?.state, "verified");
-    assert.equal((await get("show", item.task!)).params.issue, `example/app#${item.selection}`);
+    assert.equal((await get("show", defined(item.task))).params.issue, `example/app#${item.selection}`);
   }
 });
 
@@ -34,7 +35,7 @@ test("a failed scheduled wait can retry only after its successor settles", async
   time(120);
   const [, active] = await inspect((list) => list[1]?.poll?.result === "empty");
   await assert.rejects(cli("triggers", "retry", failed.id), /other scheduled Activation/);
-  await get("triggers", "cancel", active!.id);
+  await get("triggers", "cancel", defined(active).id);
   await get("triggers", "retry", failed.id);
   await inspect(([a]) => a?.id === failed.id && a.poll?.result === "empty");
 });
@@ -53,7 +54,7 @@ test("confirming an older Claim verifies ownership without overlapping a schedul
   const [verified] = (await get("triggers")).activations;
   assert.equal(verified.items[0].claim.state, "verified");
   assert.equal(verified.result, "failed");
-  await get("triggers", "cancel", active!.id);
+  await get("triggers", "cancel", defined(active).id);
   await get("triggers", "retry", failed.id);
   assert.equal((await activations(2))[0]?.result, "accepted");
 });
@@ -99,8 +100,8 @@ test("daily cron starts at the next match and restores only the latest missed oc
   assert.equal(a.sourceRun, undefined);
   assert.equal(a.result, "accepted");
   assert.equal(a.items?.length, 2);
-  for (const item of a.items!)
-    assert.equal((await get("show", item.task!)).params.change, `other/lib#${item.selection}`);
+  for (const item of a.items)
+    assert.equal((await get("show", defined(item.task))).params.change, `other/lib#${item.selection}`);
   await cli("stop");
   const restored = await get("triggers");
   assert.equal(restored.schedules.morning.nextCheck, epoch + 4 * day * 1000);
@@ -126,7 +127,7 @@ test("every other hour fires without CLI traffic and a slow scan gets one fresh 
   assert.equal(first.result, "empty");
   assert.equal(second?.scheduledAt, epoch + 4 * tick * 1000);
   assert.equal(second.items?.length, 1);
-  assert.equal((await get("show", second.task!)).params.change, "other/lib#7");
+  assert.equal((await get("show", defined(second.task))).params.change, "other/lib#7");
   assert.equal(scans(), 2);
 });
 
@@ -152,8 +153,8 @@ test("a scheduled take-two retries only the failed PR after restart", async (t) 
     batch?.items?.map((item) => item.selection),
     [7, 8],
   );
-  for (const item of batch!.items!)
-    assert.equal((await get("show", item.task!)).params.change, `other/lib#${item.selection}`);
+  for (const item of batch.items)
+    assert.equal((await get("show", defined(item.task))).params.change, `other/lib#${item.selection}`);
 });
 
 test("scheduled waits absorb ticks across edits and restarts without moving their poll", async (t) => {
@@ -174,7 +175,7 @@ test("scheduled waits absorb ticks across edits and restarts without moving thei
   respond([[pull(1)]]);
   time(210);
   const [queued] = await activations(1);
-  assert.equal((await get("show", queued!.task!)).params.scope, "full");
+  assert.equal((await get("show", defined(queued?.task))).params.scope, "full");
   time(240);
   await inspect((list) => list[1]?.poll?.result === "empty");
   enable({});
@@ -213,7 +214,7 @@ test("a scheduled issue batch honors retry backoff before catching up", async (t
   for (const [index, a] of list.entries()) {
     const item = a.items?.[0];
     assert.equal(item?.result, "accepted");
-    assert.equal((await get("show", item.task!)).params.issue, `example/app#${index + 2}`);
+    assert.equal((await get("show", defined(item.task))).params.issue, `example/app#${index + 2}`);
   }
   assert.equal(readFileSync(file("reads"), "utf8").match(/-X POST/g)?.length, 2);
 });

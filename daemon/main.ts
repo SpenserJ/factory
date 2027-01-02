@@ -3,6 +3,7 @@ import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
 import { pathToFileURL } from "node:url";
 import {
+  defined,
   decision,
   input,
   pendingGate,
@@ -103,7 +104,7 @@ const server = createServer(async (req, res) => {
     res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
     res.end(JSON.stringify(value));
   }
-  const { headers, method, url } = req;
+  const { headers, method, url = "" } = req;
   if (headers.host !== host || (headers.origin !== undefined && headers.origin !== origin))
     return send(403, "Forbidden");
   if (method === "GET" && url?.startsWith("/login/")) {
@@ -140,10 +141,10 @@ const server = createServer(async (req, res) => {
       res.write("data: connected\n\n");
       return;
     }
-    if (method === "GET" && (url === "/" || /^\/assets\/[\w-]+\.(js|css)$/.test(url!))) {
-      const asset = new URL(url === "/" ? "index.html" : url!.slice(1), web);
+    if (method === "GET" && (url === "/" || /^\/assets\/[\w-]+\.(js|css)$/.test(url))) {
+      const asset = new URL(url === "/" ? "index.html" : url.slice(1), web);
       if (!existsSync(asset)) return send(404, "Build the interface with pnpm build");
-      const mime = url === "/" ? "text/html" : url!.endsWith(".css") ? "text/css" : "text/javascript";
+      const mime = url === "/" ? "text/html" : url.endsWith(".css") ? "text/css" : "text/javascript";
       res.writeHead(200, {
         "Content-Type": mime,
         "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'",
@@ -154,7 +155,7 @@ const server = createServer(async (req, res) => {
     if (method === "GET" && url === "/tasks") return send(200, tasks.list());
     const hunks = url?.match(/^\/review-hunks\/([^/]+)\/([^/]+)\/(\d+)$/);
     if (method === "GET" && hunks) {
-      const run = tasks.run(hunks[1]!);
+      const run = tasks.run(defined(hunks[1]));
       if (!run || run.runId !== hunks[2] || run.generation !== Number(hunks[3])) return send(409, "Review changed");
       try {
         return send(200, await reviewHunks(run));
@@ -164,7 +165,8 @@ const server = createServer(async (req, res) => {
     }
     const source = url?.match(/^\/sources\/([^/]+)(?:\/(.+))?$/);
     if (method === "GET" && source) {
-      const task = tasks.request(source[1]!) ?? tasks.run(source[1]!);
+      const id = defined(source[1]);
+      const task = tasks.request(id) ?? tasks.run(id);
       if (!task || ("archived" in task && task.archived)) return send(404, "Task not found");
       const context = taskContext(task);
       if (!source[2]) return send(200, context);
@@ -174,7 +176,7 @@ const server = createServer(async (req, res) => {
     if (method === "GET" && url === "/triggers") return send(200, triggers.list());
     const activation = url?.match(/^\/triggers\/([^/]+)\/(cancel|retry|confirm|reject|release)$/);
     if (method === "POST" && activation) {
-      const result = await triggers.change(activation[1]!, activation[2]!);
+      const result = await triggers.change(defined(activation[1]), defined(activation[2]));
       return typeof result === "string" ? send(409, result) : send(200, result);
     }
     if (method === "GET" && url?.startsWith("/runs/")) {
@@ -184,15 +186,15 @@ const server = createServer(async (req, res) => {
     const archive = url?.match(/^\/archive\/([^/]+)\/([^/]+)\/(confirm|delete|keep|cancel)(?:\/([^/]+))?$/);
     if (method === "POST" && archive) {
       const [, id, expectedRunId, action, refusal] = archive;
-      const run = tasks.run(id!);
+      const run = tasks.run(defined(id));
       if (!run) return send(404, "Run not found");
       if (expectedRunId !== run.runId) return send(409, "Run changed. Refresh and try again.");
-      const conflict = await tasks.archive(run, action!, refusal);
+      const conflict = await tasks.archive(run, defined(action), refusal);
       return conflict ? send(409, conflict) : send(200, tasks.run(run.id));
     }
     const merge = url?.match(/^\/merge\/([^/]+)\/([^/]+)\/(\d+)$/);
     if (method === "POST" && merge) {
-      const result = await gates.merge(merge[1]!, merge[2]!, Number(merge[3]));
+      const result = await gates.merge(defined(merge[1]), defined(merge[2]), Number(merge[3]));
       if (typeof result === "string") return send(409, result);
       if (result.status === "failed") return send(500, result.error ?? "Run failed after Merge approval");
       return send(200, result);
@@ -200,7 +202,7 @@ const server = createServer(async (req, res) => {
     const recovery = url?.match(/^\/(cancel|stop-step|retry|clear)\/([^/]+)(?:\/(\d+))?$/);
     if (method === "POST" && recovery) {
       const [, command, id, expected] = recovery;
-      const run = tasks.run(id!);
+      const run = tasks.run(defined(id));
       if (!run) return send(404, "Run not found");
       if (expected !== undefined && Number(expected) !== (run.generation ?? run.attempts?.length ?? 0))
         return send(409, "Step attempt changed. Refresh and try again.");

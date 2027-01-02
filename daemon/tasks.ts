@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSyn
 import { isAbsolute, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
+  defined,
   checkable,
   draft,
   needs,
@@ -35,7 +36,7 @@ import { replace } from "./replace.ts";
 const file = join(home, "paused.json");
 
 export function failedMove(run: Run, error: unknown) {
-  const step = run.steps.find((s) => s.name === run.step)!;
+  const step = defined(run.steps.find((s) => s.name === run.step));
   const attempt = randomUUID();
   step.folder = `.factory/runs/${run.runId}/steps/${attempt}`;
   step.log = join(runDir, `${run.runId}.${step.name}-${attempt}.jsonl`);
@@ -78,21 +79,21 @@ export function createTasks(
       error,
       poll: undefined,
       batch: undefined,
-      hold: { ...run.hold!, intervention: mergeGate(run) ? "wait" : run.status },
+      hold: { ...defined(run.hold), intervention: mergeGate(run) ? "wait" : run.status },
     };
     saveRun(next);
     return next;
   }
 
   async function advance(run: Run) {
-    const after = run.hold!.after;
+    const after = defined(run.hold).after;
     const [hold, ...remainingHolds] = run.remainingHolds;
     const steps = run.hold?.active
       ? run.steps.map((s) => (s.name === run.step && s.status !== "done" ? { ...s, status: "cancelled" as const } : s))
       : run.steps;
     const advanced = {
       ...run,
-      pastHolds: run.pastHolds && [...run.pastHolds, { ...run.hold!, active: undefined }],
+      pastHolds: run.pastHolds && [...run.pastHolds, { ...defined(run.hold), active: undefined }],
       hold,
       remainingHolds,
       steps,
@@ -105,7 +106,7 @@ export function createTasks(
     else if (!next)
       finish({ ...advanced, status: "done", handoff: steps.findLast((s) => s.status === "done")?.handoff });
     else return kickoff({ ...advanced, status: "wait", step: next.name });
-    return runs.get(run.id)!;
+    return defined(runs.get(run.id));
   }
 
   function watch(run: Run) {
@@ -133,13 +134,13 @@ export function createTasks(
         : run.poll;
     let events: Awaited<ReturnType<typeof discussion>> | undefined;
     void schedule(polling, previous, current.intervalSeconds, async () => {
-      if (!merge) return blockers(issue!, polling, map ? "map" : "open");
+      if (!merge) return blockers(defined(issue), polling, map ? "map" : "open");
       const state = await inspectPr(current, polling);
       if (
         (state === "open" || typeof state === "object") &&
         current.reactions?.some((r) => r.event === "review-feedback")
       )
-        events = await discussion(current.pr!, polling);
+        events = await discussion(defined(current.pr), polling);
       return state;
     })
       .then(async (poll) => {
@@ -196,13 +197,13 @@ export function createTasks(
               error: error.message,
               poll: undefined,
               batch: undefined,
-              hold: { ...run.hold!, intervention: run.status },
+              hold: { ...defined(run.hold), intervention: run.status },
             };
             saveRun(next);
             return;
           }
           const failures = (run.poll?.failures ?? 0) + 1;
-          const latest = runs.get(run.id)!;
+          const latest = defined(runs.get(run.id));
           saveRun({
             ...latest,
             status: mergeGate(latest) ? "wait" : latest.status,
@@ -255,7 +256,7 @@ export function createTasks(
     if (run.step === "split.post") {
       if (run.status !== "done" || !run.batch.posted.length) return;
       const mapping = splitMapping(run.batch, clearedMap(run));
-      const refs = run.batch.items.filter((i) => i.include).map((i) => mapping.get(i.id)!.ref);
+      const refs = run.batch.items.filter((i) => i.include).map((i) => defined(mapping.get(i.id)).ref);
       const requests = devRequests(refs)
         .filter(({ key }) => !reserved.some((r) => r.pipeline === "dev" && isDeepStrictEqual(r.key, key)))
         .map((request) => ({ ...request, id: randomUUID(), number: 1 }));
@@ -360,8 +361,8 @@ export function createTasks(
   }
 
   async function approveMerge(run: Run) {
-    const hold = run.hold!;
-    const shown = run.poll!.readiness!;
+    const hold = defined(run.hold);
+    const shown = defined(run.poll?.readiness);
     checks.get(run.id)?.abort();
     starting.set(run, run.workspace);
     let merged = false;
@@ -374,18 +375,21 @@ export function createTasks(
           saveRun(next);
           return "Merge readiness changed. Review the latest checks before approving again.";
         }
-        await squash(hold.pr!, shown.sha, signal);
+        await squash(defined(hold.pr), shown.sha, signal);
         if ((await mergeState(hold.pr, signal)) !== "clear") throw Error("GitHub has not confirmed the merge");
       }
       merged = true;
-      return await advance(runs.get(run.id)!);
+      return await advance(defined(runs.get(run.id)));
     } catch (error) {
       // The saved Gate resumes polling after restart, which recognizes a merge already sent.
-      if (signal.aborted) return runs.get(run.id)!;
-      return intervene(runs.get(run.id)!, merged ? `merged, but cannot resume: ${error}` : `merge failed: ${error}`);
+      if (signal.aborted) return defined(runs.get(run.id));
+      return intervene(
+        defined(runs.get(run.id)),
+        merged ? `merged, but cannot resume: ${error}` : `merge failed: ${error}`,
+      );
     } finally {
       starting.delete(run);
-      const latest = runs.get(run.id)!;
+      const latest = defined(runs.get(run.id));
       if (latest.status === "wait" && checks.get(run.id)?.signal.aborted) watch(latest);
     }
   }
@@ -405,7 +409,7 @@ export function createTasks(
         throw Error("Workspace is being archived");
       starting.set(record, workspace);
       if ("status" in record && record.hold?.intervention) {
-        const step = record.steps.find((s) => s.name === record.step)!;
+        const step = defined(record.steps.find((s) => s.name === record.step));
         const next: Run = {
           ...record,
           status: record.hold.intervention,
@@ -421,7 +425,7 @@ export function createTasks(
         checks.get(record.id)?.abort();
         const state = await mergeState(record.hold.pr, signal);
         if (state !== "open") {
-          const latest = runs.get(record.id)!;
+          const latest = defined(runs.get(record.id));
           if (state === "clear") return await advance(latest);
           if (pendingGate(record.batch)) return intervene(latest, state);
           throw Error(`Cannot resume reaction: PR ${state}`);
@@ -447,7 +451,7 @@ export function createTasks(
       );
       if ((moving || last?.status === "wait") && runs.get(record.id) !== last) {
         session.close();
-        const latest = runs.get(record.id)!;
+        const latest = defined(runs.get(record.id));
         watch(latest);
         if (moving) throw Error("Run changed. Refresh and try again.");
         return latest;
@@ -513,7 +517,7 @@ export function createTasks(
           error: undefined,
           poll: undefined,
           generation: (run.generation ?? 0) + 1,
-          hold: { ...run.hold!, intervention: undefined },
+          hold: { ...defined(run.hold), intervention: undefined },
         },
         "advance",
       );
@@ -525,7 +529,7 @@ export function createTasks(
     try {
       if (session) {
         await session.stop();
-        const stopped = runs.get(run.id)!;
+        const stopped = defined(runs.get(run.id));
         if (!stopped.stopped || stopped.generation !== run.generation)
           throw Error("Step changed while stopping. Refresh and try again.");
         next = move(stopped, action);
@@ -552,13 +556,13 @@ export function createTasks(
     )
       throw Error("Expected one decision per Finding");
     const index = run.steps.findIndex((step) => step.name === run.step);
-    const source = run.steps[index]!;
+    const source = defined(run.steps[index]);
     const dir = join(run.workspace, source.folder, source.name);
     replace(join(dir, "DECISIONS.json"), JSON.stringify(selections));
     if (selections.some((s) => s.action === "ask")) return kickoff({ ...run, selections });
 
     const items = findings
-      .filter((_, i) => selections[i]!.action === "keep")
+      .filter((_, i) => defined(selections[i]).action === "keep")
       .map((f) => ({
         id: f.id,
         sourceFinding: f.id,
@@ -581,7 +585,7 @@ export function createTasks(
     const next = { ...run, steps, selections, batch, findings: undefined, generation: (run.generation ?? 0) + 1 };
     if (batch) next.status = "waiting";
     else if (run.hold?.after === index + 1) next.status = run.hold.kind;
-    else if (steps[index + 1]) return kickoff({ ...next, step: steps[index + 1]!.name });
+    else if (steps[index + 1]) return kickoff({ ...next, step: defined(steps[index + 1]).name });
     else next.status = "done";
     finish(next);
     return next;

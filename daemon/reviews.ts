@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { devFindings, type Kickoff, type RunStep } from "@factory/shared";
+import { defined, devFindings, type Kickoff, type RunStep } from "@factory/shared";
 
 export const reviewDir = join(import.meta.dirname, "review");
 
@@ -28,11 +28,11 @@ export function validateReview(step: RunStep, dir: string, decisions: string[], 
   }
   if (step.reviewRole !== "address") return;
   const missing = new Set(
-    steps.filter((s) => s.reviewRole === "review").flatMap((s) => s.findingIds!.map((id) => `${s.name}:${id}`)),
+    steps.filter((s) => s.reviewRole === "review").flatMap((s) => defined(s.findingIds).map((id) => `${s.name}:${id}`)),
   );
   for (const line of decisions) {
     const match = /^- (\S+:F\d+) (accept|reject):\s*\S/.exec(line);
-    if (match && !missing.delete(match[1]!)) throw Error(`Unknown or duplicate decision: ${match[1]}`);
+    if (match && !missing.delete(defined(match[1]))) throw Error(`Unknown or duplicate decision: ${match[1]}`);
   }
   if (missing.size)
     throw Error(`Missing decisions: ${[...missing].join(", ")}. Use "- reviewer:F1 accept: reason" or reject.`);

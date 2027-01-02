@@ -6,6 +6,7 @@ import { browserContext } from "./browser.ts";
 import type { Run } from "../shared/index.ts";
 import { first, pr, reviewPipeline, second } from "./findings.ts";
 import { daemonRequest, fixture } from "./fixture.ts";
+import { defined } from "../shared/defined.ts";
 
 function setup(t: TestContext, following: object[] = []) {
   const { read, home, configure, cli, suite, request } = fixture(t);
@@ -100,8 +101,8 @@ test("batch refinement reopens the review and only a separate approval posts kep
   const revised = await show();
   assert.equal(revised.sessionId, original.sessionId);
   assert.notEqual(revised.folder, original.folder);
-  assert.match(revised.steps[0]!.prompt, /F1: Which clients\?\n\nF2: Explain naming\./);
-  assert.ok(existsSync(join(workspace, original.folder!, "inspect/HANDOFF.md")));
+  assert.match(defined(revised.steps[0]).prompt, /F1: Which clients\?\n\nF2: Explain naming\./);
+  assert.ok(existsSync(join(workspace, defined(original.folder), "inspect/HANDOFF.md")));
   const stale = await page.request.post(new URL(`/findings/${original.id}`, page.url()).href, {
     data: {
       generation: original.generation,
@@ -118,7 +119,7 @@ test("batch refinement reopens the review and only a separate approval posts kep
   assert.ok(!existsSync(join(home, "posting-session")));
   assert.equal(preview.steps.length, 1);
   assert.equal(preview.batch?.items.length, 1);
-  const item = preview.batch!.items[0]!;
+  const item = defined(preview.batch.items[0]);
   assert.equal(item.sourceFinding, "F1");
   assert.equal(item.content, first.draftComment);
   assert.equal(item.target.locator, "other/lib#42");
@@ -130,11 +131,11 @@ test("batch refinement reopens the review and only a separate approval posts kep
   const done = await show();
   assert.ok(existsSync(join(home, "posting-session")));
   assert.notEqual(done.sessionId, original.sessionId);
-  assert.doesNotMatch(done.steps[1]!.prompt, /Rename this/);
+  assert.doesNotMatch(defined(done.steps[1]).prompt, /Rename this/);
   const priorUrl = `${pr}#discussion_r1`;
   put("findings", [{ ...first, priorUrl }]);
   const next: Run = JSON.parse((await queue()).stdout);
-  const prompt = next.steps[0]!.prompt;
+  const prompt = defined(next.steps[0]).prompt;
   for (const file of ["FINDINGS.json", "DECISIONS.json"])
     assert.ok(prompt.includes(`${revised.folder}/inspect/${file}`));
   assert.match(prompt, /priorUrl/);
@@ -148,7 +149,7 @@ test("batch refinement reopens the review and only a separate approval posts kep
 
 function previousPosts(run: Run) {
   const file = `.factory/runs/${run.runId}/prior/inspect/POSTED.json`;
-  assert.ok(run.steps[0]!.prompt.includes(file));
+  assert.ok(defined(run.steps[0]).prompt.includes(file));
   return JSON.parse(readFileSync(join(run.workspace, file), "utf8"));
 }
 
@@ -211,13 +212,13 @@ test("settled findings become one review with an overridable verdict and pinned 
     { id: "F3", action: "drop" },
   ]);
   const preview = await draft();
-  const item = preview.batch!.items[0]!;
+  const item = defined(preview.batch?.items[0]);
   assert.equal(item.content, "    example\n\nRename this.");
   assert.equal(item.commit, preview.startingSha);
   assert.deepEqual(item.review?.comments, [
     { path: "api.yaml", line: 10, start_line: 8, side: "LEFT", start_side: "LEFT", body: draftComment },
   ]);
-  assert.doesNotMatch(preview.steps[1]!.prompt, /Dropped/);
+  assert.doesNotMatch(defined(preview.steps[1]).prompt, /Dropped/);
   const hunks = `/review-hunks/${preview.id}/${preview.runId}/${preview.generation}`;
   const gh = join(home, "gh");
   const original = readFileSync(gh);
@@ -244,8 +245,8 @@ esac
   await submit(true, "REQUEST_CHANGES");
   const done = await completed();
   assert.equal(done.batch?.posted.length, 1);
-  assert.match(done.steps[2]!.prompt, /"event":"REQUEST_CHANGES"/);
-  assert.match(done.steps[2]!.prompt, /repos\/other\/lib\/pulls\/42\/reviews/);
+  assert.match(defined(done.steps[2]).prompt, /"event":"REQUEST_CHANGES"/);
+  assert.match(defined(done.steps[2]).prompt, /repos\/other\/lib\/pulls\/42\/reviews/);
   const next: Run = JSON.parse((await queue()).stdout);
   const discussion = JSON.parse(
     readFileSync(join(next.workspace, ".factory/runs", next.runId, "COMMENTS.json"), "utf8"),
@@ -295,7 +296,7 @@ for (const items of [[], [second]]) {
   test(`draft a review when ${items.length ? "all findings are dropped" : "clean"}`, async (t) => {
     const { select, preview, submit, done } = await setup(t, submitReview).start(items);
     if (items.length) await select([{ id: "F2", action: "drop" }]);
-    const item = (await preview()).batch!.items[0]!;
+    const item = defined((await preview()).batch?.items[0]);
     assert.equal(item.content, "Reviewed the API.");
     assert.deepEqual(item.review?.comments, []);
     await submit(false, "APPROVE");

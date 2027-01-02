@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { fixture } from "../fixture.ts";
 import { record } from "./record.ts";
+import { defined } from "../../shared/defined.ts";
 
 async function dashboard(t: TestContext, name: string) {
   const { cli } = fixture(t);
@@ -118,7 +119,7 @@ async function dashboard(t: TestContext, name: string) {
   const posts: { path: string; body: unknown }[] = [];
   await page.route("**/tasks", (r) => r.fulfill({ json: tasks }));
   await page.route("**/sources/**", (r) => {
-    const id = r.request().url().split("/").at(-1)!;
+    const id = defined(r.request().url().split("/").at(-1));
     const titles: Record<string, string> = {
       "221": "Retry export jobs safely",
       "405": "Approve the release announcement",
