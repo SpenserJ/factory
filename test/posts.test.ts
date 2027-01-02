@@ -92,25 +92,48 @@ async function setup(
   return { put, cli, id, home, workspace, gate, settled, request, preview: await settled() };
 }
 
-for (const repeat of [false, true])
-  test(`misplaced posting receipt after a native Question: ${repeat ? "reconcile" : "repair without reposting"}`, async (t) => {
+for (const scenario of ["repair", "repeat", "malformed"])
+  test(`misplaced posting receipt after a native Question: ${scenario}`, async (t) => {
     const { put, workspace, gate, preview, request, id, settled } = await setup(t);
     put("misplace", true);
-    if (repeat) put("repeat-misplacement", true);
+    if (scenario === "malformed") put("broken-receipt-question", true);
+    if (scenario === "repeat") {
+      put("repeat-misplacement", true);
+      put("receipt-question", true);
+    }
     put("report", { status: "done", produced: [], posted: [first, second], missing: [] });
     const waiting = await gate(preview, "approve", choices);
     const question = defined(waiting.questions?.[0]);
     assert.equal(question.message, "Permission");
     await request("POST", `/answer/${id}/${waiting.runId}/${question.id}`, { reply: "Yes" });
+    if (scenario === "repeat") {
+      const followup = await settled();
+      const receipt = defined(followup.questions?.[0]);
+      assert.equal(receipt.items[0]?.prompt, "Which receipt?");
+      await request("POST", `/answer/${id}/${waiting.runId}/${receipt.id}`, { receipt: "Use the original" });
+    }
     const result = await settled();
-    assert.equal(result.status, repeat ? "failed" : "done", result.error);
-    assert.equal(result.steps[1]?.batch?.phase, repeat ? "reconcile" : "complete");
+    const repaired = scenario === "repair";
+    assert.equal(result.status, repaired ? "done" : "failed", result.error);
+    assert.equal(result.steps[1]?.batch?.phase, repaired ? "complete" : "reconcile");
     assert.equal(result.questions, undefined);
     assert.equal(
       readFileSync(join(workspace, defined(preview.folder), preview.step, "HANDOFF.md"), "utf8"),
       preview.handoff,
     );
     assert.equal(readFileSync(join(workspace, "published"), "utf8"), "once");
+    const post = defined(result.steps[1]);
+    const path = `${post.folder}/${post.name}/HANDOFF.md`;
+    const transcript = readFileSync(join(workspace, post.folder, post.name, "TRANSCRIPT.md"), "utf8");
+    assert.match(transcript, /Publication complete\./);
+    const prompts = transcript.split("## Prompt\n\n").slice(1);
+    assert.equal(prompts.filter((prompt) => prompt.startsWith("Repair ")).length, repaired ? 1 : 2);
+    for (const prompt of prompts) {
+      assert.ok(prompt.includes(path));
+      assert.match(prompt, /complete_step/);
+      assert.match(prompt, /read-only/);
+    }
+    assert.deepEqual(post.batch?.posted, repaired ? [first, second] : []);
   });
 
 test("GitHub PR receipts match issue numbers and Files changed locators", async (t) => {
@@ -149,6 +172,10 @@ test("restart consumes an acknowledged posting submission without another postin
   put("report", { status: "done", produced: [], posted: [first, second], missing: [] });
   await request("POST", `/gate/${id}`, { generation: preview.generation, action: "approve", items: choices });
   await t.waitFor(() => assert.ok(existsSync(join(workspace, "accepted"))));
+  assert.equal(
+    readFileSync(join(workspace, defined(preview.folder), preview.step, "HANDOFF.md"), "utf8"),
+    preview.handoff,
+  );
   await cli("stop");
   unlinkSync(join(workspace, "hold-accepted"));
   unlinkSync(join(workspace, "report"));
@@ -423,6 +450,7 @@ test("Gate survives restart, versions send-backs, and retries only known missing
   assert.ok(args.includes("--add-dir"));
   const skill = join(args[args.indexOf("--add-dir") + 1], ".github/skills/factory-post/SKILL.md");
   assert.ok(message.includes(skill));
+  assert.ok(message.includes(`${post.folder}/${post.name}/HANDOFF.md`));
   assert.match(readFileSync(skill, "utf8"), /^name: factory-post$/m);
   assert.doesNotMatch(post.prompt, /Body first/);
   assert.doesNotMatch(post.prompt, /Add date/);

@@ -156,6 +156,13 @@ export async function simulate(cwd, args, input, output, id, signal) {
       assert.equal(result.content.reply, "Yes");
       writeFileSync("published", "once", { flag: "wx" });
       writeFileSync(misplaced, JSON.stringify(report));
+      send({
+        method: "session/update",
+        params: {
+          sessionId,
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Publication complete." } },
+        },
+      });
       send({ id: promptId, result: { stopReason: "end_turn" } });
     } else if (id === "exchange") {
       assert.equal(result.content.reply, "Yes\nin full");
@@ -180,7 +187,10 @@ export async function simulate(cwd, args, input, output, id, signal) {
     } else if (method === "session/prompt") {
       assert.equal(params.sessionId, sessionId);
       const message = params.prompt[0].text;
-      if (message.startsWith("Repair only the factory MCP") || (message.startsWith("Repair ") && lastCall)) {
+      if (
+        message.startsWith("Repair only the factory MCP") ||
+        (message.startsWith("Repair ") && (lastCall || misplaced))
+      ) {
         assert.match(message, /Do not repeat any external writes/);
         if (questions) {
           assert.match(message, /QUESTIONS.json/);
@@ -196,10 +206,26 @@ export async function simulate(cwd, args, input, output, id, signal) {
             },
           },
         });
-        if (misplaced && existsSync("repeat-misplacement")) {
+        if (misplaced && existsSync("broken-receipt-question")) {
+          writeFileSync(handoff.replace("HANDOFF.md", "QUESTIONS.json"), "{");
+          await finish(id, "idle");
+        } else if (misplaced && repairs === 1 && existsSync("receipt-question")) {
+          writeFileSync(
+            handoff.replace("HANDOFF.md", "QUESTIONS.json"),
+            JSON.stringify({ items: [{ id: "receipt", prompt: "Which receipt?" }] }),
+          );
+          await finish(id, "idle");
+        } else if (misplaced && existsSync("repeat-misplacement")) {
           writeFileSync(misplaced, JSON.stringify(report));
           await finish(id, "idle");
         } else await finish(id, readFileSync("finish", "utf8"));
+        continue;
+      }
+      if (misplaced && message.includes("Which receipt?")) {
+        assert.match(message, /Do not repeat any external writes/);
+        assert.ok(message.includes(handoff));
+        writeFileSync(misplaced, JSON.stringify(report));
+        await finish(id, "idle");
         continue;
       }
       if (questions) {
@@ -316,6 +342,8 @@ export async function simulate(cwd, args, input, output, id, signal) {
         writeFileSync(`${dir}/FINDINGS.json`, readFileSync("findings"));
       if (assignment === "/factory-post" || (assignment.startsWith("/pr ") && existsSync("report"))) {
         report = JSON.parse(readFileSync("report", "utf8"));
+        if (existsSync("hold-accepted"))
+          writeFileSync(message.match(/^Read (.+\/implement\/HANDOFF.md)/m)[1], JSON.stringify(report));
         if (existsSync("misplace")) {
           misplaced = message.match(/^Read (.+\/implement\/HANDOFF.md)/m)[1];
           promptId = id;

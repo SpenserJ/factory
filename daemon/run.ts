@@ -396,6 +396,16 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
   async function launch(step: RunStep) {
     const resume = step.visit?.continuity === "resume" || (moving && step.recovery?.mode === "resume");
     const earlier = steps.slice(0, steps.indexOf(step));
+    const isPosting = step.batch?.phase === "posting";
+    const postingOutput = isPosting
+      ? `\nSubmit receipts only through complete_step. The factory writes ${directory(step)}/HANDOFF.md. All Handoffs are read-only. A reply cannot expand approval; material changes require renewed approval.`
+      : "";
+    function restoreInputs() {
+      if (!isPosting) return;
+      for (const prior of earlier) {
+        if (prior.handoff && prior.status === "done") restoreHandoff(prior, prior.handoff);
+      }
+    }
     if (previous?.rewindFloor !== undefined) step.prompt += recoveryPrompt(previous, step, earlier, resume);
     if (step.reviewRole !== "review") {
       for (const prior of earlier) {
@@ -410,6 +420,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
     const review = step.batch && remaining(step.batch).find((item) => item.review);
     await checkPulls(kickoff.pulls, sessionSignal, review);
     if (step.draftReview) step.prompt += `\n${reviewPromptForDraft(defined(steps[steps.indexOf(step) - 1]))}`;
+    step.prompt += postingOutput;
     const transcript: { role: string; text: string }[] = [];
     let clock: ReturnType<typeof activityClock> | undefined;
     const attempt = generation;
@@ -459,6 +470,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
       const result = await validate(submission);
       if (result.batch) await verifyReviewReceipt(result.batch, sessionSignal);
       check();
+      restoreInputs();
       step.accepted = result;
       try {
         publish(snapshot(step));
@@ -507,7 +519,7 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
       ask,
       step.model,
       requestedSession,
-      step.batch?.phase === "posting",
+      isPosting,
       step.reviewRole === "address" ||
         responds(step.name, step.originalPrompt) ||
         fixesCi(step.name, step.originalPrompt),
@@ -573,18 +585,17 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
           if (!step.accepted || sessionSignal.aborted) throw error;
           transcript.push({ role: "Factory", text: `Session ended after submission: ${error}` });
         } finally {
-          if (step.batch?.phase === "posting") {
-            for (const prior of earlier) {
-              if (prior.handoff && prior.status === "done") restoreHandoff(prior, prior.handoff);
-            }
-          }
+          restoreInputs();
         }
         if (step.accepted && !existsSync(file) && !pending.has(step)) return;
         const problem = tools.takeError();
-        if (!existsSync(file) && (problem || step.batch?.phase === "posting" || existsSync(handoff))) {
+        if (!existsSync(file) && (problem || isPosting || existsSync(handoff))) {
           const error = problem ?? "No accepted submission. A handwritten Handoff cannot complete the Step.";
           if (repairs++ >= 2) throw Error(error);
-          message = `Repair only the factory MCP submission for this assignment. ${step.batch?.phase === "posting" ? "Call complete_step with receipts for the approved IDs only. Report uncertainty if necessary." : "Correct the submission and required files."} Do not repeat any external writes. Validation error: ${error}`;
+          const instruction = isPosting
+            ? "Report only approved IDs. Mark unresolved writes uncertain."
+            : "Correct the submission and required files.";
+          message = `Repair only the factory MCP submission for this assignment. ${instruction} Do not repeat any external writes. Validation error: ${error}${postingOutput}`;
           transcript.push({ role: "Prompt", text: message });
           continue;
         }
@@ -601,18 +612,21 @@ Consider prior Findings, Keep/Drop decisions and posting outcomes alongside curr
             plain = undefined;
           } catch (error) {
             if (repairs++ < 2) {
-              message = `Repair ${questions} and end the turn. Do not repeat any external writes. Validation error: ${error}`;
+              message = `Repair ${questions} and end the turn. Do not repeat any external writes. Validation error: ${error}${postingOutput}`;
               transcript.push({ role: "Prompt", text: message });
               continue;
             }
+            if (isPosting) throw error;
           }
           renameSync(file, `${file}.${randomUUID()}`);
         }
-        repairs = 0;
+        if (!isPosting) repairs = 0;
         const reply = await Promise.race([ask(title, items, session.sessionId, plain), session.exited]);
         if (!reply) throw Error("Copilot exited while waiting for a reply");
         title = "";
         message = formatReply(items, reply);
+        message += postingOutput;
+        if (isPosting && repairs) message += " Repair output only. Do not repeat any external writes.";
       }
     }
 

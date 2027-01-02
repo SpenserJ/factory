@@ -65,6 +65,8 @@ Copilot must support ACP stdio MCP servers. Each new or resumed Session gets a f
 
 The factory validates submissions before accepting them and generates `HANDOFF.md`. A handwritten file cannot finish a Step. Correct rejected calls in the same Session without repeating external writes. An identical repeat returns the same receipt; a conflicting submission is rejected. Once accepted, end the turn. A missing factory server is a setup error, not a reason to switch to files.
 
+Posting Sessions submit receipts through `complete_step`, never by editing the draft Handoff. Only native Questions or valid `QUESTIONS.json` files pause posting for input. A reply cannot expand approval or reset the two-repair limit. If receipts remain unresolved, reconcile them before retrying.
+
 ### Return work with evidence
 
 Add this definition under `pipelines` in `config.json`. It runs locally without a PR. `check` can ask for an implementation change. `inspect` can ask for either a code change or a better check. The agent reports an outcome, never a destination.
